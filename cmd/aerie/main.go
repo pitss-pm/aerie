@@ -1,0 +1,80 @@
+// Command aerie records network cameras into memory and uploads them to
+// cloud storage, without ever writing to local disk.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"aerie/internal/api"
+	"aerie/internal/config"
+	"aerie/internal/node"
+	"aerie/internal/source"
+)
+
+var version = "dev"
+
+func main() {
+	cfgSrc := flag.String("config", "", `configuration: a path, "-" for stdin, or an http(s) URL (default: $AERIE_CONFIG)`)
+	level := flag.String("log-level", "info", "debug, info, warn or error")
+	check := flag.Bool("check", false, "validate the configuration, print the pool with secrets masked, and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("aerie", version)
+		return
+	}
+	source.Version = version
+
+	var lvl slog.Level
+	if err := lvl.UnmarshalText([]byte(*level)); err != nil {
+		fmt.Fprintln(os.Stderr, "invalid -log-level:", err)
+		os.Exit(2)
+	}
+	// Logs go to stderr only: Aerie writes no files.
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	raw, err := node.LoadConfigBytes(ctx, *cfgSrc)
+	if err != nil {
+		log.Error("cannot read configuration", "err", err)
+		os.Exit(1)
+	}
+	cfg, err := config.Parse(raw)
+	if err != nil {
+		log.Error("invalid configuration", "err", err)
+		os.Exit(1)
+	}
+	n, err := node.New(cfg, log)
+	if err != nil {
+		log.Error("cannot start", "err", err)
+		os.Exit(1)
+	}
+	if *check {
+		b, _ := n.RedactedPool().Marshal()
+		fmt.Printf("configuration is valid\nnode: %s\n\npool:\n%s", cfg.Node.ID, b)
+		return
+	}
+
+	if cfg.API.Listen != "" {
+		srv := api.New(n)
+		go func() {
+			log.Info("api listening", "addr", cfg.API.Listen)
+			if err := srv.ListenAndServe(ctx, cfg.API.Listen); err != nil {
+				log.Error("api stopped", "err", err)
+				stop()
+			}
+		}()
+	}
+	if err := n.Run(ctx); err != nil {
+		log.Error("node stopped", "err", err)
+		os.Exit(1)
+	}
+}

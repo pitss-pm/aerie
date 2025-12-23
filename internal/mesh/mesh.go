@@ -1,0 +1,444 @@
+// Package mesh lets nodes on a LAN find each other and agree, without any
+// server or leader, on who is alive.
+//
+// Every node sends a signed heartbeat every heartbeat_interval to a
+// multicast group and, by unicast, to its static peers and to every peer it
+// has heard of. A node that stays silent for failure_timeout is dead. Each
+// node then places cameras with the same deterministic function over the
+// same set of live nodes (see package placement), so the mesh converges on
+// one assignment within about one failure_timeout of any change.
+package mesh
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"golang.org/x/net/ipv4"
+
+	"aerie/internal/config"
+)
+
+// maxClockSkew bounds how far a heartbeat's timestamp may be from ours.
+const maxClockSkew = 60 * time.Second
+
+// Advert is what a node says about itself in every heartbeat.
+type Advert struct {
+	ID          string   `json:"id"`
+	Incarnation int64    `json:"inc"`
+	Seq         uint64   `json:"seq"`
+	Time        int64    `json:"ts"`
+	APIPort     int      `json:"api_port,omitempty"`
+	APIAddr     string   `json:"api_addr,omitempty"`
+	Weight      float64  `json:"weight"`
+	Labels      []string `json:"labels,omitempty"`
+	MaxCameras  int      `json:"max_cameras,omitempty"`
+	FFmpeg      bool     `json:"ffmpeg"`
+	Draining    bool     `json:"draining,omitempty"`
+	MemBudget   int64    `json:"mem_budget"`
+	Active      []string `json:"active,omitempty"`
+	PoolVersion int64    `json:"pool_version"`
+	PoolHash    string   `json:"pool_hash"`
+	// Peers are UDP addresses of other nodes, so that nodes on networks
+	// without multicast still learn about everyone.
+	Peers []string `json:"peers,omitempty"`
+}
+
+// Member is a node as seen from here.
+type Member struct {
+	Advert
+	Addr      string    `json:"addr"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	Self      bool      `json:"self,omitempty"`
+}
+
+// APIURL is where the member serves its API.
+func (m Member) APIURL() string {
+	if m.APIAddr != "" {
+		return "http://" + m.APIAddr
+	}
+	host, _, err := net.SplitHostPort(m.Addr)
+	if err != nil || m.APIPort == 0 {
+		return ""
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(m.APIPort))
+}
+
+type envelope struct {
+	Body json.RawMessage `json:"b"`
+	MAC  []byte          `json:"m"`
+}
+
+type seqKey struct {
+	inc int64
+	seq uint64
+	at  time.Time
+}
+
+// Mesh tracks the live members.
+type Mesh struct {
+	cfg  config.MeshConfig
+	keys Keys
+	self func() Advert
+	log  *slog.Logger
+
+	conn    *net.UDPConn
+	pc      *ipv4.PacketConn
+	group   *net.UDPAddr
+	started time.Time
+	inc     int64
+
+	mu      sync.Mutex
+	seq     uint64
+	members map[string]*Member
+	last    map[string]seqKey
+	peers   map[string]time.Time // learned unicast addresses, last heard
+	static  []string
+	changed chan struct{}
+	stats   Stats
+}
+
+// Stats counts heartbeats.
+type Stats struct {
+	Sent     int64 `json:"sent"`
+	Received int64 `json:"received"`
+	Rejected int64 `json:"rejected"`
+}
+
+// New makes a mesh; self is called for every heartbeat to describe this
+// node's current state.
+func New(cfg config.MeshConfig, self func() Advert, log *slog.Logger) *Mesh {
+	return &Mesh{
+		cfg: cfg, keys: DeriveKeys(cfg.Secret), self: self, log: log,
+		members: map[string]*Member{}, last: map[string]seqKey{}, peers: map[string]time.Time{},
+		static: cfg.Peers, changed: make(chan struct{}, 1), inc: time.Now().UnixNano(),
+	}
+}
+
+// Keys returns the derived keys (for pool transfer).
+func (m *Mesh) Keys() Keys { return m.keys }
+
+// Changed is signalled when membership or a member's state changes.
+func (m *Mesh) Changed() <-chan struct{} { return m.changed }
+
+func (m *Mesh) notify() {
+	select {
+	case m.changed <- struct{}{}:
+	default:
+	}
+}
+
+// LocalAddr is the bound UDP address.
+func (m *Mesh) LocalAddr() net.Addr { return m.conn.LocalAddr() }
+
+// Start binds the socket and runs the mesh until ctx ends.
+func (m *Mesh) Start(ctx context.Context) error {
+	laddr, err := net.ResolveUDPAddr("udp4", m.cfg.Bind)
+	if err != nil {
+		return fmt.Errorf("mesh.bind: %w", err)
+	}
+	conn, err := net.ListenUDP("udp4", laddr)
+	if err != nil {
+		return fmt.Errorf("mesh: listen %s: %w", m.cfg.Bind, err)
+	}
+	m.conn = conn
+	m.pc = ipv4.NewPacketConn(conn)
+	if m.cfg.Multicast != "" {
+		if err := m.joinMulticast(); err != nil {
+			// Unicast still works through static and gossiped peers.
+			m.log.Warn("mesh: multicast unavailable, using unicast peers only", "err", err)
+			m.group = nil
+		}
+	}
+	m.started = time.Now()
+	go m.recvLoop(ctx)
+	go m.sendLoop(ctx)
+	go func() {
+		<-ctx.Done()
+		conn.Close()
+	}()
+	return nil
+}
+
+func (m *Mesh) joinMulticast() error {
+	g, err := net.ResolveUDPAddr("udp4", m.cfg.Multicast)
+	if err != nil {
+		return err
+	}
+	var ifaces []*net.Interface
+	if m.cfg.Interface != "" {
+		ifi, err := net.InterfaceByName(m.cfg.Interface)
+		if err != nil {
+			return err
+		}
+		ifaces = append(ifaces, ifi)
+	} else {
+		// On Android 11+ listing interfaces can fail (netlink is
+		// restricted); joining on the default interface still works there.
+		all, _ := net.Interfaces()
+		for i := range all {
+			f := all[i].Flags
+			if f&net.FlagUp != 0 && f&net.FlagMulticast != 0 && f&net.FlagLoopback == 0 {
+				ifaces = append(ifaces, &all[i])
+			}
+		}
+	}
+	joined := 0
+	for _, ifi := range ifaces {
+		if err := m.pc.JoinGroup(ifi, &net.UDPAddr{IP: g.IP}); err == nil {
+			joined++
+		}
+	}
+	if joined == 0 && m.cfg.Interface == "" {
+		if err := m.pc.JoinGroup(nil, &net.UDPAddr{IP: g.IP}); err == nil {
+			joined++
+		}
+	}
+	if joined == 0 {
+		return errors.New("could not join the multicast group on any interface")
+	}
+	if len(ifaces) == 1 {
+		m.pc.SetMulticastInterface(ifaces[0])
+	}
+	m.pc.SetMulticastTTL(1)
+	m.pc.SetMulticastLoopback(true)
+	m.group = g
+	return nil
+}
+
+func (m *Mesh) sendLoop(ctx context.Context) {
+	t := time.NewTicker(m.cfg.HeartbeatInterval.D())
+	defer t.Stop()
+	m.sendHeartbeat()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.sendHeartbeat()
+			m.reap(time.Now())
+		}
+	}
+}
+
+func (m *Mesh) sendHeartbeat() {
+	a := m.self()
+	m.mu.Lock()
+	m.seq++
+	a.Incarnation, a.Seq, a.Time = m.inc, m.seq, time.Now().UnixMilli()
+	targets := map[string]bool{}
+	for addr := range m.peers {
+		targets[addr] = true
+		a.Peers = append(a.Peers, addr)
+	}
+	m.mu.Unlock()
+	sort.Strings(a.Peers)
+	for _, p := range m.static {
+		targets[p] = true
+	}
+	body, err := json.Marshal(a)
+	if err != nil {
+		return
+	}
+	pkt, _ := json.Marshal(envelope{Body: body, MAC: m.keys.Sign(body)})
+	if m.group != nil {
+		m.conn.WriteToUDP(pkt, m.group)
+	}
+	self := m.conn.LocalAddr().String()
+	for t := range targets {
+		if t == self {
+			continue
+		}
+		if ua, err := net.ResolveUDPAddr("udp4", t); err == nil {
+			m.conn.WriteToUDP(pkt, ua)
+		}
+	}
+	m.mu.Lock()
+	m.stats.Sent++
+	m.mu.Unlock()
+}
+
+func (m *Mesh) recvLoop(ctx context.Context) {
+	buf := make([]byte, 64<<10)
+	for {
+		n, from, err := m.conn.ReadFromUDP(buf)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		m.handle(buf[:n], from, time.Now())
+	}
+}
+
+func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
+	var env envelope
+	if json.Unmarshal(pkt, &env) != nil || !m.keys.Verify(env.Body, env.MAC) {
+		m.reject()
+		return
+	}
+	var a Advert
+	if json.Unmarshal(env.Body, &a) != nil || a.ID == "" {
+		m.reject()
+		return
+	}
+	selfID := m.self().ID
+	if a.ID == selfID {
+		if a.Incarnation != m.inc && m.log != nil {
+			m.log.Error("mesh: another node uses this node's id", "id", a.ID, "addr", from.String())
+		}
+		return
+	}
+	if d := now.Sub(time.UnixMilli(a.Time)); d > maxClockSkew || d < -maxClockSkew {
+		m.reject()
+		if m.log != nil {
+			m.log.Warn("mesh: heartbeat clock skew too large; check the clocks", "node", a.ID, "skew", d)
+		}
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stats.Received++
+	prev, known := m.last[a.ID]
+	mem, alive := m.members[a.ID]
+	if known {
+		fresh := a.Incarnation > prev.inc || (a.Incarnation == prev.inc && a.Seq > prev.seq) ||
+			(a.Incarnation < prev.inc && !alive) // restarted with a clock that went back
+		if !fresh {
+			m.stats.Rejected++
+			return
+		}
+	}
+	m.last[a.ID] = seqKey{inc: a.Incarnation, seq: a.Seq, at: now}
+	addr := from.String()
+	m.peers[addr] = now
+	for _, p := range a.Peers {
+		if _, ok := m.peers[p]; !ok && p != m.conn.LocalAddr().String() {
+			m.peers[p] = now
+		}
+	}
+	changed := false
+	if !alive || mem.Incarnation != a.Incarnation {
+		mem = &Member{FirstSeen: now}
+		m.members[a.ID] = mem
+		changed = true
+		if m.log != nil {
+			m.log.Info("mesh: node joined", "node", a.ID, "addr", addr)
+		}
+	} else if !sameState(mem.Advert, a) {
+		changed = true
+	}
+	mem.Advert = a
+	mem.Addr = addr
+	mem.LastSeen = now
+	if changed {
+		m.notify()
+	}
+}
+
+func (m *Mesh) reject() {
+	m.mu.Lock()
+	m.stats.Rejected++
+	m.mu.Unlock()
+}
+
+func sameState(a, b Advert) bool {
+	if a.Weight != b.Weight || a.Draining != b.Draining || a.MaxCameras != b.MaxCameras || a.FFmpeg != b.FFmpeg ||
+		a.PoolVersion != b.PoolVersion || a.PoolHash != b.PoolHash || a.APIPort != b.APIPort {
+		return false
+	}
+	return equalStrings(a.Active, b.Active) && equalStrings(a.Labels, b.Labels)
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// reap removes members that went silent.
+func (m *Mesh) reap(now time.Time) {
+	timeout := m.cfg.FailureTimeout.D()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, mem := range m.members {
+		if now.Sub(mem.LastSeen) > timeout {
+			delete(m.members, id)
+			if m.log != nil {
+				m.log.Warn("mesh: node lost", "node", id, "silent_for", now.Sub(mem.LastSeen).Round(time.Millisecond))
+			}
+			m.notify()
+		}
+	}
+	for addr, t := range m.peers {
+		if now.Sub(t) > 10*timeout {
+			delete(m.peers, addr)
+		}
+	}
+	// Keep sequence numbers well past any plausible replay window.
+	for id, k := range m.last {
+		if _, alive := m.members[id]; !alive && now.Sub(k.at) > 10*time.Minute {
+			delete(m.last, id)
+		}
+	}
+}
+
+// Members returns the live members, including this node, sorted by ID.
+func (m *Mesh) Members() []Member {
+	now := time.Now()
+	self := m.self()
+	m.mu.Lock()
+	out := []Member{{Advert: self, Self: true, FirstSeen: m.started, LastSeen: now}}
+	if m.conn != nil {
+		out[0].Addr = m.conn.LocalAddr().String()
+	}
+	for _, mem := range m.members {
+		if now.Sub(mem.LastSeen) <= m.cfg.FailureTimeout.D() {
+			out = append(out, *mem)
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Eligible returns the members that have been around for join_grace and
+// may therefore hold cameras. Every node applies the same rule, so their
+// views agree once a newcomer has been heard by all.
+func (m *Mesh) Eligible() []Member {
+	grace := m.cfg.JoinGrace.D()
+	now := time.Now()
+	var out []Member
+	for _, mem := range m.Members() {
+		if now.Sub(mem.FirstSeen) >= grace {
+			out = append(out, mem)
+		}
+	}
+	return out
+}
+
+// Settling reports whether this node is still in its own join grace.
+func (m *Mesh) Settling() bool { return time.Since(m.started) < m.cfg.JoinGrace.D() }
+
+// Stats returns counters.
+func (m *Mesh) Stats() Stats {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stats
+}

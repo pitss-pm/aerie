@@ -1,0 +1,602 @@
+// Package config holds Aerie's configuration.
+//
+// The configuration is split in two:
+//
+//   - node-local settings (node, memory, mesh, api) that describe the device
+//     the process runs on, and
+//   - the pool (storage + cameras), which is shared by every node of a mesh.
+//     A node that sees a peer with a newer pool version fetches it over the
+//     mesh and applies it in memory, so the pool can be edited on any device.
+//
+// String values may reference environment variables with
+// {AERIE_NAME} placeholders, which keeps secrets out of the file.
+package config
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the whole configuration of one node.
+type Config struct {
+	Node   NodeConfig   `yaml:"node"`
+	Memory MemoryConfig `yaml:"memory"`
+	Mesh   MeshConfig   `yaml:"mesh"`
+	API    APIConfig    `yaml:"api"`
+	Pool   PoolConfig   `yaml:"pool"`
+}
+
+// NodeConfig describes this device.
+type NodeConfig struct {
+	// ID identifies the node in the mesh. Defaults to the hostname.
+	ID string `yaml:"id"`
+	// Labels are matched against a camera's placement.labels.
+	Labels []string `yaml:"labels"`
+	// Weight is the share of cameras this node should take relative to its
+	// peers. 0 means automatic, derived from the memory budget.
+	Weight float64 `yaml:"weight"`
+	// MaxCameras caps how many cameras this node takes. 0 means no cap.
+	MaxCameras int `yaml:"max_cameras"`
+	// FFmpegPath is the ffmpeg binary used by cameras with source: ffmpeg.
+	FFmpegPath string `yaml:"ffmpeg_path"`
+	// ShutdownTimeout bounds how long a stopping node keeps uploading what is
+	// still buffered.
+	ShutdownTimeout Duration `yaml:"shutdown_timeout"`
+	// DNS is a resolver (host:port) for platforms without /etc/resolv.conf,
+	// such as Android builds without cgo.
+	DNS string `yaml:"dns"`
+}
+
+// DefaultNodeID replaces the hostname as default node id (set by the
+// Android binding, where every device is called "localhost").
+var DefaultNodeID string
+
+// MemoryConfig controls how much RAM the video buffer may use.
+//
+// The budget is recomputed every poll_interval as
+//
+//	clamp((available + buffered - reserve) * max_percent/100, min, max)
+//
+// where available is what the OS (or the container's cgroup) reports as
+// available. min is a floor that the user sets: the buffer is always allowed
+// to grow to at least that much.
+type MemoryConfig struct {
+	Min          ByteSize `yaml:"min"`
+	Max          ByteSize `yaml:"max"`
+	MaxPercent   float64  `yaml:"max_percent"`
+	Reserve      ByteSize `yaml:"reserve"`
+	PollInterval Duration `yaml:"poll_interval"`
+	// StrictMin makes start-up fail when the system cannot provide min.
+	StrictMin bool `yaml:"strict_min"`
+}
+
+// MeshConfig controls the decentralised camera sharing between devices.
+type MeshConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Secret authenticates (HMAC) mesh messages and encrypts the pool when it
+	// is shared between nodes. Every node of a mesh needs the same secret.
+	Secret string `yaml:"secret"`
+	// Bind is the UDP address used for heartbeats.
+	Bind string `yaml:"bind"`
+	// Multicast is the group used for discovery. Empty disables multicast.
+	Multicast string `yaml:"multicast"`
+	// Interface restricts multicast to one network interface.
+	Interface string `yaml:"interface"`
+	// Peers are static unicast addresses (host:port), for networks that
+	// drop multicast.
+	Peers             []string `yaml:"peers"`
+	HeartbeatInterval Duration `yaml:"heartbeat_interval"`
+	// FailureTimeout is how long a silent node is still considered alive.
+	FailureTimeout Duration `yaml:"failure_timeout"`
+	// JoinGrace is how long a node must be seen before it takes cameras,
+	// which keeps the views of all nodes in step when nodes come and go.
+	JoinGrace Duration `yaml:"join_grace"`
+	// HandoffTimeout is how long the previous owner of a camera keeps
+	// streaming while the new owner connects.
+	HandoffTimeout Duration `yaml:"handoff_timeout"`
+	// AdvertiseAPI is the API address peers use to fetch the pool. Defaults
+	// to the source IP of heartbeats and the port of api.listen.
+	AdvertiseAPI string `yaml:"advertise_api"`
+	// BatteryLowPercent: below this level and not charging, the node asks its
+	// peers to take its cameras.
+	BatteryLowPercent int `yaml:"battery_low_percent"`
+}
+
+// APIConfig controls the HTTP API.
+type APIConfig struct {
+	// Listen address, e.g. ":5080". Empty disables the API (and pool sync).
+	Listen string `yaml:"listen"`
+	// Token, when set, is required as "Authorization: Bearer <token>" on
+	// every endpoint except /api/health.
+	Token string `yaml:"token"`
+}
+
+// PoolConfig is the configuration shared by all nodes of a mesh.
+type PoolConfig struct {
+	// Version orders pool edits: nodes adopt the highest version they see.
+	Version int64                   `yaml:"version"`
+	Storage StorageConfig           `yaml:"storage"`
+	Cameras map[string]CameraConfig `yaml:"cameras"`
+}
+
+// StorageConfig describes where segments are uploaded.
+type StorageConfig struct {
+	// Type is s3, http or discard.
+	Type string `yaml:"type"`
+	// Prefix is prepended to every object key.
+	Prefix string   `yaml:"prefix"`
+	S3     S3Config `yaml:"s3"`
+	HTTP   HTTPSink `yaml:"http"`
+	// Concurrency is the number of parallel uploads.
+	Concurrency int      `yaml:"concurrency"`
+	Timeout     Duration `yaml:"timeout"`
+	// MaxBackoff caps the delay between retries of a failed upload. Failed
+	// segments stay in memory and are retried until they are evicted.
+	MaxBackoff Duration `yaml:"max_backoff"`
+}
+
+// S3Config works with AWS S3 and S3 compatible services (MinIO, Cloudflare R2,
+// Backblaze B2, Wasabi, Google Cloud Storage with HMAC keys, ...).
+type S3Config struct {
+	Endpoint  string `yaml:"endpoint"`
+	Region    string `yaml:"region"`
+	Bucket    string `yaml:"bucket"`
+	AccessKey string `yaml:"access_key"`
+	SecretKey string `yaml:"secret_key"`
+	// Insecure uses plain HTTP to reach the endpoint.
+	Insecure bool `yaml:"insecure"`
+	// PathStyle forces path-style bucket addressing.
+	PathStyle bool `yaml:"path_style"`
+}
+
+// HTTPSink uploads with an HTTP request per segment, e.g. to a WebDAV share,
+// a pre-signed URL service or a custom ingest endpoint.
+type HTTPSink struct {
+	// URL with a {key} placeholder, e.g. https://dav.example.com/cams/{key}
+	URL     string            `yaml:"url"`
+	Method  string            `yaml:"method"`
+	Headers map[string]string `yaml:"headers"`
+}
+
+// CameraConfig describes one camera of the pool.
+type CameraConfig struct {
+	Enabled *bool `yaml:"enabled"`
+	// URL of the stream to record. rtsp:// and rtsps:// URLs are read
+	// natively by default; anything ffmpeg can open works with source: ffmpeg.
+	URL string `yaml:"url"`
+	// Source is auto, rtsp or ffmpeg. auto uses rtsp for rtsp(s) URLs and
+	// ffmpeg otherwise.
+	Source string       `yaml:"source"`
+	FFmpeg FFmpegConfig `yaml:"ffmpeg"`
+	RTSP   RTSPConfig   `yaml:"rtsp"`
+	// Audio keeps the audio track (AAC from rtsp, see ffmpeg presets).
+	Audio   bool          `yaml:"audio"`
+	Segment SegmentConfig `yaml:"segment"`
+	Buffer  BufferConfig  `yaml:"buffer"`
+	// Upload sends segments to storage. When false the camera is kept in
+	// memory only (live view and the hot window), and nothing leaves the node.
+	Upload    *bool           `yaml:"upload"`
+	Placement PlacementConfig `yaml:"placement"`
+}
+
+// FFmpegConfig mirrors the ffmpeg section.
+type FFmpegConfig struct {
+	GlobalArgs StringOrList `yaml:"global_args"`
+	InputArgs  StringOrList `yaml:"input_args"`
+	OutputArgs StringOrList `yaml:"output_args"`
+	// Inputs is accepted for compatibility: the input with the
+	// "record" role (or the first one) is used when url is empty.
+	Inputs []FFmpegInput `yaml:"inputs"`
+}
+
+// FFmpegInput is a standard style input.
+type FFmpegInput struct {
+	Path      string       `yaml:"path"`
+	Roles     []string     `yaml:"roles"`
+	InputArgs StringOrList `yaml:"input_args"`
+}
+
+// RTSPConfig tunes the native RTSP reader.
+type RTSPConfig struct {
+	// Transport is tcp (default), udp or auto.
+	Transport string `yaml:"transport"`
+}
+
+// SegmentConfig controls how the stream is cut. Segments are always cut on
+// a keyframe once Duration has elapsed, or forced at MaxDuration.
+type SegmentConfig struct {
+	Duration    Duration `yaml:"duration"`
+	MaxDuration Duration `yaml:"max_duration"`
+}
+
+// BufferConfig controls what of a camera is kept in memory.
+type BufferConfig struct {
+	// HotWindow keeps this much of the most recent video in memory after it
+	// is uploaded, for live view and instant replay through the API. It
+	// shrinks first when memory runs short. 0 frees segments once uploaded.
+	HotWindow Duration `yaml:"hot_window"`
+	// MaxPending caps the not-yet-uploaded video held for this camera while
+	// storage is slow or unreachable. 0 means only the global budget applies.
+	MaxPending ByteSize `yaml:"max_pending"`
+	// Priority orders cameras under memory pressure and in the upload
+	// queue: higher priority cameras are evicted last and uploaded first.
+	Priority int `yaml:"priority"`
+}
+
+// PlacementConfig constrains which nodes may stream the camera.
+type PlacementConfig struct {
+	// Labels the node must all have.
+	Labels []string `yaml:"labels"`
+	// Cost is the relative load of the camera (default 1). A 4K camera
+	// might be 4.
+	Cost float64 `yaml:"cost"`
+}
+
+// StringOrList accepts a shell-like string or a YAML list.
+type StringOrList []string
+
+func (s *StringOrList) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.SequenceNode {
+		var l []string
+		if err := n.Decode(&l); err != nil {
+			return err
+		}
+		*s = l
+		return nil
+	}
+	var v string
+	if err := n.Decode(&v); err != nil {
+		return err
+	}
+	*s = strings.Fields(v)
+	return nil
+}
+
+// IsEnabled reports whether the camera should be recorded.
+func (c CameraConfig) IsEnabled() bool { return c.Enabled == nil || *c.Enabled }
+
+// UploadEnabled reports whether segments go to storage.
+func (c CameraConfig) UploadEnabled() bool { return c.Upload == nil || *c.Upload }
+
+// EffectiveSource resolves "auto".
+func (c CameraConfig) EffectiveSource() string {
+	if c.Source != "" && c.Source != "auto" {
+		return c.Source
+	}
+	if u, err := url.Parse(c.URL); err == nil && (u.Scheme == "rtsp" || u.Scheme == "rtsps") && len(c.FFmpeg.InputArgs) == 0 {
+		return "rtsp"
+	}
+	return "ffmpeg"
+}
+
+var envRef = regexp.MustCompile(`\{(AERIE_[A-Z0-9_]+)\}`)
+
+// ExpandEnv replaces {AERIE_NAME} placeholders with environment variables.
+// Unknown variables are an error so that a typo never reaches a camera URL.
+func ExpandEnv(raw string) (string, error) {
+	var missing []string
+	out := envRef.ReplaceAllStringFunc(raw, func(m string) string {
+		name := m[1 : len(m)-1]
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			missing = append(missing, name)
+			return m
+		}
+		return v
+	})
+	if len(missing) > 0 {
+		return "", fmt.Errorf("undefined environment variables: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+// decode parses YAML, expands {AERIE_*} in scalar values (not in
+// comments), and decodes into v, rejecting unknown keys.
+func decode(data []byte, v any) error {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return err
+	}
+	if root.Kind == 0 {
+		return nil // empty document
+	}
+	var errs []error
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			out, err := ExpandEnv(n.Value)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("line %d: %w", n.Line, err))
+			}
+			n.Value = out
+		}
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(&root)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	// Re-encode so the strict decoder can report unknown fields.
+	b, err := yaml.Marshal(&root)
+	if err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// Parse parses, defaults and validates a YAML configuration.
+func Parse(data []byte) (*Config, error) {
+	var c Config
+	if err := decode(data, &c); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	c.ApplyDefaults()
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// ParsePool parses a pool document (the value of the pool key).
+func ParsePool(data []byte) (*PoolConfig, error) {
+	var p PoolConfig
+	if err := decode(data, &p); err != nil {
+		return nil, fmt.Errorf("parse pool: %w", err)
+	}
+	p.ApplyDefaults()
+	if err := p.Validate(); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// ApplyDefaults fills unset values.
+func (c *Config) ApplyDefaults() {
+	if c.Node.ID == "" && DefaultNodeID != "" {
+		c.Node.ID = DefaultNodeID
+	}
+	if c.Node.ID == "" {
+		h, _ := os.Hostname()
+		if h == "" {
+			h = "node"
+		}
+		c.Node.ID = h
+	}
+	if c.Node.FFmpegPath == "" {
+		c.Node.FFmpegPath = "ffmpeg"
+	}
+	if c.Node.ShutdownTimeout == 0 {
+		c.Node.ShutdownTimeout = Duration(20 * time.Second)
+	}
+	m := &c.Memory
+	if m.Min == 0 {
+		m.Min = 64 << 20
+	}
+	if m.MaxPercent == 0 {
+		m.MaxPercent = 50
+	}
+	if m.Reserve == 0 {
+		m.Reserve = 256 << 20
+	}
+	if m.PollInterval == 0 {
+		m.PollInterval = Duration(5 * time.Second)
+	}
+	ms := &c.Mesh
+	if ms.Bind == "" {
+		ms.Bind = ":7946"
+	}
+	if ms.Multicast == "" {
+		ms.Multicast = "239.255.77.77:7946"
+	} else if ms.Multicast == "off" || ms.Multicast == "none" {
+		ms.Multicast = ""
+	}
+	if ms.HeartbeatInterval == 0 {
+		ms.HeartbeatInterval = Duration(time.Second)
+	}
+	if ms.FailureTimeout == 0 {
+		ms.FailureTimeout = Duration(6 * time.Second)
+	}
+	if ms.JoinGrace == 0 {
+		ms.JoinGrace = Duration(3 * time.Second)
+	}
+	if ms.HandoffTimeout == 0 {
+		ms.HandoffTimeout = Duration(15 * time.Second)
+	}
+	if ms.BatteryLowPercent == 0 {
+		ms.BatteryLowPercent = 15
+	}
+	c.Pool.ApplyDefaults()
+}
+
+// ApplyDefaults fills unset pool values.
+func (p *PoolConfig) ApplyDefaults() {
+	s := &p.Storage
+	if s.Type == "" {
+		s.Type = "discard"
+	}
+	if s.Concurrency == 0 {
+		s.Concurrency = 4
+	}
+	if s.Timeout == 0 {
+		s.Timeout = Duration(60 * time.Second)
+	}
+	if s.MaxBackoff == 0 {
+		s.MaxBackoff = Duration(60 * time.Second)
+	}
+	if s.HTTP.Method == "" {
+		s.HTTP.Method = "PUT"
+	}
+	if s.S3.Region == "" {
+		s.S3.Region = "us-east-1"
+	}
+	for name, cam := range p.Cameras {
+		if cam.URL == "" && len(cam.FFmpeg.Inputs) > 0 {
+			in := cam.FFmpeg.Inputs[0]
+			for _, i := range cam.FFmpeg.Inputs {
+				if contains(i.Roles, "record") {
+					in = i
+					break
+				}
+			}
+			cam.URL = in.Path
+			if len(cam.FFmpeg.InputArgs) == 0 {
+				cam.FFmpeg.InputArgs = in.InputArgs
+			}
+		}
+		if cam.Segment.Duration == 0 {
+			// record presets use 10 second segments.
+			cam.Segment.Duration = Duration(10 * time.Second)
+		}
+		if cam.Segment.MaxDuration == 0 {
+			cam.Segment.MaxDuration = cam.Segment.Duration * 3
+		}
+		if cam.Buffer.HotWindow == 0 {
+			cam.Buffer.HotWindow = Duration(30 * time.Second)
+		} else if cam.Buffer.HotWindow < 0 {
+			cam.Buffer.HotWindow = 0
+		}
+		if cam.RTSP.Transport == "" {
+			cam.RTSP.Transport = "tcp"
+		}
+		if cam.Placement.Cost == 0 {
+			cam.Placement.Cost = 1
+		}
+		p.Cameras[name] = cam
+	}
+}
+
+var cameraName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// Validate checks the configuration.
+func (c *Config) Validate() error {
+	var errs []error
+	if !cameraName.MatchString(c.Node.ID) {
+		errs = append(errs, fmt.Errorf("node.id %q may only use letters, digits, _ and -", c.Node.ID))
+	}
+	if c.Memory.Max != 0 && c.Memory.Max < c.Memory.Min {
+		errs = append(errs, fmt.Errorf("memory.max (%s) is below memory.min (%s)", FormatBytes(int64(c.Memory.Max)), FormatBytes(int64(c.Memory.Min))))
+	}
+	if c.Memory.MaxPercent <= 0 || c.Memory.MaxPercent > 95 {
+		errs = append(errs, errors.New("memory.max_percent must be in (0, 95]"))
+	}
+	if c.Mesh.Enabled {
+		if len(c.Mesh.Secret) < 16 {
+			errs = append(errs, errors.New("mesh.secret must be at least 16 characters when the mesh is enabled"))
+		}
+		if c.Mesh.FailureTimeout <= c.Mesh.HeartbeatInterval*2 {
+			errs = append(errs, errors.New("mesh.failure_timeout must be more than twice mesh.heartbeat_interval"))
+		}
+	}
+	if err := c.Pool.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// Validate checks the pool.
+func (p *PoolConfig) Validate() error {
+	var errs []error
+	switch p.Storage.Type {
+	case "s3":
+		if p.Storage.S3.Bucket == "" {
+			errs = append(errs, errors.New("pool.storage.s3.bucket is required"))
+		}
+	case "http":
+		if !strings.Contains(p.Storage.HTTP.URL, "{key}") {
+			errs = append(errs, errors.New("pool.storage.http.url must contain {key}"))
+		}
+	case "discard":
+	default:
+		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, http, discard", p.Storage.Type))
+	}
+	for name, cam := range p.Cameras {
+		if !cameraName.MatchString(name) {
+			errs = append(errs, fmt.Errorf("camera name %q may only use letters, digits, _ and -", name))
+		}
+		if cam.URL == "" {
+			errs = append(errs, fmt.Errorf("camera %s: url is required", name))
+		}
+		switch cam.Source {
+		case "", "auto", "rtsp", "ffmpeg":
+		default:
+			errs = append(errs, fmt.Errorf("camera %s: source %q is not one of auto, rtsp, ffmpeg", name, cam.Source))
+		}
+		switch cam.RTSP.Transport {
+		case "tcp", "udp", "auto":
+		default:
+			errs = append(errs, fmt.Errorf("camera %s: rtsp.transport %q is not one of tcp, udp, auto", name, cam.RTSP.Transport))
+		}
+		if cam.Segment.Duration < Duration(time.Second) {
+			errs = append(errs, fmt.Errorf("camera %s: segment.duration must be at least 1s", name))
+		}
+		if cam.Segment.MaxDuration < cam.Segment.Duration {
+			errs = append(errs, fmt.Errorf("camera %s: segment.max_duration must not be below segment.duration", name))
+		}
+		if cam.Placement.Cost < 0 {
+			errs = append(errs, fmt.Errorf("camera %s: placement.cost must be positive", name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// CameraNames returns the enabled camera names, sorted.
+func (p *PoolConfig) CameraNames() []string {
+	names := make([]string, 0, len(p.Cameras))
+	for n, c := range p.Cameras {
+		if c.IsEnabled() {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Marshal renders the pool as YAML.
+func (p *PoolConfig) Marshal() ([]byte, error) { return yaml.Marshal(p) }
+
+// Hash is a digest of the pool, used to break ties between two edits that
+// carry the same version.
+func (p *PoolConfig) Hash() string {
+	b, err := p.Marshal()
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+// Newer reports whether pool (version, hash) a should replace b.
+func Newer(aVersion int64, aHash string, bVersion int64, bHash string) bool {
+	if aVersion != bVersion {
+		return aVersion > bVersion
+	}
+	return aHash > bHash
+}
+
+func contains(l []string, s string) bool {
+	for _, v := range l {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}

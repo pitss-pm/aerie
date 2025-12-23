@@ -1,0 +1,98 @@
+# Aerie configuration example.
+#
+# Values may reference environment variables as {AERIE_NAME}, as in the NVR's
+# {AERIE_*} substitution, so secrets can stay out of this file.
+#
+# Aerie never writes to local storage. This file can come from a read-only
+# mount, stdin (-config -), an http(s) URL, or the AERIE_CONFIG variable.
+
+# --- This device -------------------------------------------------------------
+node:
+  id: garage-pi            # default: hostname (Android: android-<id>)
+  labels: [lan-a]          # matched by cameras' placement.labels
+  weight: 0                # 0 = automatic, from the memory budget
+  max_cameras: 0           # 0 = no cap
+  ffmpeg_path: ffmpeg      # only needed for cameras with source: ffmpeg
+  shutdown_timeout: 20s    # time to upload what is buffered when stopping
+
+# --- How much RAM the video buffer may use ------------------------------------
+# budget = clamp((available + buffered - reserve) * max_percent / 100, min, max)
+# recomputed every poll_interval, so it follows what the system has free.
+memory:
+  min: 256MiB              # floor you choose: the buffer may always use this much
+  max: 2GiB                # 0 = no ceiling
+  max_percent: 50          # share of the available memory
+  reserve: 256MiB          # left for the OS and other apps
+  poll_interval: 5s
+  strict_min: false        # true: refuse to start when min is not available
+
+# --- Decentralised camera sharing between devices -----------------------------
+mesh:
+  enabled: true
+  secret: "{AERIE_MESH_SECRET}"   # same on every node, at least 16 characters
+  bind: ":7946"
+  multicast: "239.255.77.77:7946" # "off" for unicast only
+  peers: []                       # static host:port peers where multicast is blocked
+  heartbeat_interval: 1s
+  failure_timeout: 6s             # a silent node is dead after this
+  join_grace: 3s                  # a new node takes cameras after this
+  handoff_timeout: 15s            # old owner keeps streaming at most this long
+  battery_low_percent: 15         # phones below this, unplugged, shed cameras
+
+# --- HTTP API (status, live view from memory, pool edits, mesh pool sync) ----
+api:
+  listen: ":5080"
+  token: "{AERIE_API_TOKEN}"      # required on everything but /api/health
+
+# --- Shared by every node of the mesh ------------------------------------------
+pool:
+  version: 1   # bump when you edit; nodes adopt the highest version they see
+  storage:
+    type: s3                      # s3 | http | discard
+    prefix: home
+    s3:
+      endpoint: https://s3.eu-central-1.amazonaws.com   # or MinIO, R2, B2, GCS (HMAC)...
+      region: eu-central-1
+      bucket: my-camera-archive
+      access_key: "{AERIE_S3_ACCESS_KEY}"
+      secret_key: "{AERIE_S3_SECRET_KEY}"
+    concurrency: 4
+    timeout: 60s
+    max_backoff: 60s
+  cameras:
+    front_door:
+      url: rtsp://viewer:{AERIE_CAM_PASSWORD}@192.168.1.20:554/stream1
+      # source: auto (rtsp natively for rtsp:// URLs, ffmpeg otherwise)
+      segment:
+        duration: 10s             # cut at the first keyframe after this
+        max_duration: 30s         # ...or here at the latest
+      buffer:
+        hot_window: 60s           # keep the last minute in RAM after upload
+        max_pending: 256MiB       # cap on unuploaded video while the cloud is down
+        priority: 10              # evicted last, uploaded first
+      placement:
+        cost: 2                   # a heavier stream counts double
+
+    driveway:
+      # standard style inputs are accepted too.
+      ffmpeg:
+        inputs:
+          - path: rtsp://192.168.1.21:554/h264Preview_01_main
+            roles: [record]
+            input_args: preset-rtsp-restream
+      audio: true
+
+    backyard_mjpeg:
+      url: http://192.168.1.22/video.mjpg
+      source: ffmpeg              # only nodes with ffmpeg take this camera
+      ffmpeg:
+        input_args: preset-http-mjpeg-generic
+        output_args: -map 0:v:0 -c:v libx264 -preset veryfast -an
+      placement:
+        labels: [lan-a]           # only nodes on the camera's network
+
+    nursery:
+      url: rtsp://192.168.1.23/live
+      upload: false               # memory only: live view, nothing leaves the LAN
+      buffer:
+        hot_window: 5m

@@ -1,0 +1,496 @@
+// Package node runs one Aerie node: it decides which cameras this node
+// streams, keeps them in memory, uploads them, and talks to the mesh.
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"net"
+	"net/http"
+	"os/exec"
+	"reflect"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"aerie/internal/buffer"
+	"aerie/internal/config"
+	"aerie/internal/memory"
+	"aerie/internal/mesh"
+	"aerie/internal/placement"
+	"aerie/internal/upload"
+)
+
+// Node is one running instance.
+type Node struct {
+	cfg       *config.Config
+	log       *slog.Logger
+	gov       *memory.Governor
+	store     *buffer.Store
+	up        *upload.Uploader
+	mesh      *mesh.Mesh
+	hasFFmpeg bool
+	apiPort   int
+
+	poolCh chan struct{}
+
+	mu         sync.Mutex
+	pool       *config.PoolConfig
+	running    map[string]*camRunner
+	assignment map[string]string
+	handoff    map[string]time.Time
+	stopping   map[string]chan struct{}
+	fetching   map[string]time.Time
+	battery    struct {
+		known    bool
+		level    int
+		charging bool
+	}
+	runCtx context.Context
+}
+
+// New builds a node from its configuration.
+func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
+	n := &Node{
+		cfg: cfg, log: log, poolCh: make(chan struct{}, 1),
+		running: map[string]*camRunner{}, assignment: map[string]string{},
+		handoff: map[string]time.Time{}, fetching: map[string]time.Time{}, stopping: map[string]chan struct{}{},
+	}
+	if cfg.Node.DNS != "" {
+		useDNS(cfg.Node.DNS)
+	}
+	pool := cfg.Pool
+	n.pool = &pool
+	n.store = buffer.NewStore(func() int64 { return n.gov.Budget() }, log)
+	n.gov = memory.New(cfg.Memory, n.store.Used, log)
+	if err := n.gov.CheckMin(); err != nil {
+		if cfg.Memory.StrictMin {
+			return nil, err
+		}
+		log.Warn("memory.min cannot be met; buffering at the minimum anyway", "err", err)
+	}
+	n.gov.OnChange(func(int64) { go n.store.Reclaim() })
+	up, err := upload.New(cfg.Node.ID, pool.Storage, log)
+	if err != nil {
+		return nil, err
+	}
+	n.up = up
+	n.store.OnSegmentClosed(up.Enqueue)
+	_, err = exec.LookPath(cfg.Node.FFmpegPath)
+	n.hasFFmpeg = err == nil
+	if _, port, err := net.SplitHostPort(cfg.API.Listen); err == nil {
+		n.apiPort, _ = strconv.Atoi(port)
+	}
+	if cfg.Mesh.Enabled {
+		n.mesh = mesh.New(cfg.Mesh, n.advert, log)
+	}
+	return n, nil
+}
+
+// Run runs the node until ctx ends, then flushes what it can.
+func (n *Node) Run(ctx context.Context) error {
+	upCtx, stopUploads := context.WithCancel(context.Background())
+	defer stopUploads()
+	go n.up.Run(upCtx)
+	go n.gov.Run(ctx)
+	go n.store.Run(ctx)
+
+	var meshChanged <-chan struct{}
+	if n.mesh != nil {
+		if err := n.mesh.Start(ctx); err != nil {
+			return err
+		}
+		meshChanged = n.mesh.Changed()
+		n.log.Info("mesh started", "node", n.cfg.Node.ID, "bind", n.mesh.LocalAddr().String(), "multicast", n.cfg.Mesh.Multicast)
+	}
+	n.mu.Lock()
+	n.runCtx = ctx
+	n.mu.Unlock()
+
+	n.log.Info("node started", "node", n.cfg.Node.ID, "memory_budget", config.FormatBytes(n.gov.Budget()),
+		"storage", n.up.Stats().Sink, "cameras_in_pool", len(n.Pool().CameraNames()), "ffmpeg", n.hasFFmpeg)
+
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	n.reconcile()
+	for {
+		select {
+		case <-ctx.Done():
+			return n.shutdown(upCtx)
+		case <-meshChanged:
+		case <-n.poolCh:
+		case <-t.C:
+			n.syncPool()
+		}
+		n.reconcile()
+	}
+}
+
+func (n *Node) shutdown(upCtx context.Context) error {
+	n.mu.Lock()
+	runners := make([]*camRunner, 0, len(n.running))
+	for name, r := range n.running {
+		runners = append(runners, r)
+		delete(n.running, name)
+	}
+	stopping := make([]chan struct{}, 0, len(n.stopping))
+	for _, ch := range n.stopping {
+		stopping = append(stopping, ch)
+	}
+	n.mu.Unlock()
+	for _, r := range runners {
+		r.stop()
+	}
+	for _, ch := range stopping {
+		<-ch
+	}
+	timeout := n.cfg.Node.ShutdownTimeout.D()
+	n.log.Info("stopping: uploading what is still in memory", "timeout", timeout)
+	ctx, cancel := context.WithTimeout(upCtx, timeout)
+	defer cancel()
+	if !n.up.Drain(ctx) {
+		unsent := 0
+		for _, r := range n.store.Rings() {
+			unsent += r.Unsent()
+		}
+		n.log.Warn("stopped before every segment was uploaded; they are lost (no local storage)", "segments", unsent)
+		return nil
+	}
+	n.log.Info("all buffered video uploaded")
+	return nil
+}
+
+// cameraSpecs turns the pool into placement input.
+func cameraSpecs(pool *config.PoolConfig) []placement.Camera {
+	var out []placement.Camera
+	for _, name := range pool.CameraNames() {
+		c := pool.Cameras[name]
+		out = append(out, placement.Camera{Name: name, Cost: c.Placement.Cost, Labels: c.Placement.Labels,
+			NeedsFFmpeg: c.EffectiveSource() == "ffmpeg"})
+	}
+	return out
+}
+
+func memberNode(m mesh.Member) placement.Node {
+	return placement.Node{ID: m.ID, Weight: m.Weight, Labels: m.Labels, MaxCameras: m.MaxCameras,
+		HasFFmpeg: m.FFmpeg, Draining: m.Draining}
+}
+
+// reconcile starts and stops camera runners to match the assignment.
+func (n *Node) reconcile() {
+	pool := n.Pool()
+	self := n.cfg.Node.ID
+	var assign map[string]string
+	members := map[string]mesh.Member{}
+	if n.mesh == nil {
+		a := n.advert()
+		assign = placement.Assign(cameraSpecs(pool), []placement.Node{{ID: self, Weight: 1, Labels: a.Labels, HasFFmpeg: a.FFmpeg}})
+	} else {
+		var nodes []placement.Node
+		for _, m := range n.mesh.Eligible() {
+			members[m.ID] = m
+			nodes = append(nodes, memberNode(m))
+		}
+		assign = placement.Assign(cameraSpecs(pool), nodes)
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.runCtx == nil {
+		return
+	}
+	if !equalAssign(n.assignment, assign) {
+		mine := 0
+		for _, o := range assign {
+			if o == self {
+				mine++
+			}
+		}
+		n.log.Info("camera assignment", "this_node", mine, "cameras", len(assign), "nodes", max(len(members), 1))
+	}
+	n.assignment = assign
+	now := time.Now()
+
+	for _, name := range pool.CameraNames() {
+		cam := pool.Cameras[name]
+		key := cameraKey(cam)
+		r, running := n.running[name]
+		if assign[name] != self {
+			continue
+		}
+		delete(n.handoff, name)
+		if running && r.cfgKey == key {
+			continue
+		}
+		if running {
+			n.stopLocked(name, r, "configuration changed")
+		}
+		n.startLocked(name, cam, key)
+	}
+
+	for name, r := range n.running {
+		owner := assign[name]
+		if owner == self && pool.Cameras[name].IsEnabled() {
+			continue
+		}
+		if _, inPool := pool.Cameras[name]; !inPool || !pool.Cameras[name].IsEnabled() || owner == "" {
+			n.stopLocked(name, r, "removed from pool")
+			continue
+		}
+		// Make before break: keep streaming until the new owner reports the
+		// camera live, or until the handoff timeout.
+		began, ok := n.handoff[name]
+		if !ok {
+			n.handoff[name] = now
+			began = now
+			n.log.Info("camera moving to another node", "camera", name, "to", owner)
+		}
+		if m, ok := members[owner]; !ok || contains(m.Active, name) {
+			n.stopLocked(name, r, "handed off to "+owner)
+		} else if now.Sub(began) > n.cfg.Mesh.HandoffTimeout.D() {
+			n.stopLocked(name, r, "handoff timeout; "+owner+" now owns it")
+		}
+	}
+
+	// Forget rings of cameras we no longer run once everything is uploaded.
+	for _, r := range n.store.Rings() {
+		if _, ok := n.running[r.Camera()]; !ok {
+			n.store.RemoveIfEmpty(r.Camera())
+		}
+	}
+}
+
+func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
+	// Wait for a previous runner of this camera to finish closing its last
+	// segment; the next reconcile retries.
+	if done, ok := n.stopping[name]; ok {
+		select {
+		case <-done:
+			delete(n.stopping, name)
+		default:
+			return
+		}
+	}
+	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
+	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	r.start(n.runCtx)
+	n.running[name] = r
+	n.log.Info("camera assigned to this node", "camera", name, "source", cam.EffectiveSource())
+}
+
+func (n *Node) stopLocked(name string, r *camRunner, why string) {
+	delete(n.running, name)
+	delete(n.handoff, name)
+	n.log.Info("camera released", "camera", name, "reason", why)
+	n.stopping[name] = r.done
+	r.cancel() // its ring keeps uploading what is buffered
+}
+
+func cameraKey(c config.CameraConfig) string {
+	p := config.PoolConfig{Cameras: map[string]config.CameraConfig{"c": c}}
+	b, _ := p.Marshal()
+	return string(b)
+}
+
+func equalAssign(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func contains(l []string, s string) bool {
+	for _, v := range l {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// advert describes this node to the mesh.
+func (n *Node) advert() mesh.Advert {
+	pool := n.Pool()
+	n.mu.Lock()
+	var active []string
+	for name, r := range n.running {
+		if r.streaming() {
+			active = append(active, name)
+		}
+	}
+	bat := n.battery
+	n.mu.Unlock()
+	sort.Strings(active)
+	budget := n.gov.Budget()
+	return mesh.Advert{
+		ID: n.cfg.Node.ID, APIPort: n.apiPort, APIAddr: n.cfg.Mesh.AdvertiseAPI,
+		Weight: n.weight(budget), Labels: n.cfg.Node.Labels, MaxCameras: n.cfg.Node.MaxCameras,
+		FFmpeg: n.hasFFmpeg, MemBudget: budget, Active: active,
+		Draining:    bat.known && !bat.charging && bat.level < n.cfg.Mesh.BatteryLowPercent,
+		PoolVersion: pool.Version, PoolHash: pool.Hash(),
+	}
+}
+
+// weight is the configured weight, or one derived from the memory budget
+// in powers of two so that small fluctuations do not move cameras.
+func (n *Node) weight(budget int64) float64 {
+	if n.cfg.Node.Weight > 0 {
+		return n.cfg.Node.Weight
+	}
+	units := float64(budget) / float64(128<<20)
+	if units < 1 {
+		return 1
+	}
+	w := math.Pow(2, math.Floor(math.Log2(units)))
+	if n.gov.Pressure() {
+		w /= 2
+	}
+	return math.Max(1, math.Min(w, 64))
+}
+
+// SetBattery reports the device battery (Android).
+func (n *Node) SetBattery(level int, charging bool) {
+	n.mu.Lock()
+	n.battery.known, n.battery.level, n.battery.charging = true, level, charging
+	n.mu.Unlock()
+}
+
+// Pool returns the current pool.
+func (n *Node) Pool() *config.PoolConfig {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.pool
+}
+
+// UpdatePool applies an edited pool. Its version is bumped above the
+// current one, so every node of the mesh adopts it.
+func (n *Node) UpdatePool(p *config.PoolConfig) error {
+	cur := n.Pool()
+	if p.Version <= cur.Version {
+		p.Version = cur.Version + 1
+	}
+	return n.applyPool(p)
+}
+
+func (n *Node) applyPool(p *config.PoolConfig) error {
+	p.ApplyDefaults()
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(p.Storage, n.Pool().Storage) {
+		if err := n.up.SetStorage(p.Storage); err != nil {
+			return err
+		}
+	}
+	n.mu.Lock()
+	n.pool = p
+	n.mu.Unlock()
+	n.log.Info("pool updated", "version", p.Version, "cameras", len(p.CameraNames()))
+	select {
+	case n.poolCh <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// SealedPool returns the pool encrypted for mesh peers.
+func (n *Node) SealedPool() ([]byte, error) {
+	if n.mesh == nil {
+		return nil, errors.New("mesh disabled")
+	}
+	b, err := n.Pool().Marshal()
+	if err != nil {
+		return nil, err
+	}
+	return n.mesh.Keys().Seal(b)
+}
+
+// syncPool fetches the pool from a peer that has a newer one.
+func (n *Node) syncPool() {
+	if n.mesh == nil {
+		return
+	}
+	cur := n.Pool()
+	curHash := cur.Hash()
+	var best *mesh.Member
+	for _, m := range n.mesh.Members() {
+		if m.Self || !config.Newer(m.PoolVersion, m.PoolHash, cur.Version, curHash) {
+			continue
+		}
+		if best == nil || config.Newer(m.PoolVersion, m.PoolHash, best.PoolVersion, best.PoolHash) {
+			mm := m
+			best = &mm
+		}
+	}
+	if best == nil {
+		return
+	}
+	n.mu.Lock()
+	if time.Since(n.fetching[best.ID]) < 5*time.Second {
+		n.mu.Unlock()
+		return
+	}
+	n.fetching[best.ID] = time.Now()
+	n.mu.Unlock()
+	go func() {
+		p, err := n.fetchPool(*best)
+		if err != nil {
+			n.log.Warn("could not fetch the pool from a peer", "node", best.ID, "err", err)
+			return
+		}
+		if !config.Newer(p.Version, p.Hash(), n.Pool().Version, n.Pool().Hash()) {
+			return
+		}
+		if err := n.applyPool(p); err != nil {
+			n.log.Warn("peer sent an invalid pool", "node", best.ID, "err", err)
+		}
+	}()
+}
+
+func (n *Node) fetchPool(m mesh.Member) (*config.PoolConfig, error) {
+	base := m.APIURL()
+	if base == "" {
+		return nil, errors.New("peer has no API address")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+"/mesh/pool", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %s", resp.Status)
+	}
+	sealed, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	plain, err := n.mesh.Keys().Open(sealed)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt: %w", err)
+	}
+	return config.ParsePool(plain)
+}
+
+// useDNS points Go's resolver at server, for systems without resolv.conf.
+func useDNS(server string) {
+	if _, _, err := net.SplitHostPort(server); err != nil {
+		server = net.JoinHostPort(server, "53")
+	}
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, server)
+	}}
+}

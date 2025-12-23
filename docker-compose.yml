@@ -1,0 +1,22 @@
+# Aerie needs no volumes: run it on a read-only root filesystem with no tmpfs.
+services:
+  aerie:
+    image: aerie:latest
+    build: .
+    restart: unless-stopped
+    read_only: true
+    network_mode: host          # mesh multicast and camera access on the LAN
+    environment:
+      AERIE_MESH_SECRET: ${AERIE_MESH_SECRET}
+      AERIE_API_TOKEN: ${AERIE_API_TOKEN}
+      AERIE_S3_ACCESS_KEY: ${AERIE_S3_ACCESS_KEY}
+      AERIE_S3_SECRET_KEY: ${AERIE_S3_SECRET_KEY}
+    command: ["-config", "/config.yml"]
+    configs:
+      - source: aerie
+        target: /config.yml
+    mem_limit: 2g               # the memory governor reads the cgroup limit
+
+configs:
+  aerie:
+    file: ./config/config.yml

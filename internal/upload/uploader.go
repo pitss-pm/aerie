@@ -1,0 +1,280 @@
+package upload
+
+import (
+	"container/heap"
+	"context"
+	"log/slog"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"aerie/internal/buffer"
+	"aerie/internal/config"
+	"aerie/internal/redact"
+)
+
+// Uploader sends closed segments to the sink. Segments that fail stay in
+// memory and are retried with exponential backoff; if memory runs out first
+// the buffer store evicts them.
+type Uploader struct {
+	node string
+	log  *slog.Logger
+
+	mu       sync.Mutex
+	cfg      config.StorageConfig
+	sink     Sink
+	queue    itemHeap
+	wake     chan struct{}
+	inflight int
+	idle     *sync.Cond
+
+	uploaded  atomic.Int64
+	bytes     atomic.Int64
+	failures  atomic.Int64
+	lastError atomic.Pointer[string]
+	lastOK    atomic.Int64
+}
+
+// Stats are reported by the API.
+type Stats struct {
+	Sink       string    `json:"sink"`
+	Queued     int       `json:"queued"`
+	InFlight   int       `json:"in_flight"`
+	Uploaded   int64     `json:"uploaded"`
+	Bytes      int64     `json:"bytes"`
+	Failures   int64     `json:"failures"`
+	LastError  string    `json:"last_error,omitempty"`
+	LastUpload time.Time `json:"last_upload,omitzero"`
+}
+
+type item struct {
+	seg       *buffer.Segment
+	priority  int
+	notBefore time.Time
+}
+
+type itemHeap []*item
+
+func (h itemHeap) Len() int { return len(h) }
+func (h itemHeap) Less(i, j int) bool {
+	// New segments (zero notBefore) come before retries; among equals,
+	// higher priority cameras and then older segments go first.
+	a, b := h[i], h[j]
+	if !a.notBefore.Equal(b.notBefore) {
+		return a.notBefore.Before(b.notBefore)
+	}
+	if a.priority != b.priority {
+		return a.priority > b.priority
+	}
+	return a.seg.Start.Before(b.seg.Start)
+}
+func (h itemHeap) Swap(i, j int) { h[i], h[j] = h[j], h[i] }
+func (h *itemHeap) Push(x any)   { *h = append(*h, x.(*item)) }
+func (h *itemHeap) Pop() any {
+	old := *h
+	it := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return it
+}
+
+// New makes an uploader for the given storage.
+func New(node string, cfg config.StorageConfig, log *slog.Logger) (*Uploader, error) {
+	sink, err := NewSink(cfg)
+	if err != nil {
+		return nil, err
+	}
+	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1)}
+	u.idle = sync.NewCond(&u.mu)
+	return u, nil
+}
+
+// SetStorage switches to a new storage configuration (pool update).
+func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
+	sink, err := NewSink(cfg)
+	if err != nil {
+		return err
+	}
+	u.mu.Lock()
+	u.cfg, u.sink = cfg, sink
+	u.mu.Unlock()
+	u.signal()
+	return nil
+}
+
+// SetSink replaces the sink (tests).
+func (u *Uploader) SetSink(s Sink) {
+	u.mu.Lock()
+	u.sink = s
+	u.mu.Unlock()
+}
+
+// Enqueue schedules a closed segment for upload.
+func (u *Uploader) Enqueue(s *buffer.Segment) {
+	u.mu.Lock()
+	heap.Push(&u.queue, &item{seg: s, priority: s.Priority()})
+	u.mu.Unlock()
+	u.signal()
+}
+
+func (u *Uploader) signal() {
+	select {
+	case u.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run uploads until ctx ends. Workers follow storage.concurrency.
+func (u *Uploader) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 64)
+	for {
+		it, wait := u.next()
+		if it == nil {
+			select {
+			case <-ctx.Done():
+				wg.Wait()
+				return
+			case <-u.wake:
+			case <-time.After(wait):
+			}
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			u.requeue(it, time.Time{})
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			u.upload(ctx, it)
+		}()
+	}
+}
+
+// next pops the next ready item, or returns how long to wait.
+func (u *Uploader) next() (*item, time.Duration) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.inflight >= max(u.cfg.Concurrency, 1) {
+		return nil, 100 * time.Millisecond
+	}
+	for u.queue.Len() > 0 {
+		it := u.queue[0]
+		if d := time.Until(it.notBefore); d > 0 {
+			return nil, d
+		}
+		heap.Pop(&u.queue)
+		if !it.seg.Ring().Pending(it.seg) {
+			continue // evicted, or uploaded by an earlier attempt
+		}
+		u.inflight++
+		return it, 0
+	}
+	u.idle.Broadcast()
+	return nil, time.Second
+}
+
+func (u *Uploader) requeue(it *item, at time.Time) {
+	u.mu.Lock()
+	it.notBefore = at
+	heap.Push(&u.queue, it)
+	u.mu.Unlock()
+}
+
+func (u *Uploader) upload(ctx context.Context, it *item) {
+	defer func() {
+		u.mu.Lock()
+		u.inflight--
+		u.idle.Broadcast()
+		u.mu.Unlock()
+		u.signal()
+	}()
+	s := it.seg
+	ring := s.Ring()
+	if !ring.BeginUpload(s) {
+		return
+	}
+	info := s.Info()
+	u.mu.Lock()
+	sink, cfg := u.sink, u.cfg
+	u.mu.Unlock()
+
+	key := Key(cfg.Prefix, info.Camera, u.node, info.Start, info.Seq)
+	meta := map[string]string{
+		"Camera":   info.Camera,
+		"Node":     u.node,
+		"Start":    info.Start.UTC().Format(time.RFC3339Nano),
+		"End":      info.End.UTC().Format(time.RFC3339Nano),
+		"Keyframe": strconv.FormatBool(info.Keyframe),
+	}
+	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
+	err := sink.Put(pctx, key, s.Reader(), info.Size, meta)
+	cancel()
+	if err == nil {
+		ring.EndUpload(s, true)
+		u.uploaded.Add(1)
+		u.bytes.Add(info.Size)
+		u.lastOK.Store(time.Now().UnixNano())
+		return
+	}
+	ring.EndUpload(s, false)
+	u.failures.Add(1)
+	msg := redact.String(err.Error())
+	u.lastError.Store(&msg)
+	backoff := time.Second << min(info.Attempts, 10)
+	if mb := cfg.MaxBackoff.D(); backoff > mb {
+		backoff = mb
+	}
+	if u.log != nil {
+		u.log.Warn("upload failed; segment stays in memory", "camera", info.Camera, "seq", info.Seq,
+			"attempt", info.Attempts, "retry_in", backoff, "err", msg)
+	}
+	u.requeue(it, time.Now().Add(backoff))
+}
+
+// Drain waits until nothing is queued or in flight, or ctx ends.
+func (u *Uploader) Drain(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		u.mu.Lock()
+		for (u.queue.Len() > 0 || u.inflight > 0) && ctx.Err() == nil {
+			u.idle.Wait()
+		}
+		u.mu.Unlock()
+		close(done)
+	}()
+	stop := context.AfterFunc(ctx, func() {
+		u.mu.Lock()
+		u.idle.Broadcast()
+		u.mu.Unlock()
+	})
+	defer stop()
+	select {
+	case <-done:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Stats returns a snapshot.
+func (u *Uploader) Stats() Stats {
+	u.mu.Lock()
+	st := Stats{Sink: u.sink.Name(), Queued: u.queue.Len(), InFlight: u.inflight}
+	u.mu.Unlock()
+	st.Uploaded = u.uploaded.Load()
+	st.Bytes = u.bytes.Load()
+	st.Failures = u.failures.Load()
+	if p := u.lastError.Load(); p != nil {
+		st.LastError = *p
+	}
+	if t := u.lastOK.Load(); t > 0 {
+		st.LastUpload = time.Unix(0, t)
+	}
+	return st
+}
