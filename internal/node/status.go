@@ -2,6 +2,7 @@ package node
 
 import (
 	"sort"
+	"strings"
 
 	"aerie/internal/buffer"
 	"aerie/internal/config"
@@ -101,5 +102,20 @@ func (n *Node) RedactedPool() *config.PoolConfig {
 	}
 	p.Storage.HTTP.Headers = h
 	p.Storage.HTTP.URL = redact.String(p.Storage.HTTP.URL)
+	mask := func(s *string) {
+		if *s != "" {
+			*s = "*"
+		}
+	}
+	for _, o := range []*config.OAuthDrive{&p.Storage.GDrive, &p.Storage.OneDrive, &p.Storage.Dropbox} {
+		mask(&o.ClientSecret)
+		mask(&o.RefreshToken)
+	}
+	mask(&p.Storage.WebDAV.Password)
+	p.Storage.WebDAV.URL = redact.String(p.Storage.WebDAV.URL)
+	// The whole SAS query is the credential.
+	if u, _, ok := strings.Cut(p.Storage.Azure.ContainerURL, "?"); ok {
+		p.Storage.Azure.ContainerURL = u + "?*"
+	}
 	return &p
 }

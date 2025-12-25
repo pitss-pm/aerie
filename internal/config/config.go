@@ -133,12 +133,18 @@ type PoolConfig struct {
 
 // StorageConfig describes where segments are uploaded.
 type StorageConfig struct {
-	// Type is s3, http or discard.
+	// Type is s3, gdrive, onedrive, dropbox, webdav, azure, http or discard.
 	Type string `yaml:"type"`
 	// Prefix is prepended to every object key.
 	Prefix string   `yaml:"prefix"`
 	S3     S3Config `yaml:"s3"`
 	HTTP   HTTPSink `yaml:"http"`
+	// GDrive, OneDrive and Dropbox authenticate with an OAuth refresh token.
+	GDrive   OAuthDrive   `yaml:"gdrive,omitempty"`
+	OneDrive OAuthDrive   `yaml:"onedrive,omitempty"`
+	Dropbox  OAuthDrive   `yaml:"dropbox,omitempty"`
+	WebDAV   WebDAVConfig `yaml:"webdav,omitempty"`
+	Azure    AzureConfig  `yaml:"azure,omitempty"`
 	// Concurrency is the number of parallel uploads.
 	Concurrency int      `yaml:"concurrency"`
 	Timeout     Duration `yaml:"timeout"`
@@ -168,6 +174,36 @@ type HTTPSink struct {
 	URL     string            `yaml:"url"`
 	Method  string            `yaml:"method"`
 	Headers map[string]string `yaml:"headers"`
+}
+
+// OAuthDrive is a consumer or business cloud drive. Aerie never writes to
+// disk, so a refresh token that the provider rotates is kept in memory only:
+// after a restart the one in the configuration is used again.
+type OAuthDrive struct {
+	ClientID string `yaml:"client_id"`
+	// ClientSecret is empty for public clients.
+	ClientSecret string `yaml:"client_secret"`
+	RefreshToken string `yaml:"refresh_token"`
+	// FolderID is the Google Drive folder to upload into (default: My Drive).
+	FolderID string `yaml:"folder_id,omitempty"`
+	// DriveID selects a OneDrive or SharePoint drive (default: the user's).
+	DriveID string `yaml:"drive_id,omitempty"`
+	// Tenant is the Microsoft identity tenant (default: common).
+	Tenant string `yaml:"tenant,omitempty"`
+}
+
+// WebDAVConfig uploads to Nextcloud, ownCloud, a NAS or any WebDAV server.
+type WebDAVConfig struct {
+	// URL of an existing collection to upload into.
+	URL      string `yaml:"url"`
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+}
+
+// AzureConfig uploads to Azure Blob Storage.
+type AzureConfig struct {
+	// ContainerURL is the container's SAS URL, with create and write rights.
+	ContainerURL string `yaml:"container_url"`
 }
 
 // CameraConfig describes one camera of the pool.
@@ -524,9 +560,23 @@ func (p *PoolConfig) Validate() error {
 		if !strings.Contains(p.Storage.HTTP.URL, "{key}") {
 			errs = append(errs, errors.New("pool.storage.http.url must contain {key}"))
 		}
+	case "gdrive":
+		errs = append(errs, p.Storage.GDrive.validate("gdrive", true))
+	case "onedrive":
+		errs = append(errs, p.Storage.OneDrive.validate("onedrive", false))
+	case "dropbox":
+		errs = append(errs, p.Storage.Dropbox.validate("dropbox", false))
+	case "webdav":
+		if !isHTTPURL(p.Storage.WebDAV.URL) {
+			errs = append(errs, errors.New("pool.storage.webdav.url must be an http(s) URL"))
+		}
+	case "azure":
+		if !isHTTPURL(p.Storage.Azure.ContainerURL) {
+			errs = append(errs, errors.New("pool.storage.azure.container_url must be an http(s) URL"))
+		}
 	case "discard":
 	default:
-		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, http, discard", p.Storage.Type))
+		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, discard", p.Storage.Type))
 	}
 	for name, cam := range p.Cameras {
 		if !cameraName.MatchString(name) {
@@ -556,6 +606,22 @@ func (p *PoolConfig) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (o OAuthDrive) validate(name string, needSecret bool) error {
+	if o.ClientID == "" || o.RefreshToken == "" || (needSecret && o.ClientSecret == "") {
+		want := "client_id and refresh_token"
+		if needSecret {
+			want = "client_id, client_secret and refresh_token"
+		}
+		return fmt.Errorf("pool.storage.%s needs %s", name, want)
+	}
+	return nil
+}
+
+func isHTTPURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
 }
 
 // CameraNames returns the enabled camera names, sorted.
