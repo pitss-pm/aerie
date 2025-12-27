@@ -132,6 +132,12 @@ camera, node, start, end and keyframe flag as object metadata.
 With `api.token` set, every endpoint except `/api/health` needs
 `Authorization: Bearer <token>` (or `?token=` for players).
 
+## Storage backends
+
+`pool.storage.type` is one of `s3` (AWS, R2, B2, MinIO, GCS), `gdrive`,
+`onedrive`, `dropbox`, `webdav` (Nextcloud, ownCloud, NAS), `azure`, `http` or
+`discard`. See [docs/STORAGE.md](docs/STORAGE.md) for each one's settings.
+
 ## Android
 
 ```bash

@@ -21,8 +21,8 @@ android:         ## CLI for Termux / adb shell (no cgo)
 	GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/aerie-android-arm64 ./cmd/aerie
 
 android-aar:     ## library for the Android app (needs the Android SDK + NDK)
-	go run golang.org/x/mobile/cmd/gomobile@latest init
-	go run golang.org/x/mobile/cmd/gomobile@latest bind -target=android -androidapi 24 -o android/app/libs/aerie.aar ./mobile
+	go run golang.org/x/mobile/cmd/gomobile init
+	go run golang.org/x/mobile/cmd/gomobile bind -target=android -androidapi 24 -o android/app/libs/aerie.aar ./mobile
 
 docker:
 	docker build -t aerie:$(VERSION) .

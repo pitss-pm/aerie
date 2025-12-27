@@ -30,6 +30,16 @@ func NewSink(cfg config.StorageConfig) (Sink, error) {
 		return newS3(cfg.S3)
 	case "http":
 		return &HTTPSink{cfg: cfg.HTTP, client: &http.Client{}}, nil
+	case "gdrive":
+		return newGDrive(cfg.GDrive), nil
+	case "onedrive":
+		return newOneDrive(cfg.OneDrive), nil
+	case "dropbox":
+		return newDropbox(cfg.Dropbox), nil
+	case "webdav":
+		return newWebDAV(cfg.WebDAV)
+	case "azure":
+		return newAzure(cfg.Azure)
 	case "discard":
 		return Discard{}, nil
 	}

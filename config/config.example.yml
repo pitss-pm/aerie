@@ -48,7 +48,7 @@ api:
 pool:
   version: 1   # bump when you edit; nodes adopt the highest version they see
   storage:
-    type: s3                      # s3 | http | discard
+    type: s3                      # s3 | gdrive | onedrive | dropbox | webdav | azure | http | discard
     prefix: home
     s3:
       endpoint: https://s3.eu-central-1.amazonaws.com   # or MinIO, R2, B2, GCS (HMAC)...
@@ -56,6 +56,12 @@ pool:
       bucket: my-camera-archive
       access_key: "{AERIE_S3_ACCESS_KEY}"
       secret_key: "{AERIE_S3_SECRET_KEY}"
+    # Other backends (see docs/STORAGE.md):
+    # gdrive:   { client_id: …, client_secret: "{AERIE_GDRIVE_SECRET}", refresh_token: "{AERIE_GDRIVE_TOKEN}", folder_id: … }
+    # onedrive: { client_id: …, refresh_token: "{AERIE_ONEDRIVE_TOKEN}" }
+    # dropbox:  { client_id: …, client_secret: "{AERIE_DROPBOX_SECRET}", refresh_token: "{AERIE_DROPBOX_TOKEN}" }
+    # webdav:   { url: https://cloud.example.com/remote.php/dav/files/me/cams, username: me, password: "{AERIE_WEBDAV_PASSWORD}" }
+    # azure:    { container_url: "{AERIE_AZURE_SAS_URL}" }
     concurrency: 4
     timeout: 60s
     max_backoff: 60s

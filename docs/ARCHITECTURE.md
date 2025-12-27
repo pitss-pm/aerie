@@ -12,7 +12,7 @@
 | `internal/buffer` | per-camera rings of segments; the store that holds them to the budget |
 | `internal/memory` | the governor: budget from `/proc/meminfo` / cgroup, min/max, GC limit |
 | `internal/sysmem` | reads system memory (Linux and Android) |
-| `internal/upload` | sinks (S3-compatible, HTTP, discard) and the retrying priority uploader |
+| `internal/upload` | sinks (S3-compatible, Google Drive, OneDrive, Dropbox, WebDAV, Azure Blob, HTTP, discard) and the retrying priority uploader |
 | `internal/mesh` | membership: signed heartbeats, multicast + unicast gossip, failure detection |
 | `internal/placement` | the pure function from (cameras, nodes) to an assignment |
 | `internal/node` | orchestration: reconcile assignment → camera runners, handoff, pool sync |
