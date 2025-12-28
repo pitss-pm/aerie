@@ -1,0 +1,418 @@
+package api
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"aerie/internal/live"
+	"aerie/internal/nvr"
+)
+
+const (
+	// compatVersion is the API release this follows.
+	compatVersion = "0.16.3"
+	sessionCookie = "aerie_session"
+	sessionLength = 24 * time.Hour
+	maxTranscodes = 6
+)
+
+// nvrAPI is the extended HTTP and websocket API. See
+// docs/FEATURES.md for what is implemented.
+type nvrAPI struct {
+	s       *Server
+	cfg     *nvr.Config
+	ui      fs.FS
+	log     *slog.Logger
+	started time.Time
+	ffmpeg  string
+
+	transcodes chan struct{}
+
+	mu       sync.Mutex
+	history  []map[string]any
+	failures []time.Time
+}
+
+// EnableNVR adds the extended API, and the web UI if uiDir is set.
+// Call it before serving.
+func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
+	a := &nvrAPI{s: s, cfg: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes)}
+	a.ffmpeg, _ = exec.LookPath(s.n.Config().Node.FFmpegPath)
+	s.nvr = a
+	s.mux.HandleFunc("POST /api/login", a.login)
+	s.mux.HandleFunc("GET /api/logout", a.logout)
+	s.mux.HandleFunc("/api/", s.auth(a.api))
+	s.mux.HandleFunc("GET /ws", s.auth(a.events))
+	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
+	s.mux.HandleFunc("GET /live/jsmpeg/{camera}", s.auth(a.jsmpeg))
+	if uiDir != "" {
+		a.ui = os.DirFS(uiDir)
+		s.mux.HandleFunc("/", a.static)
+	}
+}
+
+// --- Sign in ------------------------------------------------------------------
+
+// sign makes a session value that is only valid until exp and only for this
+// API token, so nothing has to be stored.
+func (s *Server) sign(exp int64) string {
+	e := strconv.FormatInt(exp, 10)
+	m := hmac.New(sha256.New, []byte(s.token))
+	m.Write([]byte("aerie session " + e))
+	return e + "." + hex.EncodeToString(m.Sum(nil))
+}
+
+func (s *Server) session(r *http.Request) bool {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil || s.token == "" {
+		return false
+	}
+	e, _, _ := strings.Cut(c.Value, ".")
+	exp, err := strconv.ParseInt(e, 10, 64)
+	return err == nil && time.Now().Unix() < exp && hmac.Equal([]byte(c.Value), []byte(s.sign(exp)))
+}
+
+// login takes the API token as the password of the user "admin".
+func (a *nvrAPI) login(w http.ResponseWriter, r *http.Request) {
+	var body struct{ User, Password string }
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body) != nil {
+		fail(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+	a.mu.Lock()
+	for len(a.failures) > 0 && time.Since(a.failures[0]) > time.Minute {
+		a.failures = a.failures[1:]
+	}
+	limited := len(a.failures) >= 10
+	a.mu.Unlock()
+	if limited {
+		fail(w, http.StatusTooManyRequests, "Too many attempts")
+		return
+	}
+	if body.User != "admin" || subtle.ConstantTimeCompare([]byte(body.Password), []byte(a.s.token)) != 1 {
+		a.mu.Lock()
+		a.failures = append(a.failures, time.Now())
+		a.mu.Unlock()
+		fail(w, http.StatusUnauthorized, "Login failed")
+		return
+	}
+	a.cookie(w, r, a.s.sign(time.Now().Add(sessionLength).Unix()), int(sessionLength.Seconds()))
+}
+
+func (a *nvrAPI) logout(w http.ResponseWriter, r *http.Request) {
+	a.cookie(w, r, "", -1)
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+func (a *nvrAPI) cookie(w http.ResponseWriter, r *http.Request, v string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
+		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+}
+
+// --- Web UI -------------------------------------------------------------------
+
+func (a *nvrAPI) static(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if path.Ext(name) == "" { // a page of the single page app
+		if name = "index.html"; r.URL.Path == "/login" {
+			name = "login.html"
+		} else if a.s.token != "" && !a.s.session(r) {
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	} else if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	b, err := fs.ReadFile(a.ui, name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	switch path.Ext(name) {
+	case ".html", ".js", ".css", ".webmanifest":
+		// The build leaves a placeholder for the path it is served under.
+		b = bytes.ReplaceAll(b, []byte("/BASE_PATH/"), []byte("/"))
+		b = bytes.ReplaceAll(b, []byte("/BASE_PATH"), nil)
+	}
+	if path.Ext(name) == ".webmanifest" {
+		w.Header().Set("Content-Type", "application/manifest+json")
+	}
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(b))
+}
+
+// --- API ----------------------------------------------------------------------
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]any{"success": false, "message": msg})
+}
+
+// emptyLists and emptyObjects answer queries about things Aerie does not
+// produce yet (tracked objects, reviews, exports): truthfully, there are none.
+var emptyLists = map[string]bool{"events": true, "events/explore": true, "events/search": true, "events/summary": true,
+	"event_ids": true, "timeline": true, "review": true, "review_ids": true, "review/activity/motion": true,
+	"exports": true, "sub_labels": true, "recognized_license_plates": true}
+
+var emptyObjects = map[string]bool{"faces": true, "recordings/summary": true, "timeline/hourly": true}
+
+func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
+	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api"), "/")
+	if r.Method != http.MethodGet {
+		fail(w, http.StatusNotImplemented, "Aerie does not support this yet")
+		return
+	}
+	switch {
+	case p == "version":
+		io.WriteString(w, compatVersion+"-aerie")
+		return
+	case p == "profile":
+		writeJSON(w, map[string]string{"username": "admin", "role": "admin"})
+		return
+	case p == "users":
+		writeJSON(w, []map[string]string{{"username": "admin", "role": "admin"}})
+		return
+	case p == "config":
+		writeJSON(w, a.cfg.Document())
+		return
+	case p == "config/raw":
+		writeJSON(w, a.cfg.Raw())
+		return
+	case p == "stats/history":
+		a.mu.Lock()
+		h := append([]map[string]any{}, a.history...)
+		a.mu.Unlock()
+		writeJSON(w, h)
+		return
+	case p == "labels":
+		writeJSON(w, a.cfg.Labels())
+		return
+	case p == "recordings/storage":
+		writeJSON(w, a.storage())
+		return
+	case p == "review/summary":
+		writeJSON(w, map[string]any{"last24Hours": map[string]int{
+			"reviewed_alert": 0, "reviewed_detection": 0, "total_alert": 0, "total_detection": 0}})
+		return
+	case emptyLists[p]:
+		writeJSON(w, []any{})
+		return
+	case emptyObjects[p]:
+		writeJSON(w, map[string]any{})
+		return
+	case strings.HasPrefix(p, "logs/"):
+		writeJSON(w, map[string]any{"lines": []string{"Aerie logs to its standard error; see docker logs."}, "totalLines": 1})
+		return
+	case strings.HasPrefix(p, "go2rtc/streams/"):
+		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.cfg.Known(name) {
+			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": []string{"video, recvonly"}}}, "consumers": []any{}})
+			return
+		}
+	}
+	if cam, rest, ok := strings.Cut(p, "/"); ok && a.cfg.Known(cam) {
+		switch rest {
+		case "latest.jpg", "latest.webp", "latest.png", "latest.jpeg":
+			r.SetPathValue("name", cam)
+			a.s.latest(w, r) // always JPEG, which browsers go by
+			return
+		case "recordings", "recordings/summary":
+			writeJSON(w, []any{})
+			return
+		case "ptz/info":
+			writeJSON(w, map[string]any{})
+			return
+		}
+	}
+	fail(w, http.StatusNotImplemented, "Aerie does not support this yet")
+}
+
+const mb = 1 << 20
+
+func (a *nvrAPI) stats() map[string]any {
+	st := a.s.n.Status()
+	cams := map[string]any{}
+	// Cameras that another node records have no figures here.
+	for _, n := range a.cfg.Cameras {
+		cams[n] = map[string]any{"camera_fps": 0.0, "process_fps": 0.0, "skipped_fps": 0.0, "detection_fps": 0.0,
+			"detection_enabled": false, "pid": 0, "capture_pid": 0, "ffmpeg_pid": 0, "audio_rms": 0.0, "audio_dBFS": 0.0}
+	}
+	for _, c := range st.Cameras {
+		if m, ok := cams[c.Name].(map[string]any); ok && c.Runtime != nil {
+			m["camera_fps"] = c.Runtime.FPS
+		}
+	}
+	ram := map[string]any{"total": float64(st.Memory.Budget) / mb, "used": float64(st.Memory.Used) / mb,
+		"free": float64(st.Memory.Budget-st.Memory.Used) / mb, "mount_type": "memory"}
+	none := map[string]any{"total": 0.0, "used": 0.0, "free": 0.0, "mount_type": "none"}
+	return map[string]any{
+		"cameras": cams, "detectors": map[string]any{}, "detection_fps": 0.0, "embeddings": map[string]any{},
+		"cpu_usages": map[string]any{}, "gpu_usages": map[string]any{}, "processes": map[string]any{},
+		"bandwidth_usages": map[string]any{},
+		"service": map[string]any{
+			"uptime": int(time.Since(a.started).Seconds()), "version": compatVersion + "-aerie",
+			"latest_version": "unknown", "temperatures": map[string]any{}, "last_updated": time.Now().Unix(),
+			"storage": map[string]any{"/media/nvr/recordings": ram, "/media/nvr/clips": none, "/tmp/cache": ram, "/dev/shm": none},
+		},
+	}
+}
+
+func (a *nvrAPI) storage() map[string]any {
+	st := a.s.n.Status()
+	out := map[string]any{}
+	for _, c := range st.Cameras {
+		if c.Buffer == nil || c.Runtime == nil {
+			continue
+		}
+		hours := max(time.Since(c.Runtime.Since).Hours(), 1.0/60)
+		out[c.Name] = map[string]any{"usage": float64(c.Buffer.MemoryBytes) / mb, "bandwidth": float64(c.Buffer.BytesIn) / mb / hours,
+			"usage_percent": float64(c.Buffer.MemoryBytes) / float64(max(st.Memory.Budget, 1)) * 100}
+	}
+	return out
+}
+
+// --- Websockets ---------------------------------------------------------------
+
+// The default origin check only lets pages of this host connect.
+var upgrader = websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 64 << 10}
+
+// events is the topic socket: the UI asks for state, the server pushes it.
+func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	ws.SetReadLimit(64 << 10)
+	var mu sync.Mutex
+	send := func(topic string, payload any) error {
+		text, ok := payload.(string)
+		if !ok {
+			b, _ := json.Marshal(payload)
+			text = string(b)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		return ws.WriteJSON(map[string]any{"topic": topic, "payload": text})
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			if send("stats", a.stats()) != nil {
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	for {
+		var m struct {
+			Topic   string `json:"topic"`
+			Payload any    `json:"payload"`
+		}
+		_, b, err := ws.ReadMessage()
+		if err != nil {
+			return
+		}
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		switch m.Topic {
+		case "onConnect":
+			activity := map[string]any{}
+			for _, n := range a.cfg.Cameras {
+				activity[n] = map[string]any{"config": a.cfg.TopicState(n), "motion": false, "objects": []any{}}
+			}
+			send("camera_activity", activity)
+			send("model_state", map[string]any{})
+			send("embeddings_reindex_progress", map[string]any{})
+		case "modelState":
+			send("model_state", map[string]any{})
+		case "embeddingsReindexProgress":
+			send("embeddings_reindex_progress", map[string]any{})
+		default:
+			a.log.Warn("ui command not supported yet", "topic", m.Topic)
+		}
+	}
+}
+
+func (a *nvrAPI) mse(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("src")
+	ring := a.s.n.Ring(name)
+	if ring == nil {
+		fail(w, http.StatusNotFound, "camera is not streaming on this node")
+		return
+	}
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	a.log.Debug("live view ended", "camera", name, "reason", live.MSE(r.Context(), ws, ring))
+}
+
+func (a *nvrAPI) jsmpeg(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("camera")
+	ring := a.s.n.Ring(name)
+	if ring == nil || a.ffmpeg == "" {
+		fail(w, http.StatusNotFound, "camera cannot be transcoded on this node")
+		return
+	}
+	select {
+	case a.transcodes <- struct{}{}:
+		defer func() { <-a.transcodes }()
+	default:
+		fail(w, http.StatusServiceUnavailable, "too many transcoded live views")
+		return
+	}
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer ws.Close()
+	width, height := a.cfg.DetectSize(name)
+	a.log.Debug("transcoded live view ended", "camera", name, "reason", live.JSMpeg(r.Context(), ws, ring, a.ffmpeg, width, height))
+}
+
+// record keeps stats for the system page's graphs.
+func (a *nvrAPI) record(stop <-chan struct{}) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		a.mu.Lock()
+		if a.history = append(a.history, a.stats()); len(a.history) > 100 {
+			a.history = a.history[1:]
+		}
+		a.mu.Unlock()
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+	}
+}

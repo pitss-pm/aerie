@@ -35,6 +35,7 @@ type Config struct {
 	Memory MemoryConfig `yaml:"memory"`
 	Mesh   MeshConfig   `yaml:"mesh"`
 	API    APIConfig    `yaml:"api"`
+	NVR    NVRConfig    `yaml:"nvr"`
 	Pool   PoolConfig   `yaml:"pool"`
 }
 
@@ -121,6 +122,15 @@ type APIConfig struct {
 	// Token, when set, is required as "Authorization: Bearer <token>" on
 	// every endpoint except /api/health.
 	Token string `yaml:"token"`
+}
+
+// NVRConfig turns on the extended API and web UI.
+type NVRConfig struct {
+	// Config is an NVR config.yml. Its cameras fill the pool when the
+	// pool lists none.
+	Config string `yaml:"config"`
+	// UIDir is a built copy of the web UI.
+	UIDir string `yaml:"ui_dir"`
 }
 
 // PoolConfig is the configuration shared by all nodes of a mesh.

@@ -117,12 +117,19 @@ Objects land at
 `<prefix>/<camera>/YYYY/MM/DD/HH/<UTC start>_<node>_<seq>.ts`, with the
 camera, node, start, end and keyframe flag as object metadata.
 
+## extended API and web UI
+
+Aerie can also serve the NVR API and static UI. With `nvr.config` and `nvr.ui_dir`
+set it reads an NVR `config.yml` and serves the static web UI with live view.
+[docs/FEATURES.md](docs/FEATURES.md) lists what works and what does not yet.
+
 ## API
 
 | Endpoint | |
 |---|---|
 | `GET /api/health` | liveness (no token) |
-| `GET /api/stats` | memory, buffer, uploads, mesh members, per camera state |
+| `GET /api/aerie/stats` | memory, buffer, uploads, mesh members, per camera state |
+| `GET /api/cameras/{name}/latest.jpg` | recent still (needs ffmpeg) |
 | `GET /api/cameras/{name}/live.ts` | live MPEG-TS from the newest keyframe in RAM |
 | `GET /api/cameras/{name}/segments[/{seq}]` | segments in RAM, and their bytes |
 | `GET` / `PUT /api/pool` | pool with secrets masked / replace the pool (needs `api.token`) |

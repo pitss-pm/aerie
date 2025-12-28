@@ -1,0 +1,49 @@
+# NVR feature
+
+Aerie is a cloud-first, self-hosted NVR written in Go, with recordings held
+in memory and stored in the cloud. The API has 108 routes.
+It is implemented entirely in Go.
+
+Anything not implemented answers `501`, or an empty list where the truthful answer
+is "none". Switches that are not implemented show as off.
+
+| Area | State |
+|---|---|
+| `config.yml` parsing, defaults, camera inheritance | implemented; validated against the golden fixture in `internal/nvr/testdata` |
+| Config validation, saving from the UI | not started |
+| Web UI | serves the static UI from `nvr.ui_dir`; React UI at `/aerie/` |
+| Sign in | one `admin` user, password = `api.token`; users and roles not started |
+| Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
+| Stats, system page | camera fps and memory; CPU, GPU and process figures not started |
+| Recording | Aerie's memory buffer and cloud upload |
+| Playback, timeline, retention | not started; needs an index of uploaded segments |
+| Motion detection | not started |
+| Object detection and tracking | not started |
+| Events, snapshots, review, explore | not started; needs detection and a database |
+| Exports, previews, birdseye | not started |
+| Audio detection | not started |
+| Semantic search, faces, plates, generated descriptions | not started |
+| PTZ, autotracking | not started |
+| MQTT, web push notifications | not started |
+
+## Order of work
+
+1. Segment index, playback and retention.
+2. Motion detection, then object detection (ONNX) and tracking.
+3. Events, snapshots, review and explore.
+4. Users, config editing, exports, previews, notifications, MQTT, PTZ.
+5. Enrichments: semantic search, faces, plates.
+
+## Turning it on
+
+```yaml
+nvr:
+  config: /nvr.yml   # an NVR config.yml
+  ui_dir: /ui            # a built static web directory
+```
+
+With `nvr.config` set, `/api/stats` answers in the extended format. Aerie's own is
+always at `/api/aerie/stats`.
+
+`internal/nvr/defaults.json` and `testdata/golden.json` were written by
+Aerie's configuration model (MIT, see LICENSE).

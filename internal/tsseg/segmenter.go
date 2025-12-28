@@ -4,6 +4,7 @@
 package tsseg
 
 import (
+	"sync/atomic"
 	"time"
 )
 
@@ -40,6 +41,7 @@ type Segmenter struct {
 	packets   int64
 	keyframes int64
 	resyncs   int64
+	frames    atomic.Int64
 }
 
 // New makes a segmenter that cuts at the first keyframe after dur, or at the
@@ -65,6 +67,9 @@ func (s *Segmenter) Reset() {
 func (s *Segmenter) Stats() (packets, keyframes, resyncs int64) {
 	return s.packets, s.keyframes, s.resyncs
 }
+
+// Frames counts the video frames seen. It is safe to call at any time.
+func (s *Segmenter) Frames() int64 { return s.frames.Load() }
 
 // Write consumes stream bytes in any chunking.
 func (s *Segmenter) Write(p []byte) (int, error) {
@@ -141,6 +146,7 @@ func (s *Segmenter) handle(pkt []byte) {
 	frameStart := false
 	if pid == s.videoPID && pusi {
 		frameStart = true
+		s.frames.Add(1)
 		keyframe = rai || s.payloadHasKeyframe(payload)
 		if keyframe {
 			s.keyframes++
