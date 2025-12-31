@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 
+	"aerie/internal/archive"
 	"aerie/internal/buffer"
 	"aerie/internal/config"
 	"aerie/internal/memory"
@@ -19,6 +20,7 @@ type Status struct {
 	Memory      memory.Stats      `json:"memory"`
 	Buffer      buffer.StoreStats `json:"buffer"`
 	Upload      upload.Stats      `json:"upload"`
+	Archive     archive.Stats     `json:"archive"`
 	Mesh        *MeshStatus       `json:"mesh,omitempty"`
 	Cameras     []CameraStatus    `json:"cameras"`
 }
@@ -43,7 +45,7 @@ type CameraStatus struct {
 func (n *Node) Status() Status {
 	pool := n.Pool()
 	st := Status{Node: n.cfg.Node.ID, PoolVersion: pool.Version, Memory: n.gov.Stats(),
-		Buffer: n.store.Stats(), Upload: n.up.Stats()}
+		Buffer: n.store.Stats(), Upload: n.up.Stats(), Archive: n.arc.Stats()}
 	if n.mesh != nil {
 		st.Mesh = &MeshStatus{Members: n.mesh.Members(), Stats: n.mesh.Stats()}
 	}

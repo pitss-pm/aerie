@@ -16,7 +16,8 @@ is "none". Switches that are not implemented show as off.
 | Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
 | Stats, system page | camera fps and memory; CPU, GPU and process figures not started |
 | Recording | Aerie's memory buffer and cloud upload |
-| Playback, timeline, retention | not started; needs an index of uploaded segments |
+| Playback, history, calendar, downloads | implemented, from memory and from `s3` or `gdrive`; no audio |
+| Retention | by age, total size and free space; `motion` and `active_objects` modes need detection, so everything in the period is kept |
 | Motion detection | not started |
 | Object detection and tracking | not started |
 | Events, snapshots, review, explore | not started; needs detection and a database |
@@ -28,11 +29,10 @@ is "none". Switches that are not implemented show as off.
 
 ## Order of work
 
-1. Segment index, playback and retention.
-2. Motion detection, then object detection (ONNX) and tracking.
-3. Events, snapshots, review and explore.
-4. Users, config editing, exports, previews, notifications, MQTT, PTZ.
-5. Enrichments: semantic search, faces, plates.
+1. Motion detection, then object detection (ONNX) and tracking.
+2. Events, snapshots, review and explore.
+3. Users, config editing, exports, previews, notifications, MQTT, PTZ.
+4. Enrichments: semantic search, faces, plates.
 
 ## Turning it on
 

@@ -176,7 +176,9 @@ type muxer struct {
 	seq           uint32
 }
 
-func (m *muxer) frame(pts, dts int64, au [][]byte, hevc bool) error {
+// sample converts an access unit, remembering its parameter sets. It returns
+// nil until the stream can be decoded.
+func (m *muxer) sample(pts, dts int64, au [][]byte, hevc bool) (*fmp4.Sample, error) {
 	m.h265 = hevc
 	key := false
 	var nalus [][]byte
@@ -217,23 +219,31 @@ func (m *muxer) frame(pts, dts int64, au [][]byte, hevc bool) error {
 		nalus = append(nalus, n)
 	}
 	if len(nalus) == 0 || m.sps == nil || m.pps == nil || hevc && m.vps == nil {
-		return nil
+		return nil, nil
 	}
-	if !m.live && key {
-		m.queue = m.queue[:0] // a newer place to start from
-	}
-	if !key && len(m.queue) == 0 && !m.started {
-		return nil
-	}
-	s := &fmp4.Sample{IsNonSyncSample: !key}
+	s := &fmp4.Sample{}
 	fill := s.FillH264
 	if hevc {
 		fill = s.FillH265
 	}
 	if err := fill(int32(pts-dts), nalus); err != nil {
-		return err
+		return nil, err
 	}
 	s.IsNonSyncSample = !key
+	return s, nil
+}
+
+func (m *muxer) frame(pts, dts int64, au [][]byte, hevc bool) error {
+	s, err := m.sample(pts, dts, au, hevc)
+	if err != nil || s == nil {
+		return err
+	}
+	if !m.live && !s.IsNonSyncSample {
+		m.queue = m.queue[:0] // a newer place to start from
+	}
+	if s.IsNonSyncSample && len(m.queue) == 0 && !m.started {
+		return nil
+	}
 	m.queue = append(m.queue, frame{dts, s})
 	if m.live {
 		return m.flush()

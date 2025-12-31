@@ -160,7 +160,22 @@ type StorageConfig struct {
 	Timeout     Duration `yaml:"timeout"`
 	// MaxBackoff caps the delay between retries of a failed upload. Failed
 	// segments stay in memory and are retried until they are evicted.
-	MaxBackoff Duration `yaml:"max_backoff"`
+	MaxBackoff Duration        `yaml:"max_backoff"`
+	Retention  RetentionConfig `yaml:"retention,omitempty"`
+}
+
+// RetentionConfig deletes old video from storage, oldest first. Deletion is
+// permanent, so nothing happens until Enabled is set. Only storage that Aerie
+// can list supports it: s3 and gdrive.
+type RetentionConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Days to keep video, unless the camera sets retain_days. 0 = no limit.
+	Days float64 `yaml:"days"`
+	// MaxSize caps the video kept in storage. 0 = no limit.
+	MaxSize ByteSize `yaml:"max_size"`
+	// MinFree keeps this much of the account's quota free, where the
+	// storage reports one (gdrive). 0 = not checked.
+	MinFree ByteSize `yaml:"min_free"`
 }
 
 // S3Config works with AWS S3 and S3 compatible services (MinIO, Cloudflare R2,
@@ -233,8 +248,10 @@ type CameraConfig struct {
 	Buffer  BufferConfig  `yaml:"buffer"`
 	// Upload sends segments to storage. When false the camera is kept in
 	// memory only (live view and the hot window), and nothing leaves the node.
-	Upload    *bool           `yaml:"upload"`
-	Placement PlacementConfig `yaml:"placement"`
+	Upload *bool `yaml:"upload"`
+	// RetainDays overrides storage.retention.days. 0 = use that.
+	RetainDays float64         `yaml:"retain_days,omitempty"`
+	Placement  PlacementConfig `yaml:"placement"`
 }
 
 // FFmpegConfig mirrors the ffmpeg section.
@@ -588,7 +605,15 @@ func (p *PoolConfig) Validate() error {
 	default:
 		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, discard", p.Storage.Type))
 	}
+	if r := p.Storage.Retention; r.Enabled && p.Storage.Type != "s3" && p.Storage.Type != "gdrive" {
+		errs = append(errs, fmt.Errorf("pool.storage.retention is not supported for %s", p.Storage.Type))
+	} else if r.Days < 0 {
+		errs = append(errs, errors.New("pool.storage.retention.days must not be negative"))
+	}
 	for name, cam := range p.Cameras {
+		if cam.RetainDays < 0 {
+			errs = append(errs, fmt.Errorf("camera %s: retain_days must not be negative", name))
+		}
 		if !cameraName.MatchString(name) {
 			errs = append(errs, fmt.Errorf("camera name %q may only use letters, digits, _ and -", name))
 		}

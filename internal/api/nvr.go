@@ -59,6 +59,7 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("POST /api/login", a.login)
 	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("/api/", s.auth(a.api))
+	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
 	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
 	s.mux.HandleFunc("GET /live/jsmpeg/{camera}", s.auth(a.jsmpeg))
@@ -173,7 +174,7 @@ var emptyLists = map[string]bool{"events": true, "events/explore": true, "events
 	"event_ids": true, "timeline": true, "review": true, "review_ids": true, "review/activity/motion": true,
 	"exports": true, "sub_labels": true, "recognized_license_plates": true}
 
-var emptyObjects = map[string]bool{"faces": true, "recordings/summary": true, "timeline/hourly": true}
+var emptyObjects = map[string]bool{"faces": true, "timeline/hourly": true}
 
 func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api"), "/")
@@ -206,6 +207,9 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 	case p == "labels":
 		writeJSON(w, a.cfg.Labels())
 		return
+	case p == "recordings/summary":
+		a.recordingDays(w, r)
+		return
 	case p == "recordings/storage":
 		writeJSON(w, a.storage())
 		return
@@ -213,7 +217,7 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"last24Hours": map[string]int{
 			"reviewed_alert": 0, "reviewed_detection": 0, "total_alert": 0, "total_detection": 0}})
 		return
-	case emptyLists[p]:
+	case emptyLists[p], strings.HasPrefix(p, "preview/"):
 		writeJSON(w, []any{})
 		return
 	case emptyObjects[p]:
@@ -234,11 +238,24 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("name", cam)
 			a.s.latest(w, r) // always JPEG, which browsers go by
 			return
-		case "recordings", "recordings/summary":
-			writeJSON(w, []any{})
+		case "recordings":
+			a.recordings(w, r, cam)
+			return
+		case "recordings/summary":
+			a.recordingHours(w, r, cam)
 			return
 		case "ptz/info":
 			writeJSON(w, map[string]any{})
+			return
+		}
+		if at, ok := strings.CutPrefix(rest, "recordings/"); ok {
+			if at, ext, ok := strings.Cut(at, "/snapshot."); ok && ext != "" {
+				a.recordingStill(w, r, cam, at)
+				return
+			}
+		}
+		if span, ok := strings.CutSuffix(rest, "/clip.mp4"); ok {
+			a.clip(w, r, cam, span)
 			return
 		}
 	}
@@ -262,6 +279,12 @@ func (a *nvrAPI) stats() map[string]any {
 	}
 	ram := map[string]any{"total": float64(st.Memory.Budget) / mb, "used": float64(st.Memory.Used) / mb,
 		"free": float64(st.Memory.Budget-st.Memory.Used) / mb, "mount_type": "memory"}
+	arc := st.Archive
+	stored := map[string]any{"total": float64(arc.Bytes) / mb, "used": float64(arc.Bytes) / mb, "free": 0.0, "mount_type": st.Upload.Sink}
+	if arc.QuotaTotal > 0 {
+		stored["total"], stored["used"] = float64(arc.QuotaTotal)/mb, float64(arc.QuotaUsed)/mb
+		stored["free"] = float64(arc.QuotaTotal-arc.QuotaUsed) / mb
+	}
 	none := map[string]any{"total": 0.0, "used": 0.0, "free": 0.0, "mount_type": "none"}
 	return map[string]any{
 		"cameras": cams, "detectors": map[string]any{}, "detection_fps": 0.0, "embeddings": map[string]any{},
@@ -270,7 +293,7 @@ func (a *nvrAPI) stats() map[string]any {
 		"service": map[string]any{
 			"uptime": int(time.Since(a.started).Seconds()), "version": compatVersion + "-aerie",
 			"latest_version": "unknown", "temperatures": map[string]any{}, "last_updated": time.Now().Unix(),
-			"storage": map[string]any{"/media/nvr/recordings": ram, "/media/nvr/clips": none, "/tmp/cache": ram, "/dev/shm": none},
+			"storage": map[string]any{"/media/nvr/recordings": stored, "/media/nvr/clips": none, "/tmp/cache": ram, "/dev/shm": none},
 		},
 	}
 }
@@ -279,12 +302,14 @@ func (a *nvrAPI) storage() map[string]any {
 	st := a.s.n.Status()
 	out := map[string]any{}
 	for _, c := range st.Cameras {
-		if c.Buffer == nil || c.Runtime == nil {
-			continue
+		use := st.Archive.Cameras[c.Name]
+		bandwidth := 0.0
+		if c.Buffer != nil && c.Runtime != nil {
+			bandwidth = float64(c.Buffer.BytesIn) / mb / max(time.Since(c.Runtime.Since).Hours(), 1.0/60)
 		}
-		hours := max(time.Since(c.Runtime.Since).Hours(), 1.0/60)
-		out[c.Name] = map[string]any{"usage": float64(c.Buffer.MemoryBytes) / mb, "bandwidth": float64(c.Buffer.BytesIn) / mb / hours,
-			"usage_percent": float64(c.Buffer.MemoryBytes) / float64(max(st.Memory.Budget, 1)) * 100}
+		total := max(st.Archive.QuotaTotal, st.Archive.Bytes, 1)
+		out[c.Name] = map[string]any{"usage": float64(use.Bytes) / mb, "bandwidth": bandwidth,
+			"usage_percent": float64(use.Bytes) / float64(total) * 100}
 	}
 	return out
 }

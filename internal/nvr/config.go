@@ -264,9 +264,15 @@ func (c *Config) Pool() map[string]config.CameraConfig {
 			}
 		}
 		enabled, upload := c.CameraOn(name, "enabled"), c.CameraOn(name, "record", "enabled")
-		out[name] = config.CameraConfig{URL: fmt.Sprint(pick["path"]), Enabled: &enabled, Upload: &upload}
+		out[name] = config.CameraConfig{URL: fmt.Sprint(pick["path"]), Enabled: &enabled, Upload: &upload, RetainDays: c.RetainDays(name)}
 	}
 	return out
+}
+
+// RetainDays is how long a camera's recordings are kept.
+func (c *Config) RetainDays(name string) float64 {
+	d, _ := section(section(section(section(c.doc, "cameras"), name), "record"), "retain")["days"].(float64)
+	return max(d, 0)
 }
 
 func section(m object, key string) object {

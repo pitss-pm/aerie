@@ -28,6 +28,20 @@ type snapshot struct {
 	jpeg []byte
 }
 
+// acquire waits for a decoder slot.
+func (s *snapshots) acquire(ctx context.Context) (release func(), ok bool) {
+	s.once.Do(func() {
+		s.slots = make(chan struct{}, snapshotWorkers)
+		s.cache = map[string]snapshot{}
+	})
+	select {
+	case s.slots <- struct{}{}:
+		return func() { <-s.slots }, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
 // latest serves a recent still of a camera, decoded from the video in memory.
 // ffmpeg reads and writes pipes only.
 func (s *Server) latest(w http.ResponseWriter, r *http.Request) {
@@ -42,16 +56,11 @@ func (s *Server) latest(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this node has no ffmpeg to make previews", http.StatusNotImplemented)
 		return
 	}
-	s.snaps.once.Do(func() {
-		s.snaps.slots = make(chan struct{}, snapshotWorkers)
-		s.snaps.cache = map[string]snapshot{}
-	})
-	select {
-	case s.snaps.slots <- struct{}{}:
-		defer func() { <-s.snaps.slots }()
-	case <-r.Context().Done():
+	release, ok := s.snaps.acquire(r.Context())
+	if !ok {
 		return
 	}
+	defer release()
 	s.snaps.mu.Lock()
 	snap := s.snaps.cache[name]
 	s.snaps.mu.Unlock()

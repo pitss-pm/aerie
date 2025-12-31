@@ -29,6 +29,8 @@ type Uploader struct {
 	inflight int
 	idle     *sync.Cond
 
+	onUploaded func(Object)
+
 	uploaded  atomic.Int64
 	bytes     atomic.Int64
 	failures  atomic.Int64
@@ -100,6 +102,18 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 	u.mu.Unlock()
 	u.signal()
 	return nil
+}
+
+// OnUploaded registers f, which learns where each recording was stored.
+// Call it before Run.
+func (u *Uploader) OnUploaded(f func(Object)) { u.onUploaded = f }
+
+// Library returns the storage if it can be read back, or nil.
+func (u *Uploader) Library() Library {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	l, _ := u.sink.(Library)
+	return l
 }
 
 // SetSink replaces the sink (tests).
@@ -213,9 +227,19 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 		"Keyframe": strconv.FormatBool(info.Keyframe),
 	}
 	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
-	err := sink.Put(pctx, key, s.Reader(), info.Size, meta)
+	var ref string
+	var err error
+	if lib, ok := sink.(Library); ok {
+		ref, err = lib.PutRef(pctx, key, s.Reader(), info.Size, meta)
+	} else {
+		err = sink.Put(pctx, key, s.Reader(), info.Size, meta)
+	}
 	cancel()
 	if err == nil {
+		// Before EndUpload frees it, so it is always found somewhere.
+		if u.onUploaded != nil && ref != "" {
+			u.onUploaded(Object{Camera: info.Camera, Start: info.Start, End: info.End, Size: info.Size, Ref: ref})
+		}
 		ring.EndUpload(s, true)
 		u.uploaded.Add(1)
 		u.bytes.Add(info.Size)

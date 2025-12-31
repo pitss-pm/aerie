@@ -80,6 +80,32 @@ storage:
     container_url: "{AERIE_AZURE_SAS_URL}"   # container SAS with create + write
 ```
 
+## Playback and deleting old video
+
+Aerie can list, play and delete recordings on `s3` and `gdrive`. The other
+backends only store them.
+
+The index of recordings is kept in memory and rebuilt from the storage's
+listing at start. Big archives take a while: Google Drive lists 1,000 files per
+request, and a camera makes about 8,600 a day with 10 second segments.
+
+Nothing is deleted unless you turn it on, because **deletion is permanent** and
+skips the bin, which would still use up the quota:
+
+```yaml
+storage:
+  retention:
+    enabled: true
+    days: 30          # 0 = no age limit; a camera's retain_days overrides it
+    max_size: 500GiB  # 0 = no limit
+    min_free: 20GiB   # gdrive: keep this much of the account free
+```
+
+The oldest video goes first. `max_size` and `min_free` never touch the last
+hour. With `nvr.config`, cameras without `retain_days` take the NVR's
+`record.retain.days`. In a mesh, one node does the deleting. Only files that
+Aerie itself wrote are ever considered.
+
 ## Mesh note
 
 The pool, including these credentials, is shared with mesh peers (encrypted

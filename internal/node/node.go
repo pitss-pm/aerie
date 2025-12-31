@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"aerie/internal/archive"
 	"aerie/internal/buffer"
 	"aerie/internal/config"
 	"aerie/internal/memory"
@@ -33,6 +34,7 @@ type Node struct {
 	gov       *memory.Governor
 	store     *buffer.Store
 	up        *upload.Uploader
+	arc       *archive.Archive
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
 	apiPort   int
@@ -81,6 +83,9 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	n.up = up
 	n.store.OnSegmentClosed(up.Enqueue)
+	n.arc = archive.New(n.store.Get, log)
+	n.arc.SetLibrary(up.Library())
+	up.OnUploaded(n.arc.Add)
 	_, err = exec.LookPath(cfg.Node.FFmpegPath)
 	n.hasFFmpeg = err == nil
 	if _, port, err := net.SplitHostPort(cfg.API.Listen); err == nil {
@@ -111,6 +116,8 @@ func (n *Node) Run(ctx context.Context) error {
 	n.mu.Lock()
 	n.runCtx = ctx
 	n.mu.Unlock()
+
+	go n.arc.Run(ctx, n.retention) // reads the mesh, so only once that runs
 
 	n.log.Info("node started", "node", n.cfg.Node.ID, "memory_budget", config.FormatBytes(n.gov.Budget()),
 		"storage", n.up.Stats().Sink, "cameras_in_pool", len(n.Pool().CameraNames()), "ffmpeg", n.hasFFmpeg)
@@ -163,6 +170,28 @@ func (n *Node) shutdown(upCtx context.Context) error {
 	}
 	n.log.Info("all buffered video uploaded")
 	return nil
+}
+
+// Archive is the index of recordings.
+func (n *Node) Archive() *archive.Archive { return n.arc }
+
+func (n *Node) retention() archive.Policy {
+	pool := n.Pool()
+	p := archive.Policy{RetentionConfig: pool.Storage.Retention, CameraDays: map[string]float64{}, Leader: true}
+	for name, c := range pool.Cameras {
+		p.CameraDays[name] = c.RetainDays
+	}
+	if n.mesh != nil {
+		p.Shared = true
+		if n.mesh.Settling() {
+			p.Leader = false
+		}
+		for _, m := range n.mesh.Members() { // sorted by id
+			p.Leader = p.Leader && m.Self
+			break
+		}
+	}
+	return p
 }
 
 // cameraSpecs turns the pool into placement input.
@@ -390,6 +419,14 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	if !reflect.DeepEqual(p.Storage, n.Pool().Storage) {
 		if err := n.up.SetStorage(p.Storage); err != nil {
 			return err
+		}
+		// A new retention policy alone does not change what is stored.
+		was, now := n.Pool().Storage, p.Storage
+		was.Retention, now.Retention = config.RetentionConfig{}, config.RetentionConfig{}
+		if reflect.DeepEqual(was, now) {
+			n.arc.KeepLibrary(n.up.Library())
+		} else {
+			n.arc.SetLibrary(n.up.Library())
 		}
 	}
 	n.mu.Lock()

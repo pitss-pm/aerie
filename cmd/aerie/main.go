@@ -64,6 +64,14 @@ func main() {
 			cfg.Pool.ApplyDefaults()
 			err = cfg.Validate()
 		}
+		if err == nil {
+			for name, c := range cfg.Pool.Cameras {
+				if c.RetainDays == 0 && nvrCfg.Known(name) {
+					c.RetainDays = nvrCfg.RetainDays(name)
+					cfg.Pool.Cameras[name] = c
+				}
+			}
+		}
 		if err != nil {
 			log.Error("invalid nvr.config", "err", err)
 			os.Exit(1)

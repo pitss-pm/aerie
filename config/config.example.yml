@@ -65,6 +65,11 @@ pool:
     concurrency: 4
     timeout: 60s
     max_backoff: 60s
+    retention:                    # s3 and gdrive; permanent, so off by default
+      enabled: false
+      days: 30
+      max_size: 0
+      min_free: 0
   cameras:
     front_door:
       url: rtsp://viewer:{AERIE_CAM_PASSWORD}@192.168.1.20:554/stream1

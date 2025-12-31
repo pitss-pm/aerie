@@ -87,6 +87,31 @@ func (t *tokenSource) send(req *http.Request, out any) (http.Header, error) {
 	return h, err
 }
 
+// open performs an authorized GET and returns the body.
+func (t *tokenSource) open(req *http.Request) (io.ReadCloser, error) {
+	tok, err := t.token(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := t.client.Do(req)
+	if err != nil {
+		if ue, ok := err.(*url.Error); ok {
+			err = fmt.Errorf("%s %s: %w", req.Method, req.URL.Host, ue.Err)
+		}
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized {
+			t.invalidate(tok)
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return nil, &statusError{req.Method, req.URL.Host, resp.StatusCode, strings.TrimSpace(string(b))}
+	}
+	return resp.Body, nil
+}
+
 type statusError struct {
 	method, host string
 	code         int
@@ -116,7 +141,7 @@ func do(c *http.Client, req *http.Request, out any) (http.Header, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body := io.LimitReader(resp.Body, 1<<20)
+	body := io.LimitReader(resp.Body, 8<<20)
 	if resp.StatusCode/100 != 2 {
 		b, _ := io.ReadAll(io.LimitReader(body, 300))
 		return nil, &statusError{req.Method, req.URL.Host, resp.StatusCode, strings.TrimSpace(string(b))}
