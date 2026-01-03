@@ -236,8 +236,12 @@ func TestGDriveLibrary(t *testing.T) {
 	if len(got) != 2 || got[0].Ref != "a" || got[1].Ref != "b" || got[0].Size != 5 || got[0].End.Sub(got[0].Start) != 10*time.Second {
 		t.Fatalf("%+v", got)
 	}
-	if !strings.Contains(query, "video/mp2t") || !strings.Contains(query, "trashed = false") {
-		t.Fatalf("query %q", query)
+	if query != "mimeType = 'video/mp2t' and trashed = false" {
+		t.Fatalf("query for everything: %q", query)
+	}
+	lib.List(ctx, time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC), func([]Object) error { return nil })
+	if !strings.HasSuffix(query, " and createdTime > '2026-12-20T13:00:00Z'") {
+		t.Fatalf("query for news: %q", query)
 	}
 	body, err := lib.Open(ctx, "a")
 	if err != nil {

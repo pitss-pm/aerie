@@ -91,8 +91,12 @@ func (g *gDrive) PutRef(ctx context.Context, key string, r io.Reader, size int64
 // List reports Aerie's recordings created after from, newest first. The
 // drive.file scope limits this to files that this app made.
 func (g *gDrive) List(ctx context.Context, from time.Time, page func([]Object) error) error {
+	filter := "mimeType = 'video/mp2t' and trashed = false"
+	if !from.IsZero() { // Drive rejects dates as early as Go's zero time
+		filter += " and createdTime > '" + from.UTC().Format(time.RFC3339) + "'"
+	}
 	q := url.Values{
-		"q":                 {"mimeType = 'video/mp2t' and trashed = false and createdTime > '" + from.UTC().Format(time.RFC3339) + "'"},
+		"q":                 {filter},
 		"orderBy":           {"createdTime desc"},
 		"pageSize":          {"1000"},
 		"fields":            {"nextPageToken,files(id,size,appProperties)"},
