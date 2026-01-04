@@ -72,6 +72,10 @@ type Archive struct {
 	freed   int64
 	lastLow time.Time
 
+	policy   func() Policy
+	settings *Settings // saved in the UI; nil = use the configuration
+	loaded   bool      // settings have been looked up
+
 	cmu       sync.Mutex
 	cache     map[cacheKey]*cached
 	cacheSize int64
@@ -111,6 +115,7 @@ func (a *Archive) SetLibrary(l upload.Library) {
 	a.mu.Lock()
 	a.lib, a.ready, a.err, a.total, a.used = l, false, "", 0, 0
 	a.gen++
+	a.settings, a.loaded = nil, false
 	a.cameras, a.bytes = map[string][]entry{}, map[string]int64{}
 	a.mu.Unlock()
 	a.cmu.Lock()
@@ -355,6 +360,9 @@ type Policy struct {
 // Run keeps the index current and applies retention until ctx ends.
 func (a *Archive) Run(ctx context.Context, policy func() Policy) {
 	const refresh, every = time.Minute, 5 * time.Minute
+	a.mu.Lock()
+	a.policy = policy
+	a.mu.Unlock()
 	var listed, swept time.Time
 	gen := -1
 	retry := 5 * time.Second
@@ -388,6 +396,14 @@ func (a *Archive) Run(ctx context.Context, policy func() Policy) {
 			}
 			if ready && time.Since(swept) > every {
 				swept = time.Now()
+				// Another node may have changed them. Without knowing the
+				// settings, delete nothing.
+				if err := a.loadSettings(ctx, lib, gen); err != nil {
+					a.note("load retention settings", err)
+					p.Enabled = false
+				} else {
+					p = a.effective(p)
+				}
 				a.sweep(ctx, lib, gen, p)
 			}
 		}

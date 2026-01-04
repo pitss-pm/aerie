@@ -3,11 +3,14 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os/exec"
 	"sync"
 	"time"
+
+	"aerie/internal/buffer"
 )
 
 const (
@@ -65,15 +68,9 @@ func (s *Server) latest(w http.ResponseWriter, r *http.Request) {
 	snap := s.snaps.cache[name]
 	s.snaps.mu.Unlock()
 	if time.Since(snap.at) > snapshotTTL {
-		cur, ok := ring.LiveStart()
-		seg := ring.Segment(cur.Seq)
-		if !ok || seg == nil {
-			http.Error(w, "no video yet", http.StatusServiceUnavailable)
-			return
-		}
-		jpeg, err := lastKeyframe(r.Context(), ffmpeg, seg.Reader())
-		if err != nil || len(jpeg) == 0 {
-			http.Error(w, "no frame could be decoded", http.StatusServiceUnavailable)
+		jpeg, err := newestStill(r.Context(), ffmpeg, ring)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
 		snap = snapshot{time.Now(), jpeg}
@@ -84,6 +81,23 @@ func (s *Server) latest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(snap.jpeg)
+}
+
+// newestStill decodes the newest picture in memory. A segment that was only
+// just started may not hold a whole one yet, so it looks further back.
+func newestStill(ctx context.Context, ffmpeg string, ring *buffer.Ring) ([]byte, error) {
+	segs := ring.Segments()
+	for i, tries := len(segs)-1, 0; i >= 0 && tries < 3; i-- {
+		seg := ring.Segment(segs[i].Seq)
+		if seg == nil || !seg.Keyframe {
+			continue
+		}
+		tries++
+		if jpeg, _ := lastKeyframe(ctx, ffmpeg, seg.Reader()); len(jpeg) > 0 {
+			return jpeg, nil
+		}
+	}
+	return nil, errors.New("no picture yet")
 }
 
 // lastKeyframe decodes only the keyframes of an MPEG-TS stream and returns

@@ -101,6 +101,12 @@ storage:
     min_free: 20GiB   # gdrive: keep this much of the account free
 ```
 
+With the web UI on, the storage icon in its menu opens a page with the same
+settings and a preview of what they would delete. What is saved there replaces
+this configuration. It is stored beside the recordings (`aerie-settings.json`
+on Google Drive, `_aerie/settings.json` on S3), so it survives a restart and
+applies to the whole mesh. If it cannot be read, nothing is deleted.
+
 The oldest video goes first. `max_size` and `min_free` never touch the last
 hour. With `nvr.config`, cameras without `retain_days` take the NVR's
 `record.retain.days`. In a mesh, one node does the deleting. Only files that

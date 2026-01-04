@@ -25,6 +25,14 @@ type fakeLib struct {
 	total, used int64
 	opens       int
 	failDelete  bool
+	settings    []byte
+	settingsErr error
+}
+
+func (f *fakeLib) LoadSettings(context.Context) ([]byte, error) { return f.settings, f.settingsErr }
+func (f *fakeLib) SaveSettings(_ context.Context, b []byte) error {
+	f.settings = b
+	return f.settingsErr
 }
 
 func (f *fakeLib) PutRef(context.Context, string, io.Reader, int64, map[string]string) (string, error) {
@@ -205,5 +213,87 @@ func TestUnknownEnds(t *testing.T) {
 	got := a.Range("c", now, now.Add(time.Hour))
 	if len(got) != 3 || got[0].End.Sub(got[0].Start) != 12*time.Second || got[1].End.Sub(got[1].Start) != unknownLength {
 		t.Fatalf("%v", got)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	f := hourly("yard", 72)
+	f.total, f.used = 1e12, 1e11
+	shift := time.Since(now) // plan() is asked about the real present
+	for k, o := range f.objs {
+		o.Start, o.End = o.Start.Add(shift), o.End.Add(shift)
+		f.objs[k] = o
+	}
+	a := indexed(t, f)
+	ctx := context.Background()
+	if _, err := a.Settings(); !errors.Is(err, ErrNotReady) {
+		t.Fatal("settings before they were loaded:", err)
+	}
+	a.policy = func() Policy { return Policy{CameraDays: map[string]float64{"yard": 90, "door": 90}, Leader: true} }
+	if err := a.loadSettings(ctx, f, 1); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := a.Settings(); err != nil || s.Enabled || s.Days != 90 || len(s.CameraDays) != 0 {
+		t.Fatalf("from the configuration: %+v %v", s, err)
+	}
+	want := Settings{Enabled: true, Days: 2, CameraDays: map[string]float64{"door": 5}}
+	if p, err := a.Preview(want); err != nil || p.Recordings < 23 || p.Recordings > 24 || len(f.objs) != 72 {
+		t.Fatalf("preview %+v %v, %d left", p, err, len(f.objs))
+	}
+	if err := a.Save(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+
+	// After a restart the saved choice wins over the configuration.
+	b := indexed(t, f)
+	b.policy = a.policy
+	if err := b.loadSettings(ctx, f, 1); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := b.Settings(); !s.Enabled || s.Days != 2 || s.CameraDays["door"] != 5 {
+		t.Fatalf("%+v", s)
+	}
+	b.sweep(ctx, f, 1, b.effective(b.policy()))
+	if n := len(f.objs); n < 48 || n > 49 {
+		t.Fatalf("%d left", n)
+	}
+
+	for _, bad := range []Settings{{Enabled: true}, {Days: 0.5}, {Days: -1}, {MaxSize: 5}, {MinFree: -1}, {CameraDays: map[string]float64{"a": 0}}} {
+		if bad.Validate() == nil || a.Save(ctx, bad) == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	f.settings = []byte("{broken")
+	if b.loadSettings(ctx, f, 1) == nil {
+		t.Error("accepted broken settings")
+	}
+}
+
+// When the settings cannot be read, the configuration must not step in and
+// delete: it may be stricter than what was chosen.
+func TestNoDeletionWithoutSettings(t *testing.T) {
+	f := hourly("yard", 72)
+	f.settingsErr = errors.New("offline")
+	a := New(func(string) *buffer.Ring { return nil }, slog.New(slog.DiscardHandler))
+	a.SetLibrary(f)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.Run(ctx, func() Policy {
+			return Policy{RetentionConfig: config.RetentionConfig{Enabled: true, Days: 1}, Leader: true}
+		})
+	}()
+	for range 100 {
+		if a.Stats().LastError != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	<-done
+	if a.Stats().LastError == "" || len(f.objs) != 72 {
+		t.Fatalf("%d left, %+v", len(f.objs), a.Stats())
 	}
 }

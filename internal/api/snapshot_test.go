@@ -6,6 +6,10 @@ import (
 	"image/jpeg"
 	"os/exec"
 	"testing"
+	"time"
+
+	"aerie/internal/buffer"
+	"aerie/internal/config"
 )
 
 func TestLastKeyframe(t *testing.T) {
@@ -29,5 +33,18 @@ func TestLastKeyframe(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 960 || b.Dy() != 720 {
 		t.Fatalf("size %v", b)
+	}
+
+	// The newest segment has only just been started.
+	ring := buffer.NewStore(func() int64 { return 1 << 30 }, nil).Ring("cam", config.BufferConfig{HotWindow: config.Duration(time.Minute)}, false)
+	if _, err := newestStill(context.Background(), ffmpeg, ring); err == nil {
+		t.Fatal("a still from nothing")
+	}
+	ring.Cut(time.Now().Add(-10*time.Second), true)
+	ring.Write(ts)
+	ring.Cut(time.Now(), true)
+	ring.Write(ts[:188*4])
+	if b, err := newestStill(context.Background(), ffmpeg, ring); err != nil || len(b) == 0 {
+		t.Fatal("no still right after a cut:", err)
 	}
 }

@@ -17,7 +17,7 @@ is "none". Switches that are not implemented show as off.
 | Stats, system page | camera fps and memory; CPU, GPU and process figures not started |
 | Recording | Aerie's memory buffer and cloud upload |
 | Playback, history, calendar, downloads | implemented, from memory and from `s3` or `gdrive`; no audio |
-| Retention | by age, total size and free space; `motion` and `active_objects` modes need detection, so everything in the period is kept |
+| Retention | by age, total size and free space, set in the UI or the configuration; `motion` and `active_objects` modes need detection, so everything in the period is kept |
 | Motion detection | not started |
 | Object detection and tracking | not started |
 | Events, snapshots, review, explore | not started; needs detection and a database |

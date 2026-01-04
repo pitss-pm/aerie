@@ -18,7 +18,7 @@ import (
 
 func TestNVR(t *testing.T) {
 	ui := t.TempDir()
-	os.WriteFile(filepath.Join(ui, "index.html"), []byte(`app src="/BASE_PATH/assets/a.js"`), 0o644)
+	os.WriteFile(filepath.Join(ui, "index.html"), []byte(`app src="/BASE_PATH/assets/a.js"</body>`), 0o644)
 	os.WriteFile(filepath.Join(ui, "login.html"), []byte("sign in"), 0o644)
 	fc, err := nvr.Parse([]byte("cameras: {yard: {ffmpeg: {inputs: [{path: 'rtsp://u:pw@192.0.2.1/a', roles: [record]}]}}}"))
 	if err != nil {
@@ -53,7 +53,7 @@ func TestNVR(t *testing.T) {
 	if r := do("GET", "/login", "", nil); text(r) != "sign in" {
 		t.Fatal("no login page")
 	}
-	for _, p := range []string{"/api/config", "/api/stats", "/api/yard/latest.jpg", "/ws", "/live/mse/api/ws?src=yard", "/live/jsmpeg/yard"} {
+	for _, p := range []string{"/api/config", "/api/stats", "/api/yard/latest.jpg", "/api/aerie/retention", "/ws", "/live/mse/api/ws?src=yard", "/live/jsmpeg/yard"} {
 		if r := do("GET", p, "", nil); r.StatusCode != 401 {
 			t.Errorf("%s without a session: %d", p, r.StatusCode)
 		}
@@ -72,7 +72,7 @@ func TestNVR(t *testing.T) {
 	if !c.HttpOnly || strings.Contains(c.Value, "s3cret") {
 		t.Fatalf("cookie %v", c)
 	}
-	if got := text(do("GET", "/review", "", c)); got != `app src="/assets/a.js"` {
+	if got := text(do("GET", "/review", "", c)); got != `app src="/assets/a.js"<script src="/aerie/menu.js" defer></script></body>` {
 		t.Fatalf("page: %q", got)
 	}
 	body := text(do("GET", "/api/config", "", c))
@@ -81,6 +81,17 @@ func TestNVR(t *testing.T) {
 	}
 	if r := do("DELETE", "/api/events/x", "", c); r.StatusCode != 501 {
 		t.Fatalf("unported call: %d", r.StatusCode)
+	}
+	if r := do("GET", "/aerie/storage", "", nil); r.StatusCode != 302 {
+		t.Fatalf("settings page without a session: %d", r.StatusCode)
+	}
+	for _, m := range []struct{ method, path string }{{"PUT", "/api/aerie/retention"}, {"POST", "/api/aerie/retention/preview"}} {
+		if r := do(m.method, m.path, `{}`, nil); r.StatusCode != 401 {
+			t.Fatalf("%s without a session: %d", m.path, r.StatusCode)
+		}
+		if r := do(m.method, m.path, `{}`, c); r.StatusCode != 415 {
+			t.Fatalf("%s from a plain form: %d", m.path, r.StatusCode)
+		}
 	}
 	for range 12 {
 		r = do("POST", "/api/login", `{"user":"admin","password":"wrong"}`, nil)

@@ -59,6 +59,11 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("POST /api/login", a.login)
 	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("/api/", s.auth(a.api))
+	s.mux.HandleFunc("GET /api/aerie/retention", s.auth(a.getRetention))
+	s.mux.HandleFunc("PUT /api/aerie/retention", s.auth(a.putRetention))
+	s.mux.HandleFunc("POST /api/aerie/retention/preview", s.auth(a.previewRetention))
+	s.mux.HandleFunc("GET /aerie/storage", a.storagePage)
+	s.mux.HandleFunc("GET /aerie/menu.js", a.menuScript)
 	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
 	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
@@ -153,6 +158,9 @@ func (a *nvrAPI) static(w http.ResponseWriter, r *http.Request) {
 		// The build leaves a placeholder for the path it is served under.
 		b = bytes.ReplaceAll(b, []byte("/BASE_PATH/"), []byte("/"))
 		b = bytes.ReplaceAll(b, []byte("/BASE_PATH"), nil)
+	}
+	if name == "index.html" {
+		b = bytes.Replace(b, []byte("</body>"), []byte(`<script src="/aerie/menu.js" defer></script></body>`), 1)
 	}
 	if path.Ext(name) == ".webmanifest" {
 		w.Header().Set("Content-Type", "application/manifest+json")

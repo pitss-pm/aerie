@@ -277,3 +277,54 @@ func TestParseKey(t *testing.T) {
 		}
 	}
 }
+
+func TestGDriveSettings(t *testing.T) {
+	var base, stored string
+	created, updated := 0, 0
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, body string) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /drive/v3/files":
+			if created == 0 {
+				io.WriteString(w, `{"files":[]}`)
+			} else {
+				io.WriteString(w, `{"files":[{"id":"s"}]}`)
+			}
+		case "POST /upload/drive/v3/files":
+			created++
+			if !strings.Contains(body, `"AerieKind":"settings"`) {
+				t.Errorf("metadata %s", body)
+			}
+			w.Header().Set("Location", base+"/session")
+		case "PUT /session":
+			stored = body
+			return false
+		case "PATCH /upload/drive/v3/files/s":
+			updated++
+			stored = body
+			return false
+		case "GET /drive/v3/files/s":
+			io.WriteString(w, stored)
+		default:
+			return false
+		}
+		return true
+	})
+	base = f.URL
+	s := newGDrive(testCreds)
+	s.api, s.auth.url = f.URL, f.URL+"/token"
+	ctx := context.Background()
+	if b, err := s.LoadSettings(ctx); b != nil || err != nil {
+		t.Fatal(string(b), err)
+	}
+	for _, v := range []string{"one", "two"} {
+		if err := s.SaveSettings(ctx, []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := s.LoadSettings(ctx); string(b) != v || err != nil {
+			t.Fatal(string(b), err)
+		}
+	}
+	if created != 1 || updated != 1 {
+		t.Fatalf("%d created, %d updated", created, updated)
+	}
+}

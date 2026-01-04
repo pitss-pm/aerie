@@ -56,9 +56,12 @@ func (g *gDrive) PutRef(ctx context.Context, key string, r io.Reader, size int64
 	if err != nil {
 		return "", err
 	}
-	// A resumable session has no size limit worth caring about here
-	// (multipart stops at 5 MB).
-	body, err := json.Marshal(map[string]any{"name": name, "parents": []string{parent}, "appProperties": meta})
+	return g.create(ctx, parent, name, "video/mp2t", r, size, meta)
+}
+
+// create uses a resumable session, as multipart uploads stop at 5 MB.
+func (g *gDrive) create(ctx context.Context, parent, name, mime string, r io.Reader, size int64, props map[string]string) (string, error) {
+	body, err := json.Marshal(map[string]any{"name": name, "parents": []string{parent}, "appProperties": props})
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +70,7 @@ func (g *gDrive) PutRef(ctx context.Context, key string, r io.Reader, size int64
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json; charset=UTF-8")
-	req.Header.Set("X-Upload-Content-Type", "video/mp2t")
+	req.Header.Set("X-Upload-Content-Type", mime)
 	h, err := g.auth.send(req, nil)
 	if err != nil {
 		if statusOf(err) == http.StatusNotFound {
@@ -80,12 +83,63 @@ func (g *gDrive) PutRef(ctx context.Context, key string, r io.Reader, size int64
 		return "", err
 	}
 	req.ContentLength = size
-	req.Header.Set("Content-Type", "video/mp2t")
+	req.Header.Set("Content-Type", mime)
 	var file struct {
 		ID string `json:"id"`
 	}
 	_, err = g.auth.send(req, &file)
 	return file.ID, err
+}
+
+// settingsFile finds the newest settings file, or "".
+func (g *gDrive) settingsFile(ctx context.Context) (string, error) {
+	q := url.Values{"q": {"appProperties has { key='AerieKind' and value='settings' } and trashed = false"},
+		"orderBy": {"modifiedTime desc"}, "pageSize": {"1"}, "fields": {"files(id)"},
+		"supportsAllDrives": {"true"}, "includeItemsFromAllDrives": {"true"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.api+"/drive/v3/files?"+q.Encode(), nil)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Files []struct {
+			ID string `json:"id"`
+		} `json:"files"`
+	}
+	if _, err := g.auth.send(req, &res); err != nil || len(res.Files) == 0 {
+		return "", err
+	}
+	return res.Files[0].ID, nil
+}
+
+func (g *gDrive) LoadSettings(ctx context.Context) ([]byte, error) {
+	id, err := g.settingsFile(ctx)
+	if err != nil || id == "" {
+		return nil, err
+	}
+	body, err := g.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return io.ReadAll(io.LimitReader(body, 1<<20))
+}
+
+func (g *gDrive) SaveSettings(ctx context.Context, b []byte) error {
+	id, err := g.settingsFile(ctx)
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		_, err = g.create(ctx, g.root, "aerie-settings.json", "application/json", bytes.NewReader(b), int64(len(b)), map[string]string{"AerieKind": "settings"})
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, g.api+"/upload/drive/v3/files/"+url.PathEscape(id)+"?uploadType=media&supportsAllDrives=true", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	_, err = g.auth.send(req, nil)
+	return err
 }
 
 // List reports Aerie's recordings created after from, newest first. The

@@ -2,11 +2,13 @@
 package upload
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -42,6 +44,9 @@ type Library interface {
 	Delete(ctx context.Context, ref string) error
 	// Quota returns total = 0 when there is no known limit.
 	Quota(ctx context.Context) (total, used int64, err error)
+	// LoadSettings returns what SaveSettings stored, or nil if nothing was.
+	LoadSettings(ctx context.Context) ([]byte, error)
+	SaveSettings(ctx context.Context, b []byte) error
 }
 
 // NewSink builds the sink for a storage configuration.
@@ -184,6 +189,27 @@ func (s *S3Sink) Delete(ctx context.Context, ref string) error {
 }
 
 func (s *S3Sink) Quota(context.Context) (total, used int64, err error) { return 0, 0, nil }
+
+// settingsKey cannot be taken for a recording: see ParseKey.
+func (s *S3Sink) settingsKey() string { return path.Join(s.prefix, "_aerie", "settings.json") }
+
+func (s *S3Sink) LoadSettings(ctx context.Context) ([]byte, error) {
+	o, err := s.client.GetObject(ctx, s.bucket, s.settingsKey(), minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer o.Close()
+	b, err := io.ReadAll(io.LimitReader(o, 1<<20))
+	if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+		return nil, nil
+	}
+	return b, err
+}
+
+func (s *S3Sink) SaveSettings(ctx context.Context, b []byte) error {
+	_, err := s.client.PutObject(ctx, s.bucket, s.settingsKey(), bytes.NewReader(b), int64(len(b)), minio.PutObjectOptions{ContentType: "application/json"})
+	return err
+}
 
 // HTTPSink sends each segment with one HTTP request.
 type HTTPSink struct {

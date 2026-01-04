@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storage - Aerie</title>
+<style>
+:root { color-scheme:dark; --bg:#000; --panel:#171717; --line:#2e2e2e; --text:#fafafa; --dim:#a3a3a3; --accent:#3b82f6; --bad:#ef4444; --ok:#22c55e; }
+@media (prefers-color-scheme:light) { :root { color-scheme:light; --bg:#fff; --panel:#f5f5f5; --line:#dcdcdc; --text:#171717; --dim:#666; } }
+* { box-sizing:border-box; margin:0; }
+body { background:var(--bg); color:var(--text); font:15px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+main { max-width:720px; margin:0 auto; padding:20px 16px 60px; }
+a { color:var(--dim); text-decoration:none; } a:hover { color:var(--text); }
+h1 { font-size:22px; margin:14px 0 18px; } h2 { font-size:16px; margin-bottom:4px; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:14px; }
+.dim { color:var(--dim); font-size:14px; }
+.bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:12px 0 8px; } .bar div { height:100%; background:var(--accent); min-width:2px; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; border-top:1px solid var(--line); } .row:first-of-type { border-top:0; }
+.row label { flex:1; } .row .dim { display:block; }
+.field { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+input[type=number] { width:92px; font:inherit; text-align:right; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); }
+button { font:inherit; border:1px solid var(--line); border-radius:8px; padding:9px 18px; cursor:pointer; color:var(--text); background:var(--panel); }
+button.main { background:var(--accent); border-color:var(--accent); color:#fff; } button.danger { background:var(--bad); border-color:var(--bad); color:#fff; } button:disabled { opacity:.5; cursor:default; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#effect { border-left:3px solid var(--line); padding-left:12px; } #effect.deletes { border-color:var(--bad); }
+#message { min-height:24px; margin-top:12px; } .error { color:var(--bad); } .ok { color:var(--ok); }
+dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; } dialog::backdrop { background:#000a; }
+dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
+[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">← Back to cameras</a>
+  <h1>Storage and retention</h1>
+  <p id="loading" class="dim" role="status">Loading…</p>
+  <form id="form" hidden novalidate>
+    <section>
+      <h2>Recordings</h2>
+      <div class="bar"><div id="used"></div></div>
+      <p id="usage"></p><p id="span" class="dim"></p>
+    </section>
+    <section>
+      <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Oldest first. Deleted video cannot be recovered.</span></label><input id="enabled" type="checkbox"></div>
+      <div class="row"><label for="days">Keep video for<span class="dim">Empty for no age limit</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="max">Use at most<span class="dim">Total for all cameras. Empty for no limit</span></label><span class="field"><input id="max" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+      <div class="row" id="free-row"><label for="free">Always leave free<span class="dim">In the whole account, including other files. Empty to ignore</span></label><span class="field"><input id="free" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+    </section>
+    <section>
+      <h2>Different periods for some cameras</h2>
+      <p class="dim">Empty uses the period above.</p>
+      <div id="cameras"></div>
+    </section>
+    <p id="effect" aria-live="polite"></p>
+    <p id="message" role="status"></p>
+    <button id="save" class="main">Save</button>
+  </form>
+  <dialog id="confirm">
+    <h2>Delete old video permanently?</h2>
+    <p id="confirm-text"></p>
+    <p class="dim">This carries on by itself as video gets older. The last hour is never deleted to make space.</p>
+    <div class="actions"><button id="cancel" type="button" autofocus>Cancel</button><button id="go" type="button" class="danger">Turn on deletion</button></div>
+  </dialog>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const GB = 1e9;
+const size = b => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= GB ? (b / GB).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const day = t => new Date(t).toLocaleDateString(undefined, { dateStyle: "medium" });
+let saved = null;
+
+async function call(path, method, body) {
+  const r = await fetch("/api/aerie/retention" + path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  if (r.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.message || "Something went wrong"), { status: r.status });
+  return data;
+}
+
+function number(input, what) {
+  const v = input.value.trim();
+  if (input.validity.badInput || v !== "" && !(Number.isInteger(+v) && +v >= 1)) throw new Error(`${what} must be a whole number of at least 1, or empty`);
+  return v === "" ? 0 : +v;
+}
+
+function read() {
+  const s = { enabled: $("enabled").checked, days: number($("days"), "Days"), max_size: number($("max"), "The maximum size") * GB, min_free: number($("free"), "Free space") * GB, camera_days: {} };
+  for (const i of document.querySelectorAll("[data-camera]")) {
+    const d = number(i, "Days for " + i.dataset.camera);
+    if (d) s.camera_days[i.dataset.camera] = d;
+  }
+  return s;
+}
+
+function describe(p) {
+  return p.recordings ? `${p.recordings.toLocaleString()} recordings (${size(p.bytes)}), up to ${day(p.until)},` : "";
+}
+
+let latest = 0;
+async function effect() {
+  const turn = ++latest, box = $("effect");
+  try {
+    const s = read(), limits = s.days || s.max_size || s.min_free || Object.keys(s.camera_days).length;
+    if (!limits) { show(s.enabled ? "Set at least one limit to delete old video." : "Nothing is deleted."); return; }
+    const p = await call("/preview", "POST", { ...s, enabled: false });
+    if (turn !== latest) return;
+    const now = describe(p);
+    show(s.enabled ? (now ? `${now} would be deleted now.` : "No video is old enough to delete yet.") : `Deletion is off. ${now ? `With it on, ${now} would be deleted now.` : "With it on, nothing would be deleted yet."}`, s.enabled && p.recordings > 0);
+  } catch (e) { if (turn === latest) show(e.message); }
+  function show(text, deletes) { box.textContent = text; box.classList.toggle("deletes", !!deletes); }
+}
+
+function say(text, kind) { $("message").textContent = text; $("message").className = kind || ""; }
+
+function fill({ settings: s, storage, cameras }) {
+  const total = storage.quota_total || 0;
+  $("used").parentElement.hidden = !total;
+  if (total) $("used").style.width = Math.min(100, storage.quota_used / total * 100) + "%";
+  $("usage").textContent = `${storage.recordings.toLocaleString()} recordings, ${size(storage.bytes)}` + (total ? ` · ${size(storage.quota_used)} of ${size(total)} used in the account` : "");
+  const oldest = Object.values(storage.cameras).map(c => c.oldest).filter(Boolean).sort()[0];
+  $("span").textContent = oldest ? "Oldest video: " + day(oldest) : "";
+  $("free-row").hidden = !total && !s.min_free;
+  const put = (id, v) => { $(id).value = v ? Math.round(v) : ""; };
+  $("enabled").checked = s.enabled;
+  put("days", s.days); put("max", s.max_size / GB); put("free", s.min_free / GB);
+  $("cameras").replaceChildren(...cameras.map(name => {
+    const row = document.createElement("div"), label = document.createElement("label"), field = document.createElement("span"), input = document.createElement("input");
+    row.className = "row"; field.className = "field";
+    label.textContent = name; label.htmlFor = input.id = "camera-" + name;
+    Object.assign(input, { type: "number", min: 1, step: 1, value: (s.camera_days || {})[name] || "" });
+    input.dataset.camera = name;
+    field.append(input, " days"); row.append(label, field);
+    return row;
+  }));
+  saved = s;
+  $("loading").hidden = true; $("form").hidden = false;
+  effect();
+}
+
+async function load() {
+  try { fill(await call("", "GET")); }
+  catch (e) {
+    $("loading").textContent = e.message;
+    if (e.status === 503) setTimeout(load, 3000);
+  }
+}
+
+async function store(s) {
+  $("save").disabled = true;
+  try {
+    await call("", "PUT", { settings: s, confirmed: s.enabled });
+    saved = s;
+    say(s.enabled ? "Saved. Old video is deleted within about five minutes." : "Saved. Nothing will be deleted.", "ok");
+    effect();
+  } catch (e) { say(e.message, "error"); }
+  $("save").disabled = false;
+}
+
+let pending = null, timer;
+$("form").addEventListener("input", () => { say(""); clearTimeout(timer); timer = setTimeout(effect, 300); });
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  say("");
+  try {
+    const s = read();
+    if (!s.enabled) return store(s);
+    const p = await call("/preview", "POST", s);
+    pending = s;
+    $("confirm-text").textContent = (describe(p) ? `${describe(p)} will be deleted within about five minutes.` : "No video is old enough yet, so nothing is deleted right away.");
+    $("go").textContent = saved.enabled ? "Save and keep deleting" : "Turn on deletion";
+    $("confirm").showModal();
+  } catch (err) { say(err.message, "error"); }
+});
+$("cancel").onclick = () => $("confirm").close();
+$("go").onclick = () => { $("confirm").close(); store(pending); };
+load();
+</script>
+</body>
+</html>
