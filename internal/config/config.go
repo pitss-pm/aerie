@@ -176,6 +176,9 @@ type RetentionConfig struct {
 	// MinFree keeps this much of the account's quota free, where the
 	// storage reports one (gdrive). 0 = not checked.
 	MinFree ByteSize `yaml:"min_free"`
+	// QuietDays is the shorter time to keep video in which no motion was
+	// seen. Video that was not checked for motion is not affected. 0 = off.
+	QuietDays float64 `yaml:"quiet_days,omitempty"`
 }
 
 // S3Config works with AWS S3 and S3 compatible services (MinIO, Cloudflare R2,
@@ -251,7 +254,85 @@ type CameraConfig struct {
 	Upload *bool `yaml:"upload"`
 	// RetainDays overrides storage.retention.days. 0 = use that.
 	RetainDays float64         `yaml:"retain_days,omitempty"`
+	Motion     MotionConfig    `yaml:"motion,omitempty"`
 	Placement  PlacementConfig `yaml:"placement"`
+}
+
+// MotionConfig sets up motion detection, which needs ffmpeg. The names and
+// defaults are the standard ones.
+type MotionConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// FPS, Width and Height are what the camera is analysed at (the NVR's
+	// detect section).
+	FPS    int `yaml:"fps,omitempty"`
+	Width  int `yaml:"width,omitempty"`
+	Height int `yaml:"height,omitempty"`
+	// Threshold is how much a pixel must change, 1 to 255.
+	Threshold int `yaml:"threshold,omitempty"`
+	// ContourArea is how big a change must be, in pixels at FrameHeight.
+	ContourArea int `yaml:"contour_area,omitempty"`
+	// LightningThreshold is the share of the picture above which a change is
+	// taken for lightning or a switch to night vision.
+	LightningThreshold float64 `yaml:"lightning_threshold,omitempty"`
+	ImproveContrast    *bool   `yaml:"improve_contrast,omitempty"`
+	FrameAlpha         float64 `yaml:"frame_alpha,omitempty"`
+	FrameHeight        int     `yaml:"frame_height,omitempty"`
+	// Mask lists polygons to ignore, as "x,y,x,y,..." in fractions.
+	Mask []string `yaml:"mask,omitempty"`
+	// OffDelay is how long motion is reported after it ended.
+	OffDelay Duration `yaml:"off_delay,omitempty"`
+}
+
+// On reports whether motion is to be detected.
+func (m MotionConfig) On() bool { return m.Enabled != nil && *m.Enabled }
+
+// ApplyDefaults fills in what is not set.
+func (m *MotionConfig) ApplyDefaults() {
+	def := func(v *int, d int) {
+		if *v == 0 {
+			*v = d
+		}
+	}
+	def(&m.FPS, 5)
+	def(&m.Width, 1280)
+	def(&m.Height, 720)
+	def(&m.Threshold, 30)
+	def(&m.ContourArea, 10)
+	def(&m.FrameHeight, 100)
+	if m.LightningThreshold == 0 {
+		m.LightningThreshold = 0.8
+	}
+	if m.FrameAlpha == 0 {
+		m.FrameAlpha = 0.01
+	}
+	if m.ImproveContrast == nil {
+		on := true
+		m.ImproveContrast = &on
+	}
+	if m.OffDelay == 0 {
+		m.OffDelay = Duration(30 * time.Second)
+	}
+}
+
+func (m MotionConfig) validate() error {
+	in := func(v, lo, hi int) bool { return v >= lo && v <= hi }
+	switch {
+	case !in(m.FPS, 1, 30):
+		return errors.New("motion.fps must be 1 to 30")
+	case !in(m.Width, 16, 4096) || !in(m.Height, 16, 4096) || m.Width%2 != 0 || m.Height%2 != 0:
+		return errors.New("motion.width and height must be even and 16 to 4096")
+	case !in(m.Threshold, 1, 255):
+		return errors.New("motion.threshold must be 1 to 255")
+	case !in(m.FrameHeight, 10, m.Height):
+		return errors.New("motion.frame_height must be 10 up to the height")
+	case m.ContourArea < 0:
+		return errors.New("motion.contour_area must not be negative")
+	case m.LightningThreshold < 0.3 || m.LightningThreshold > 1:
+		return errors.New("motion.lightning_threshold must be 0.3 to 1")
+	case m.FrameAlpha <= 0 || m.FrameAlpha > 1:
+		return errors.New("motion.frame_alpha must be above 0, up to 1")
+	}
+	return nil
 }
 
 // FFmpegConfig mirrors the ffmpeg section.
@@ -543,6 +624,9 @@ func (p *PoolConfig) ApplyDefaults() {
 		if cam.Placement.Cost == 0 {
 			cam.Placement.Cost = 1
 		}
+		if cam.Motion.On() {
+			cam.Motion.ApplyDefaults()
+		}
 		p.Cameras[name] = cam
 	}
 }
@@ -607,12 +691,17 @@ func (p *PoolConfig) Validate() error {
 	}
 	if r := p.Storage.Retention; r.Enabled && p.Storage.Type != "s3" && p.Storage.Type != "gdrive" {
 		errs = append(errs, fmt.Errorf("pool.storage.retention is not supported for %s", p.Storage.Type))
-	} else if r.Days < 0 {
-		errs = append(errs, errors.New("pool.storage.retention.days must not be negative"))
+	} else if r.Days < 0 || r.QuietDays < 0 {
+		errs = append(errs, errors.New("pool.storage.retention.days and quiet_days must not be negative"))
 	}
 	for name, cam := range p.Cameras {
 		if cam.RetainDays < 0 {
 			errs = append(errs, fmt.Errorf("camera %s: retain_days must not be negative", name))
+		}
+		if cam.Motion.On() {
+			if err := cam.Motion.validate(); err != nil {
+				errs = append(errs, fmt.Errorf("camera %s: %w", name, err))
+			}
 		}
 		if !cameraName.MatchString(name) {
 			errs = append(errs, fmt.Errorf("camera name %q may only use letters, digits, _ and -", name))

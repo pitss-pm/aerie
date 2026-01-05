@@ -29,7 +29,7 @@ is "none". Switches that are not implemented show as off.
 
 ## Order of work
 
-1. Motion detection, then object detection (ONNX) and tracking.
+1. Object detection (ONNX) and tracking.
 2. Events, snapshots, review and explore.
 3. Users, config editing, exports, previews, notifications, MQTT, PTZ.
 4. Enrichments: semantic search, faces, plates.

@@ -58,7 +58,7 @@ func TestPlayback(t *testing.T) {
 		}
 		pubs = append(pubs, p)
 		nvrCfg += fmt.Sprintf("  %s: {ffmpeg: {inputs: [{path: %q, roles: [record]}]}}\n", c, rtsp.URL(c))
-		pool += fmt.Sprintf("    %s: {url: %q, segment: {duration: 2s}, buffer: {hot_window: 1s}}\n", c, rtsp.URL(c))
+		pool += fmt.Sprintf("    %s: {url: %q, segment: {duration: 2s}, buffer: {hot_window: 1s}, motion: {enabled: %t, width: 320, height: 180}}\n", c, rtsp.URL(c), c == "avc")
 	}
 	waitFor(t, 15*time.Second, "test cameras", func() bool { return rtsp.Ready("avc") && rtsp.Ready("hevc") })
 	fc, err := nvr.Parse([]byte(nvrCfg))
@@ -113,10 +113,17 @@ pool:
 			Start    float64 `json:"start_time"`
 			End      float64 `json:"end_time"`
 			Duration float64 `json:"duration"`
+			Motion   int     `json:"motion"`
 		}
 		_, b := get("/api/" + cam + "/recordings")
 		if err := json.Unmarshal(b, &recs); err != nil || len(recs) < 4 {
 			t.Fatalf("%s recordings: %s", cam, b)
+		}
+		// The test picture moves all the time. Only one camera is analysed.
+		for _, r := range recs[1:4] {
+			if (r.Motion > 0) != (cam == "avc") {
+				t.Fatalf("%s motion: %s", cam, b)
+			}
 		}
 		// Begin inside the first recording and end inside the last.
 		from, to := recs[0].Start+0.9, recs[3].Start+1.1
@@ -169,6 +176,9 @@ pool:
 		if _, b := get("/api/" + cam + "/recordings/summary?timezone=Asia/Kolkata"); json.Unmarshal(b, &days) != nil || len(days) == 0 || days[0].Hours[0].Duration == 0 {
 			t.Fatalf("%s summary: %s", cam, b)
 		}
+	}
+	if _, b := get("/api/review/activity/motion?scale=2"); !strings.Contains(string(b), `"camera": "avc"`) || strings.Contains(string(b), "hevc") {
+		t.Errorf("activity: %s", b)
 	}
 	for _, p := range []string{"/vod/nope/start/1/end/2/index.m3u8", "/vod/avc/start/1/end/2/index.m3u8", "/vod/avc/media/1.mp4", "/vod/avc/media/1_2_3.m4s"} {
 		if code, _ := get(p); code != 404 {

@@ -23,6 +23,7 @@ import (
 	"aerie/internal/config"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
+	"aerie/internal/motion"
 	"aerie/internal/placement"
 	"aerie/internal/upload"
 )
@@ -35,6 +36,7 @@ type Node struct {
 	store     *buffer.Store
 	up        *upload.Uploader
 	arc       *archive.Archive
+	motion    *motion.Tracker
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
 	apiPort   int
@@ -83,7 +85,10 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	n.up = up
 	n.store.OnSegmentClosed(up.Enqueue)
+	n.motion = motion.NewTracker(log)
+	up.OnMotion(n.motion.Lag, n.motion.Count)
 	n.arc = archive.New(n.store.Get, log)
+	n.arc.OnMotion(n.motion.Count)
 	n.arc.SetLibrary(up.Library())
 	up.OnUploaded(n.arc.Add)
 	_, err = exec.LookPath(cfg.Node.FFmpegPath)
@@ -171,6 +176,9 @@ func (n *Node) shutdown(upCtx context.Context) error {
 	n.log.Info("all buffered video uploaded")
 	return nil
 }
+
+// Motion tells what moves on the cameras of this node.
+func (n *Node) Motion() *motion.Tracker { return n.motion }
 
 // Archive is the index of recordings.
 func (n *Node) Archive() *archive.Archive { return n.arc }
@@ -307,6 +315,18 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	if cam.Motion.On() {
+		if n.hasFFmpeg {
+			r.motion, r.detector = n.motion, motion.NewDetector(cam.Motion)
+		} else {
+			n.log.Warn("no ffmpeg on this node, so no motion detection", "camera", name)
+		}
+		for _, m := range cam.Motion.Mask {
+			if !motion.ValidMask(m, cam.Motion.Width, cam.Motion.Height) {
+				n.log.Warn("motion mask ignored: it is not a polygon inside the picture", "camera", name, "mask", m)
+			}
+		}
+	}
 	r.start(n.runCtx)
 	n.running[name] = r
 	n.log.Info("camera assigned to this node", "camera", name, "source", cam.EffectiveSource())

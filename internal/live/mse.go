@@ -43,6 +43,11 @@ func NewReader(ctx context.Context, ring *buffer.Ring) (*Reader, bool) {
 	return &Reader{ctx: ctx, ring: ring, cur: cur}, ok
 }
 
+// NewReaderAt starts at a given place.
+func NewReaderAt(ctx context.Context, ring *buffer.Ring, cur buffer.Cursor) *Reader {
+	return &Reader{ctx: ctx, ring: ring, cur: cur}
+}
+
 func (r *Reader) Read(p []byte) (int, error) {
 	for len(r.data) == 0 {
 		data, next, wait := r.ring.Read(r.cur)

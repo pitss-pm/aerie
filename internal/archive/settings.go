@@ -20,6 +20,8 @@ type Settings struct {
 	Days    float64 `json:"days"`     // 0 = no age limit
 	MaxSize int64   `json:"max_size"` // bytes, 0 = no limit
 	MinFree int64   `json:"min_free"` // bytes, 0 = not checked
+	// QuietDays is how long to keep video without motion, 0 = like the rest.
+	QuietDays float64 `json:"quiet_days"`
 	// CameraDays overrides Days for some cameras.
 	CameraDays map[string]float64 `json:"camera_days"`
 }
@@ -30,7 +32,10 @@ func (s Settings) Validate() error {
 	if !day(s.Days) {
 		return errors.New("Days must be 0 (no limit) or at least 1")
 	}
-	limits := s.Days > 0 || s.MaxSize > 0 || s.MinFree > 0
+	if !day(s.QuietDays) {
+		return errors.New("Days for video without motion must be 0 (off) or at least 1")
+	}
+	limits := s.Days > 0 || s.QuietDays > 0 || s.MaxSize > 0 || s.MinFree > 0
 	for cam, d := range s.CameraDays {
 		if d == 0 || !day(d) {
 			return fmt.Errorf("Days for %s must be at least 1", cam)
@@ -51,7 +56,7 @@ func (s Settings) Validate() error {
 
 func (s Settings) apply(p Policy) Policy {
 	p.RetentionConfig = config.RetentionConfig{Enabled: s.Enabled, Days: s.Days,
-		MaxSize: config.ByteSize(s.MaxSize), MinFree: config.ByteSize(s.MinFree)}
+		MaxSize: config.ByteSize(s.MaxSize), MinFree: config.ByteSize(s.MinFree), QuietDays: s.QuietDays}
 	p.CameraDays = s.CameraDays
 	return p
 }
@@ -117,7 +122,7 @@ func (a *Archive) Settings() (Settings, error) {
 	if a.settings != nil {
 		return *a.settings, nil
 	}
-	s := Settings{Enabled: p.Enabled, Days: p.Days, MaxSize: int64(p.MaxSize), MinFree: int64(p.MinFree), CameraDays: map[string]float64{}}
+	s := Settings{Enabled: p.Enabled, Days: p.Days, MaxSize: int64(p.MaxSize), MinFree: int64(p.MinFree), QuietDays: p.QuietDays, CameraDays: map[string]float64{}}
 	// Cameras that all have the same period read better as one.
 	common, same := 0.0, len(p.CameraDays) > 0
 	for _, d := range p.CameraDays {
@@ -189,7 +194,7 @@ func (a *Archive) Save(ctx context.Context, s Settings) error {
 	if a.gen == gen {
 		a.settings = &s
 	}
-	a.log.Info("retention settings saved", "enabled", s.Enabled, "days", s.Days,
+	a.log.Info("retention settings saved", "enabled", s.Enabled, "days", s.Days, "quiet_days", s.QuietDays,
 		"max_size", config.FormatBytes(s.MaxSize), "min_free", config.FormatBytes(s.MinFree), "cameras", len(s.CameraDays))
 	return nil
 }

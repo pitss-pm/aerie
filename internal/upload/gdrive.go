@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -178,7 +179,11 @@ func (g *gDrive) List(ctx context.Context, from time.Time, page func([]Object) e
 			start, err1 := time.Parse(time.RFC3339Nano, f.AppProperties["Start"])
 			end, err2 := time.Parse(time.RFC3339Nano, f.AppProperties["End"])
 			if cam := f.AppProperties["Camera"]; cam != "" && err1 == nil && err2 == nil {
-				out = append(out, Object{Camera: cam, Start: start, End: end, Size: f.Size, Ref: f.ID})
+				o := Object{Camera: cam, Start: start, End: end, Size: f.Size, Ref: f.ID}
+				if n, err := strconv.Atoi(f.AppProperties["Motion"]); err == nil && n >= 0 {
+					o.Motion, o.Analysed = n, true
+				}
+				out = append(out, o)
 			}
 		}
 		if err := page(out); err != nil {

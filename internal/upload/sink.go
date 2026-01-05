@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ type Object struct {
 	Start, End time.Time // End is zero when the storage does not know it
 	Size       int64
 	Ref        string
+	// Motion counts the areas that moved, if the video was analysed.
+	Motion   int
+	Analysed bool
 }
 
 // Library is a Sink that can also find, read and delete recordings, which
@@ -163,7 +167,8 @@ func (s *S3Sink) List(ctx context.Context, from time.Time, page func([]Object) e
 			if !ok {
 				continue
 			}
-			if out = append(out, Object{Camera: cam, Start: start, Size: o.Size, Ref: o.Key}); len(out) == 1000 {
+			motion, analysed := keyMotion(o.Key)
+			if out = append(out, Object{Camera: cam, Start: start, Size: o.Size, Ref: o.Key, Motion: motion, Analysed: analysed}); len(out) == 1000 {
 				if err := page(out); err != nil {
 					return err
 				}
@@ -277,6 +282,21 @@ func ParseKey(prefix, key string) (camera string, start time.Time, ok bool) {
 		return "", time.Time{}, false
 	}
 	return parts[0], start, true
+}
+
+// withMotion adds the motion in a recording to its key, as a listing of S3
+// shows nothing but keys: ..._seq_m12.ts.
+func withMotion(key string, n int) string {
+	return strings.TrimSuffix(key, ".ts") + "_m" + strconv.Itoa(n) + ".ts"
+}
+
+func keyMotion(key string) (int, bool) {
+	stem := strings.TrimSuffix(key, ".ts")
+	if i := strings.LastIndex(stem, "_m"); i >= 0 {
+		n, err := strconv.ParseUint(stem[i+2:], 10, 31)
+		return int(n), err == nil
+	}
+	return 0, false
 }
 
 // Key is the object key of a segment:

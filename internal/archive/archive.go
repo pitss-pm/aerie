@@ -34,12 +34,16 @@ var ErrGone = errors.New("recording not found")
 type Recording struct {
 	Start, End time.Time
 	Size       int64
+	// Motion counts the areas that moved, if the video was analysed.
+	Motion   int
+	Analysed bool
 }
 
 type entry struct {
 	start, end int64 // Unix milliseconds
 	size       int64
 	ref        string
+	motion     int32 // -1 = not analysed
 }
 
 type cacheKey struct {
@@ -58,6 +62,8 @@ type cached struct {
 type Archive struct {
 	log  *slog.Logger
 	ring func(camera string) *buffer.Ring
+	// motion tells what was seen in video that is still in memory.
+	motion func(camera string, start, end time.Time) (int, bool)
 
 	mu      sync.RWMutex
 	lib     upload.Library
@@ -110,6 +116,17 @@ func New(ring func(string) *buffer.Ring, log *slog.Logger) *Archive {
 		cache: map[cacheKey]*cached{}, wake: make(chan struct{}, 1)}
 }
 
+// OnMotion sets where to ask about video that is not in storage yet. Call
+// before use.
+func (a *Archive) OnMotion(f func(camera string, start, end time.Time) (int, bool)) { a.motion = f }
+
+func motionOf(n int, analysed bool) int32 {
+	if !analysed {
+		return -1
+	}
+	return int32(min(n, 1<<30))
+}
+
 // SetLibrary switches storage (nil when it cannot be read) and starts over.
 func (a *Archive) SetLibrary(l upload.Library) {
 	a.mu.Lock()
@@ -144,7 +161,7 @@ func (a *Archive) Add(o upload.Object) {
 func (a *Archive) addLocked(objs []upload.Object) {
 	touched := map[string]bool{}
 	for _, o := range objs {
-		e := entry{start: o.Start.UnixMilli(), size: o.Size, ref: o.Ref}
+		e := entry{start: o.Start.UnixMilli(), size: o.Size, ref: o.Ref, motion: motionOf(o.Motion, o.Analysed)}
 		if !o.End.IsZero() {
 			e.end = o.End.UnixMilli()
 		}
@@ -165,6 +182,7 @@ func (a *Archive) addLocked(objs []upload.Object) {
 				if out[n-1].end == 0 {
 					out[n-1].end = e.end
 				}
+				out[n-1].motion = max(out[n-1].motion, e.motion)
 				continue
 			}
 			out = append(out, e)
@@ -207,7 +225,11 @@ func (a *Archive) Range(camera string, from, to time.Time) []Recording {
 	if r := a.ring(camera); r != nil {
 		for _, s := range r.Segments() {
 			if st := s.Start.UnixMilli(); s.State != "open" && !stored[st] && st <= t {
-				all = append(all, entry{start: st, end: s.End.UnixMilli(), size: s.Size})
+				e := entry{start: st, end: s.End.UnixMilli(), size: s.Size, motion: -1}
+				if a.motion != nil {
+					e.motion = motionOf(a.motion(camera, s.Start, s.End))
+				}
+				all = append(all, e)
 			}
 		}
 		sort.SliceStable(all, func(i, j int) bool { return all[i].start < all[j].start })
@@ -219,7 +241,7 @@ func (a *Archive) Range(camera string, from, to time.Time) []Recording {
 			continue
 		}
 		last = e.end
-		out = append(out, Recording{time.UnixMilli(e.start), time.UnixMilli(e.end), e.size})
+		out = append(out, Recording{time.UnixMilli(e.start), time.UnixMilli(e.end), e.size, int(max(e.motion, 0)), e.motion >= 0})
 	}
 	return out
 }

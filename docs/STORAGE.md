@@ -99,6 +99,7 @@ storage:
     days: 30          # 0 = no age limit; a camera's retain_days overrides it
     max_size: 500GiB  # 0 = no limit
     min_free: 20GiB   # gdrive: keep this much of the account free
+    quiet_days: 7     # optional: video without motion goes sooner
 ```
 
 With the web UI on, the storage icon in its menu opens a page with the same

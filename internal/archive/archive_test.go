@@ -297,3 +297,30 @@ func TestNoDeletionWithoutSettings(t *testing.T) {
 		t.Fatalf("%d left, %+v", len(f.objs), a.Stats())
 	}
 }
+
+func TestQuietVideo(t *testing.T) {
+	f := hourly("yard", 72)
+	a := indexed(t, f)
+	l := a.cameras["yard"]
+	for i := range l {
+		l[i].motion = 0
+	}
+	l[10].motion = 3  // keeps 9 and 11 as well
+	l[20].motion = -1 // not analysed, so it stays
+	p := Policy{RetentionConfig: config.RetentionConfig{QuietDays: 1}, Leader: true}
+	got := map[int64]bool{}
+	for _, v := range a.plan(now, p, 0, 0) {
+		got[v.entry.start] = true
+	}
+	if len(got) < 40 || len(got) > 48-4 {
+		t.Fatalf("%d planned", len(got))
+	}
+	for _, i := range []int{9, 10, 11, 20, 60} {
+		if got[l[i].start] {
+			t.Errorf("recording %d would be deleted", i)
+		}
+	}
+	if p.QuietDays = 0; len(a.plan(now, p, 0, 0)) != 0 {
+		t.Error("deleted without a limit")
+	}
+}

@@ -30,6 +30,8 @@ type Uploader struct {
 	idle     *sync.Cond
 
 	onUploaded func(Object)
+	settle     func(string) time.Duration
+	count      func(string, time.Time, time.Time) (int, bool)
 
 	uploaded  atomic.Int64
 	bytes     atomic.Int64
@@ -54,6 +56,11 @@ type item struct {
 	seg       *buffer.Segment
 	priority  int
 	notBefore time.Time
+
+	// Set at the first attempt, so that retries write the same object.
+	key      string
+	motion   int
+	analysed bool
 }
 
 type itemHeap []*item
@@ -108,6 +115,12 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 // Call it before Run.
 func (u *Uploader) OnUploaded(f func(Object)) { u.onUploaded = f }
 
+// OnMotion lets recordings be stored with the motion seen in them. settle is
+// how long a camera's analysis lags behind its recording. Call before Run.
+func (u *Uploader) OnMotion(settle func(camera string) time.Duration, count func(camera string, start, end time.Time) (int, bool)) {
+	u.settle, u.count = settle, count
+}
+
 // Library returns the storage if it can be read back, or nil.
 func (u *Uploader) Library() Library {
 	u.mu.Lock()
@@ -125,8 +138,14 @@ func (u *Uploader) SetSink(s Sink) {
 
 // Enqueue schedules a closed segment for upload.
 func (u *Uploader) Enqueue(s *buffer.Segment) {
+	it := &item{seg: s, priority: s.Priority()}
+	if f := u.settle; f != nil {
+		if d := f(s.Camera); d > 0 {
+			it.notBefore = time.Now().Add(d)
+		}
+	}
 	u.mu.Lock()
-	heap.Push(&u.queue, &item{seg: s, priority: s.Priority()})
+	heap.Push(&u.queue, it)
 	u.mu.Unlock()
 	u.signal()
 }
@@ -218,13 +237,25 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	sink, cfg := u.sink, u.cfg
 	u.mu.Unlock()
 
-	key := Key(cfg.Prefix, info.Camera, u.node, info.Start, info.Seq)
+	if it.key == "" {
+		if u.count != nil {
+			it.motion, it.analysed = u.count(info.Camera, info.Start, info.End)
+		}
+		it.key = Key(cfg.Prefix, info.Camera, u.node, info.Start, info.Seq)
+		if it.analysed {
+			it.key = withMotion(it.key, it.motion)
+		}
+	}
+	key := it.key
 	meta := map[string]string{
 		"Camera":   info.Camera,
 		"Node":     u.node,
 		"Start":    info.Start.UTC().Format(time.RFC3339Nano),
 		"End":      info.End.UTC().Format(time.RFC3339Nano),
 		"Keyframe": strconv.FormatBool(info.Keyframe),
+	}
+	if it.analysed {
+		meta["Motion"] = strconv.Itoa(it.motion)
 	}
 	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
 	var ref string
@@ -238,7 +269,8 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	if err == nil {
 		// Before EndUpload frees it, so it is always found somewhere.
 		if u.onUploaded != nil && ref != "" {
-			u.onUploaded(Object{Camera: info.Camera, Start: info.Start, End: info.End, Size: info.Size, Ref: ref})
+			u.onUploaded(Object{Camera: info.Camera, Start: info.Start, End: info.End, Size: info.Size, Ref: ref,
+				Motion: it.motion, Analysed: it.analysed})
 		}
 		ring.EndUpload(s, true)
 		u.uploaded.Add(1)

@@ -26,6 +26,12 @@ type victim struct {
 	entry  entry
 }
 
+// quietAt is true for a recording without motion, unless the one before or
+// after it has some: the seconds around an event belong to it.
+func quietAt(l []entry, i int) bool {
+	return l[i].motion == 0 && (i == 0 || l[i-1].motion <= 0) && (i+1 == len(l) || l[i+1].motion <= 0)
+}
+
 // plan picks the recordings to delete, oldest first.
 func (a *Archive) plan(now time.Time, p Policy, quotaTotal, quotaUsed int64) []victim {
 	a.mu.RLock()
@@ -38,9 +44,10 @@ func (a *Archive) plan(now time.Time, p Policy, quotaTotal, quotaUsed int64) []v
 			days = d
 		}
 		cut := now.Add(-time.Duration(days * 24 * float64(time.Hour))).UnixMilli()
+		quiet := now.Add(-time.Duration(p.QuietDays * 24 * float64(time.Hour))).UnixMilli()
 		for i, e := range l {
 			e.end = endOf(l, i)
-			if days > 0 && e.end < cut {
+			if days > 0 && e.end < cut || p.QuietDays > 0 && e.end < quiet && quietAt(l, i) {
 				out = append(out, victim{cam, e})
 			} else {
 				kept += e.size

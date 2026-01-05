@@ -44,6 +44,7 @@ dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; g
     <section>
       <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Oldest first. Deleted video cannot be recovered.</span></label><input id="enabled" type="checkbox"></div>
       <div class="row"><label for="days">Keep video for<span class="dim">Empty for no age limit</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="quiet">Keep video without motion for<span class="dim">Empty to keep it as long as the rest</span></label><span class="field"><input id="quiet" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
       <div class="row"><label for="max">Use at most<span class="dim">Total for all cameras. Empty for no limit</span></label><span class="field"><input id="max" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
       <div class="row" id="free-row"><label for="free">Always leave free<span class="dim">In the whole account, including other files. Empty to ignore</span></label><span class="field"><input id="free" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
     </section>
@@ -86,7 +87,7 @@ function number(input, what) {
 }
 
 function read() {
-  const s = { enabled: $("enabled").checked, days: number($("days"), "Days"), max_size: number($("max"), "The maximum size") * GB, min_free: number($("free"), "Free space") * GB, camera_days: {} };
+  const s = { enabled: $("enabled").checked, days: number($("days"), "Days"), quiet_days: number($("quiet"), "Days for video without motion"), max_size: number($("max"), "The maximum size") * GB, min_free: number($("free"), "Free space") * GB, camera_days: {} };
   for (const i of document.querySelectorAll("[data-camera]")) {
     const d = number(i, "Days for " + i.dataset.camera);
     if (d) s.camera_days[i.dataset.camera] = d;
@@ -102,7 +103,7 @@ let latest = 0;
 async function effect() {
   const turn = ++latest, box = $("effect");
   try {
-    const s = read(), limits = s.days || s.max_size || s.min_free || Object.keys(s.camera_days).length;
+    const s = read(), limits = s.days || s.quiet_days || s.max_size || s.min_free || Object.keys(s.camera_days).length;
     if (!limits) { show(s.enabled ? "Set at least one limit to delete old video." : "Nothing is deleted."); return; }
     const p = await call("/preview", "POST", { ...s, enabled: false });
     if (turn !== latest) return;
@@ -124,7 +125,7 @@ function fill({ settings: s, storage, cameras }) {
   $("free-row").hidden = !total && !s.min_free;
   const put = (id, v) => { $(id).value = v ? Math.round(v) : ""; };
   $("enabled").checked = s.enabled;
-  put("days", s.days); put("max", s.max_size / GB); put("free", s.min_free / GB);
+  put("days", s.days); put("quiet", s.quiet_days); put("max", s.max_size / GB); put("free", s.min_free / GB);
   $("cameras").replaceChildren(...cameras.map(name => {
     const row = document.createElement("div"), label = document.createElement("label"), field = document.createElement("span"), input = document.createElement("input");
     row.className = "row"; field.className = "field";

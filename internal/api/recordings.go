@@ -52,7 +52,7 @@ func (a *nvrAPI) recordings(w http.ResponseWriter, r *http.Request, cam string) 
 		out = append(out, map[string]any{
 			"id": fmt.Sprintf("%.3f-%s", seconds(rec.Start), cam), "start_time": seconds(rec.Start), "end_time": seconds(rec.End),
 			"duration": rec.End.Sub(rec.Start).Seconds(), "segment_size": float64(rec.Size) / mb,
-			"motion": 0, "objects": 0, // not detected yet
+			"motion": rec.Motion, "objects": 0, // objects are not detected yet
 		})
 	}
 	writeJSON(w, out)
@@ -102,6 +102,7 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 		}
 		last := cur.Hours[len(cur.Hours)-1]
 		last.length += rec.End.Sub(rec.Start)
+		last.Motion += rec.Motion
 		last.Duration = int(last.length.Round(time.Second).Seconds())
 	})
 	slices.Reverse(days) // newest first
@@ -109,6 +110,75 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 		slices.Reverse(d.Hours)
 	}
 	writeJSON(w, days)
+}
+
+// motionActivity draws the timeline: the most motion in each stretch of scale
+// seconds, as a share of the most within the surrounding hour.
+func (a *nvrAPI) motionActivity(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	from, to := queryTime(r, "after", now.Add(-time.Hour)), queryTime(r, "before", now)
+	scale := int64(30)
+	if v, err := strconv.Atoi(r.URL.Query().Get("scale")); err == nil && v > 0 && v <= 86400 {
+		scale = int64(v)
+	}
+	type bin struct {
+		StartTime int64   `json:"start_time"`
+		Motion    float64 `json:"motion"`
+		Camera    string  `json:"camera"`
+	}
+	cams := a.cfg.Cameras
+	if q := r.URL.Query().Get("cameras"); q != "" && q != "all" {
+		cams = strings.Split(q, ",")
+	}
+	most := map[int64]*bin{}
+	first, last := int64(math.MaxInt64), int64(0)
+	for _, cam := range cams {
+		if !a.cfg.Known(cam) {
+			continue
+		}
+		for _, rec := range a.s.n.Archive().Range(cam, from, to) {
+			if rec.Motion == 0 || !rec.Start.After(from) || !rec.End.Before(to) {
+				continue
+			}
+			t := rec.Start.Unix() / scale * scale
+			first, last = min(first, t), max(last, t)
+			b := most[t]
+			if b == nil {
+				b = &bin{StartTime: t}
+				most[t] = b
+			}
+			b.Motion = max(b.Motion, float64(rec.Motion))
+			if !slices.Contains(strings.Split(b.Camera, ","), cam) {
+				b.Camera = strings.TrimPrefix(b.Camera+","+cam, ",")
+			}
+		}
+	}
+	out := []bin{}
+	if len(most) == 0 || (last-first)/scale > 100_000 {
+		writeJSON(w, out)
+		return
+	}
+	for t := first; t <= last; t += scale {
+		if b := most[t]; b != nil {
+			out = append(out, *b)
+		} else {
+			out = append(out, bin{StartTime: t})
+		}
+	}
+	for part := range slices.Chunk(out, max(int(3600/scale), 1)) {
+		lo, hi := part[0].Motion, part[0].Motion
+		for _, b := range part {
+			lo, hi = min(lo, b.Motion), max(hi, b.Motion)
+		}
+		for i := range part {
+			if hi > lo {
+				part[i].Motion = (part[i].Motion - lo) / (hi - lo) * 100
+			} else {
+				part[i].Motion = 0
+			}
+		}
+	}
+	writeJSON(w, out)
 }
 
 // piece is one recording's part in a playlist.

@@ -179,7 +179,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 // emptyLists and emptyObjects answer queries about things Aerie does not
 // produce yet (tracked objects, reviews, exports): truthfully, there are none.
 var emptyLists = map[string]bool{"events": true, "events/explore": true, "events/search": true, "events/summary": true,
-	"event_ids": true, "timeline": true, "review": true, "review_ids": true, "review/activity/motion": true,
+	"event_ids": true, "timeline": true, "review": true, "review_ids": true,
 	"exports": true, "sub_labels": true, "recognized_license_plates": true}
 
 var emptyObjects = map[string]bool{"faces": true, "timeline/hourly": true}
@@ -217,6 +217,9 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case p == "recordings/summary":
 		a.recordingDays(w, r)
+		return
+	case p == "review/activity/motion":
+		a.motionActivity(w, r)
 		return
 	case p == "recordings/storage":
 		writeJSON(w, a.storage())
@@ -283,6 +286,7 @@ func (a *nvrAPI) stats() map[string]any {
 	for _, c := range st.Cameras {
 		if m, ok := cams[c.Name].(map[string]any); ok && c.Runtime != nil {
 			m["camera_fps"] = c.Runtime.FPS
+			m["process_fps"] = a.s.n.Motion().FPS(c.Name)
 		}
 	}
 	ram := map[string]any{"total": float64(st.Memory.Budget) / mb, "used": float64(st.Memory.Used) / mb,
@@ -347,8 +351,26 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 		ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		return ws.WriteJSON(map[string]any{"topic": topic, "payload": text})
 	}
+	moves, unsubscribe := a.s.n.Motion().Subscribe()
+	defer unsubscribe()
 	done := make(chan struct{})
 	defer close(done)
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case e := <-moves:
+				state := "OFF"
+				if e.Active {
+					state = "ON"
+				}
+				if a.cfg.Known(e.Camera) && send(e.Camera+"/motion", state) != nil {
+					return
+				}
+			}
+		}
+	}()
 	go func() {
 		t := time.NewTicker(10 * time.Second)
 		defer t.Stop()
@@ -379,7 +401,7 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 		case "onConnect":
 			activity := map[string]any{}
 			for _, n := range a.cfg.Cameras {
-				activity[n] = map[string]any{"config": a.cfg.TopicState(n), "motion": false, "objects": []any{}}
+				activity[n] = map[string]any{"config": a.cfg.TopicState(n), "motion": a.s.n.Motion().Active(n), "objects": []any{}}
 			}
 			send("camera_activity", activity)
 			send("model_state", map[string]any{})

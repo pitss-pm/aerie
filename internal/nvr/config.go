@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -264,7 +265,7 @@ func (c *Config) Pool() map[string]config.CameraConfig {
 			}
 		}
 		enabled, upload := c.CameraOn(name, "enabled"), c.CameraOn(name, "record", "enabled")
-		out[name] = config.CameraConfig{URL: fmt.Sprint(pick["path"]), Enabled: &enabled, Upload: &upload, RetainDays: c.RetainDays(name)}
+		out[name] = config.CameraConfig{URL: fmt.Sprint(pick["path"]), Enabled: &enabled, Upload: &upload, RetainDays: c.RetainDays(name), Motion: c.Motion(name)}
 	}
 	return out
 }
@@ -273,6 +274,30 @@ func (c *Config) Pool() map[string]config.CameraConfig {
 func (c *Config) RetainDays(name string) float64 {
 	d, _ := section(section(section(section(c.doc, "cameras"), name), "record"), "retain")["days"].(float64)
 	return max(d, 0)
+}
+
+// Motion reads a camera's motion settings.
+func (c *Config) Motion(name string) config.MotionConfig {
+	cam := section(section(c.doc, "cameras"), name)
+	m := section(cam, "motion")
+	num := func(from object, key string) float64 {
+		v, _ := from[key].(float64)
+		return v
+	}
+	on, contrast := c.CameraOn(name, "motion", "enabled"), c.CameraOn(name, "motion", "improve_contrast")
+	out := config.MotionConfig{Enabled: &on, ImproveContrast: &contrast,
+		Threshold: int(num(m, "threshold")), ContourArea: int(num(m, "contour_area")),
+		LightningThreshold: num(m, "lightning_threshold"), FrameAlpha: num(m, "frame_alpha"),
+		OffDelay: config.Duration(num(m, "mqtt_off_delay") * float64(time.Second)), Mask: strs(m["mask"])}
+	if s, _ := m["mask"].(string); s != "" {
+		out.Mask = []string{s}
+	}
+	w, h := c.DetectSize(name)
+	out.Width, out.Height = w&^1, h&^1
+	out.FrameHeight = min(int(num(m, "frame_height")), out.Height)
+	out.FPS = min(max(int(num(section(cam, "detect"), "fps")), 1), 30)
+	out.ApplyDefaults()
+	return out
 }
 
 func section(m object, key string) object {

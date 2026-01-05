@@ -10,6 +10,7 @@ import (
 
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/motion"
 	"aerie/internal/redact"
 	"aerie/internal/source"
 	"aerie/internal/tsseg"
@@ -27,6 +28,10 @@ type camRunner struct {
 	ring   *buffer.Ring
 	log    *slog.Logger
 	ffmpeg string
+
+	// Both nil when motion is not detected.
+	motion   *motion.Tracker
+	detector *motion.Detector
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -159,12 +164,20 @@ func (r *camRunner) loop(ctx context.Context) {
 			}
 		}()
 		started := time.Now()
+		analysed := make(chan struct{})
+		go func() {
+			defer close(analysed)
+			if r.motion != nil {
+				r.motion.Run(sctx, r.cfg.Motion, r.detector, r.ring, r.ffmpeg, started)
+			}
+		}()
 		err = src.Run(sctx, ww)
 		cancel()
 		// Close the partial segment so it is uploaded, and start the next
 		// connection on a fresh keyframe.
 		r.ring.Close(time.Now())
 		seg.Reset()
+		<-analysed
 		if ctx.Err() != nil {
 			break
 		}

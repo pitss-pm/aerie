@@ -328,3 +328,20 @@ func TestGDriveSettings(t *testing.T) {
 		t.Fatalf("%d created, %d updated", created, updated)
 	}
 }
+
+func TestKeyMotion(t *testing.T) {
+	start := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	for _, node := range []string{"n", "my_m5"} {
+		k := Key("p", "yard", node, start, 7)
+		if _, ok := keyMotion(k); ok {
+			t.Errorf("%s: motion out of nowhere", k)
+		}
+		k = withMotion(k, 12)
+		if n, ok := keyMotion(k); !ok || n != 12 {
+			t.Errorf("%s: %d %v", k, n, ok)
+		}
+		if cam, at, ok := ParseKey("p", k); !ok || cam != "yard" || !at.Equal(start) {
+			t.Errorf("%s: %s %v %v", k, cam, at, ok)
+		}
+	}
+}
