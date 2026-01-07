@@ -1,7 +1,6 @@
 package api
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,38 +11,12 @@ import (
 	"aerie/internal/redact"
 )
 
-// Aerie's own pages, which sit beside the web UI.
-var (
-	//go:embed web/storage.html
-	storagePage []byte
-	//go:embed web/menu.js
-	menuScript []byte
-)
-
-func (a *nvrAPI) storagePage(w http.ResponseWriter, r *http.Request) {
-	if a.s.token != "" && !a.s.session(r) {
-		http.Redirect(w, r, "/login", http.StatusFound)
-		return
-	}
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
-	w.Write(storagePage)
-}
-
-func (a *nvrAPI) menuScript(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Write(menuScript)
-}
-
 func retentionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, archive.ErrNotReady):
 		fail(w, http.StatusServiceUnavailable, "The recordings are still being listed. Try again in a moment.")
 	case errors.Is(err, archive.ErrUnsupported):
-		fail(w, http.StatusNotImplemented, "Aerie can only delete recordings from Google Drive and S3 storage.")
+		fail(w, http.StatusNotImplemented, "Aerie can only delete recordings from Google Drive, S3 and local disks.")
 	default:
 		fail(w, http.StatusBadGateway, "The storage did not accept this: "+redact.String(err.Error()))
 	}
@@ -58,7 +31,7 @@ func (a *nvrAPI) getRetention(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{"settings": s, "storage": a.s.n.Archive().Stats(), "cameras": a.cfg.Cameras})
 }
 
-func (a *nvrAPI) readRetention(w http.ResponseWriter, r *http.Request, v any) bool {
+func (a *nvrAPI) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	// A plain HTML form on another site cannot send JSON.
 	if t, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); t != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "Send JSON")
@@ -75,7 +48,7 @@ func (a *nvrAPI) readRetention(w http.ResponseWriter, r *http.Request, v any) bo
 
 func (a *nvrAPI) previewRetention(w http.ResponseWriter, r *http.Request) {
 	var s archive.Settings
-	if !a.readRetention(w, r, &s) {
+	if !a.readJSON(w, r, &s) {
 		return
 	}
 	if err := s.Validate(); err != nil {
@@ -96,7 +69,7 @@ func (a *nvrAPI) putRetention(w http.ResponseWriter, r *http.Request) {
 		// Confirmed says that the user was told deletion is permanent.
 		Confirmed bool `json:"confirmed"`
 	}
-	if !a.readRetention(w, r, &body) {
+	if !a.readJSON(w, r, &body) {
 		return
 	}
 	if err := body.Settings.Validate(); err != nil {

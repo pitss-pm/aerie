@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings - Aerie</title>
+<link rel="stylesheet" href="/aerie/style.css">
+<style>
+.bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:12px 0 8px; } .bar div { height:100%; background:var(--accent); min-width:2px; }
+.row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; border-top:1px solid var(--line); } .row:first-of-type { border-top:0; }
+.row label { flex:1; } .row .dim { display:block; }
+#usage,#mem-usage { margin-top:4px; } #span,#mem-need { margin-bottom:10px; }
+.field { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+input:not([type=checkbox]),select { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:0; }
+input[type=number] { width:92px; text-align:right; } .text input,.text select { width:min(320px,52vw); }
+input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); }
+.effect { border-left:3px solid var(--line); padding-left:12px; } .effect.deletes { border-color:var(--bad); }
+.message { min-height:24px; margin-top:12px; }
+dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; } dialog::backdrop { background:#000a; }
+dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
+nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; border-radius:8px; background:var(--panel); } nav a[aria-current] { background:var(--accent); color:#fff; }
+.embedded nav,.embedded h1,.embedded .back { display:none; }
+</style>
+<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme"));</script>
+</head>
+<body>
+<main>
+  <a class="back" href="/">← Back to cameras</a>
+  <h1>Settings</h1>
+  <nav><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
+  <p id="loading" class="dim" role="status">Loading…</p>
+  <p id="volatile" class="dim" hidden>Changes here last until the next restart. Set node.settings_file to keep them.</p>
+
+  <form id="backend" data-tab="storage" hidden novalidate>
+    <section>
+      <h2>Where recordings are stored</h2>
+      <div class="bar"><div id="used"></div></div>
+      <p id="usage"></p><p id="span" class="dim"></p>
+      <div class="row text"><label for="kind">Storage</label><select id="kind"></select></div>
+      <div id="fields"></div>
+      <p id="kind-note" class="dim"></p>
+      <p class="message" role="status"></p>
+      <button class="main">Test and save</button>
+    </section>
+  </form>
+
+  <form id="form" data-tab="storage" hidden novalidate>
+    <h2 style="margin:22px 0 10px">How long video is kept</h2>
+    <section>
+      <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Oldest first. Deleted video cannot be recovered.</span></label><input id="enabled" type="checkbox"></div>
+      <div class="row"><label for="days">Keep video for<span class="dim">Empty for no age limit</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="quiet">Keep video without motion for<span class="dim">Empty to keep it as long as the rest</span></label><span class="field"><input id="quiet" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="max">Use at most<span class="dim">Total for all cameras. Empty for no limit</span></label><span class="field"><input id="max" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+      <div class="row" id="free-row"><label for="free">Always leave free<span class="dim">On the whole disk or account, including other files. Empty to ignore</span></label><span class="field"><input id="free" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+    </section>
+    <section>
+      <h2>Different periods for some cameras</h2>
+      <p class="dim">Empty uses the period above.</p>
+      <div id="cameras"></div>
+    </section>
+    <p id="effect" class="effect" aria-live="polite"></p>
+    <p id="message" class="message" role="status"></p>
+    <button id="save" class="main">Save</button>
+  </form>
+  <p id="unmanaged" data-tab="storage" class="dim" hidden></p>
+
+  <form id="memory" data-tab="memory" hidden novalidate>
+    <section>
+      <h2>Memory for video</h2>
+      <div class="bar"><div id="mem-used"></div></div>
+      <p id="mem-usage"></p><p id="mem-need" class="dim"></p>
+      <div class="row"><label for="mem-min">Always allow<span class="dim">Used even when the system is short of memory</span></label><span class="field"><input id="mem-min" type="number" min="32" step="1"> MB</span></div>
+      <div class="row"><label for="mem-max">Never more than<span class="dim">Empty for no limit</span></label><span class="field"><input id="mem-max" type="number" min="32" step="1"> MB</span></div>
+      <div class="row"><label for="mem-percent">Share of free memory<span class="dim">In between, use at most this much of what is free</span></label><span class="field"><input id="mem-percent" type="number" min="1" max="95" step="1"> %</span></div>
+      <div class="row"><label for="mem-chunk">Chunk size<span class="dim">Recordings grow in these steps. Smaller wastes less memory, larger takes less work</span></label><select id="mem-chunk"></select></div>
+      <p class="message" role="status"></p>
+      <button class="main">Save</button>
+    </section>
+  </form>
+  <form id="recording" data-tab="memory" hidden novalidate>
+    <section>
+      <h2>Recordings</h2>
+      <p id="mixed" class="dim" hidden>Cameras have different settings now. Saving gives all of them these.</p>
+      <div class="row"><label for="segment">Length of one recording<span class="dim">Shorter reaches storage sooner, longer makes fewer files</span></label><span class="field"><input id="segment" type="number" min="2" max="60" step="1"> seconds</span></div>
+      <div class="row"><label for="hot">Keep in memory for<span class="dim">Instant playback of the latest video</span></label><span class="field"><input id="hot" type="number" min="5" max="3600" step="1"> seconds</span></div>
+      <p class="dim">Cameras reconnect when you save this, which takes a few seconds.</p>
+      <p class="message" role="status"></p>
+      <button class="main">Save</button>
+    </section>
+  </form>
+
+  <dialog id="switch">
+    <h2>Change where video is stored?</h2>
+    <p id="switch-text"></p>
+    <div class="actions"><button id="switch-no" type="button" autofocus>Cancel</button><button id="switch-yes" type="button" class="main">Change storage</button></div>
+  </dialog>
+  <dialog id="confirm">
+    <h2>Delete old video permanently?</h2>
+    <p id="confirm-text"></p>
+    <p class="dim">This carries on by itself as video gets older. The last hour is never deleted to make space.</p>
+    <div class="actions"><button id="cancel" type="button" autofocus>Cancel</button><button id="go" type="button" class="danger">Turn on deletion</button></div>
+  </dialog>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const GB = 1e9;
+const size = b => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= GB ? (b / GB).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const day = t => new Date(t).toLocaleDateString(undefined, { dateStyle: "medium" });
+let saved = null;
+
+async function call(path, method, body) { return request("/api/aerie/retention" + path, method, body); }
+async function request(url, method, body) {
+  const r = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  if (r.status === 401) { top.location.href = "/login"; throw new Error("Signed out"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.message || "Something went wrong"), { status: r.status });
+  return data;
+}
+
+function number(input, what) {
+  const v = input.value.trim();
+  if (input.validity.badInput || v !== "" && !(Number.isInteger(+v) && +v >= 1)) throw new Error(`${what} must be a whole number of at least 1, or empty`);
+  return v === "" ? 0 : +v;
+}
+
+function read() {
+  const s = { enabled: $("enabled").checked, days: number($("days"), "Days"), quiet_days: number($("quiet"), "Days for video without motion"), max_size: number($("max"), "The maximum size") * GB, min_free: number($("free"), "Free space") * GB, camera_days: {} };
+  for (const i of document.querySelectorAll("[data-camera]")) {
+    const d = number(i, "Days for " + i.dataset.camera);
+    if (d) s.camera_days[i.dataset.camera] = d;
+  }
+  return s;
+}
+
+function describe(p) {
+  return p.recordings ? `${p.recordings.toLocaleString()} recordings (${size(p.bytes)}), up to ${day(p.until)},` : "";
+}
+
+let latest = 0;
+async function effect() {
+  const turn = ++latest, box = $("effect");
+  try {
+    const s = read(), limits = s.days || s.quiet_days || s.max_size || s.min_free || Object.keys(s.camera_days).length;
+    if (!limits) { show(s.enabled ? "Set at least one limit to delete old video." : "Nothing is deleted."); return; }
+    const p = await call("/preview", "POST", { ...s, enabled: false });
+    if (turn !== latest) return;
+    const now = describe(p);
+    show(s.enabled ? (now ? `${now} would be deleted now.` : "No video is old enough to delete yet.") : `Deletion is off. ${now ? `With it on, ${now} would be deleted now.` : "With it on, nothing would be deleted yet."}`, s.enabled && p.recordings > 0);
+  } catch (e) { if (turn === latest) show(e.message); }
+  function show(text, deletes) { box.textContent = text; box.classList.toggle("deletes", !!deletes); }
+}
+
+function say(text, kind) { $("message").textContent = text; $("message").className = kind || ""; }
+
+function fill({ settings: s, storage, cameras }) {
+  const total = storage.quota_total || 0;
+  $("used").parentElement.hidden = !total;
+  if (total) $("used").style.width = Math.min(100, storage.quota_used / total * 100) + "%";
+  $("usage").textContent = `${storage.recordings.toLocaleString()} recordings, ${size(storage.bytes)}` + (total ? ` · ${size(storage.quota_used)} of ${size(total)} used ${settings && settings.storage === "disk" ? "on the disk" : "in the account"}` : "");
+  const oldest = Object.values(storage.cameras).map(c => c.oldest).filter(Boolean).sort()[0];
+  $("span").textContent = oldest ? "Oldest video: " + day(oldest) : "";
+  $("free-row").hidden = !total && !s.min_free;
+  const put = (id, v) => { $(id).value = v ? Math.round(v) : ""; };
+  $("enabled").checked = s.enabled;
+  put("days", s.days); put("quiet", s.quiet_days); put("max", s.max_size / GB); put("free", s.min_free / GB);
+  $("cameras").replaceChildren(...cameras.map(name => {
+    const row = document.createElement("div"), label = document.createElement("label"), field = document.createElement("span"), input = document.createElement("input");
+    row.className = "row"; field.className = "field";
+    label.textContent = name; label.htmlFor = input.id = "camera-" + name;
+    Object.assign(input, { type: "number", min: 1, step: 1, value: (s.camera_days || {})[name] || "" });
+    input.dataset.camera = name;
+    field.append(input, " days"); row.append(label, field);
+    return row;
+  }));
+  saved = s;
+  if (tab === "storage") $("form").hidden = false;
+  effect();
+}
+
+const tab = new URLSearchParams(location.search).get("tab") === "memory" ? "memory" : "storage";
+if (top !== self) document.body.classList.add("embedded");
+document.querySelector(`nav a[href$="${tab}"]`).setAttribute("aria-current", "page");
+for (const a of document.querySelectorAll("nav a")) if (top !== self) a.target = "_self";
+
+async function load() {
+  $("unmanaged").hidden = true;
+  try { fill(await call("", "GET")); }
+  catch (e) {
+    $("form").hidden = true;
+    if (tab === "storage") { $("unmanaged").textContent = e.message; $("unmanaged").hidden = false; }
+    if (e.status === 503) setTimeout(load, 3000);
+  }
+}
+
+// --- Where, and memory ---
+const MB = 1 << 20;
+const FIELDS = {
+  disk: [["path", "Disk", "disk"]],
+  gdrive: [["client_id", "Client ID"], ["client_secret", "Client secret", "secret"], ["refresh_token", "Refresh token", "secret"], ["folder_id", "Folder ID", "optional"]],
+  onedrive: [["client_id", "Client ID"], ["client_secret", "Client secret", "secret optional"], ["refresh_token", "Refresh token", "secret"], ["drive_id", "Drive ID", "optional"], ["tenant", "Tenant", "optional"]],
+  dropbox: [["client_id", "App key"], ["client_secret", "App secret", "secret optional"], ["refresh_token", "Refresh token", "secret"]],
+  s3: [["endpoint", "Address"], ["bucket", "Bucket"], ["region", "Region", "optional"], ["access_key", "Access key", "secret"], ["secret_key", "Secret key", "secret"], ["path_style", "Bucket name in the path", "check"]],
+  webdav: [["url", "Address"], ["username", "User name", "optional"], ["password", "Password", "secret optional"]],
+  azure: [["container_url", "Container SAS address", "secret"]],
+  discard: [],
+};
+const NAMES = { gdrive: "Google Drive", onedrive: "OneDrive", dropbox: "Dropbox", s3: "S3 (AWS, MinIO, R2, B2…)", webdav: "WebDAV (Nextcloud, NAS…)", azure: "Azure Blob Storage", disk: "Disk of this server", discard: "Memory only, keep nothing" };
+let settings = null;
+
+function tell(form, text, kind) { const m = form.querySelector(".message"); m.textContent = text; m.className = "message " + (kind || ""); }
+
+function drawFields() {
+  const kind = $("kind").value, f = settings.kinds.find(k => k.type === kind), has = f.has || [];
+  const rows = FIELDS[kind].map(([name, label, how = ""]) => {
+    const row = document.createElement("div"), l = document.createElement("label");
+    let input;
+    row.className = "row text"; l.textContent = label; l.htmlFor = "f-" + name;
+    if (how === "disk") {
+      input = document.createElement("select");
+      for (const d of settings.disks) {
+        const o = new Option(d.error ? `${d.path} (${d.error})` : `${d.path} (${size(d.free)} free of ${size(d.total)})`, d.path, false, d.path === f.path);
+        o.disabled = !!d.error;
+        input.add(o);
+      }
+      input.value = f.path || (settings.disks.find(d => !d.error) || {}).path || "";
+    } else {
+      input = document.createElement("input");
+      if (how === "check") { input.type = "checkbox"; input.checked = !!f[name]; }
+      else if (how.includes("secret")) { input.type = "password"; input.autocomplete = "new-password"; input.placeholder = has.includes(name) ? "Saved, leave empty to keep" : ""; }
+      else { input.type = "text"; input.value = f[name] || ""; input.autocomplete = "off"; input.spellcheck = false; }
+    }
+    if (how.includes("optional")) l.append(Object.assign(document.createElement("span"), { className: "dim", textContent: "Optional" }));
+    input.id = "f-" + name; input.dataset.name = name;
+    row.append(l, input);
+    return row;
+  });
+  $("fields").replaceChildren(...rows);
+  const manage = ["gdrive", "s3", "disk"].includes(kind);
+  $("kind-note").textContent = kind === "disk" && !settings.disks.length ? "No disks are offered yet. List folders in node.disks to choose one here."
+    : kind === "disk" && settings.mesh ? "A local disk cannot be used in a mesh, as the other devices could not write to it."
+    : kind === "discard" ? "Only the last moments of video exist, in memory. Nothing can be played back later."
+    : manage ? "" : "Aerie can store video here, but not play it back or delete it yet.";
+  $("backend").querySelector("button").disabled = kind === "disk" && (!settings.disks.length || settings.mesh);
+}
+
+function drawSettings(s) {
+  settings = s;
+  $("volatile").hidden = s.persistent;
+  $("kind").replaceChildren(...Object.keys(NAMES).map(k => new Option(NAMES[k], k, false, k === s.storage)));
+  if (!NAMES[s.storage]) $("kind").add(new Option("Set in the configuration file", s.storage, true, true));
+  if (FIELDS[s.storage]) drawFields();
+  const m = s.memory, y = s.system;
+  $("mem-used").style.width = Math.min(100, y.used / Math.max(y.budget, 1) * 100) + "%";
+  $("mem-usage").textContent = `${Math.round(y.used / MB)} MB of ${Math.round(y.budget / MB)} MB in use` + (y.total ? ` · ${(y.total / 1024 / MB).toFixed(1)} GB in the system, ${(y.available / 1024 / MB).toFixed(1)} GB free` : "");
+  $("mem-min").value = Math.round(m.min / MB); $("mem-max").value = m.max ? Math.round(m.max / MB) : ""; $("mem-percent").value = m.percent;
+  const sizes = [16, 32, 64, 128, 256, 512, 1024];
+  if (!sizes.includes(m.chunk / 1024)) sizes.push(m.chunk / 1024);
+  $("mem-chunk").replaceChildren(...sizes.sort((a, b) => a - b).map(k => new Option(k >= 1024 ? k / 1024 + " MB" : k + " KB", k * 1024, false, k * 1024 === m.chunk)));
+  $("segment").value = Math.round(s.recording.segment); $("hot").value = Math.round(s.recording.hot_window); $("mixed").hidden = !s.recording_mixed;
+  need();
+  $("loading").hidden = true;
+  for (const id of ["backend", "memory", "recording"]) $(id).hidden = $(id).dataset.tab !== tab;
+}
+
+function need() {
+  const secs = +$("hot").value + +$("segment").value, rate = settings.system.rate;
+  $("mem-need").textContent = rate ? `The cameras send ${(rate / 1e6).toFixed(1)} MB a second, so ${secs} seconds need about ${Math.round(rate * secs / MB)} MB. The rest is kept for times when uploads are slow.` : "";
+}
+$("recording").addEventListener("input", need);
+
+async function loadSettings() {
+  try { drawSettings(await request("/api/aerie/settings", "GET")); }
+  catch (e) { $("loading").textContent = e.message; }
+}
+
+async function send(form, what, body, done) {
+  const b = form.querySelector("button");
+  b.disabled = true; tell(form, what === "storage" ? "Testing the storage…" : "Saving…");
+  try { await request("/api/aerie/settings/" + what, "PUT", body); await loadSettings(); tell(form, done, "ok"); return true; }
+  catch (e) { tell(form, e.message, "error"); return false; }
+  finally { b.disabled = false; }
+}
+
+$("kind").onchange = () => { tell($("backend"), ""); drawFields(); };
+let next = null;
+$("backend").addEventListener("submit", e => {
+  e.preventDefault();
+  const kind = $("kind").value, old = settings.kinds.find(k => k.type === kind);
+  if (!FIELDS[kind]) return;
+  next = { type: kind, prefix: old.prefix };
+  for (const i of document.querySelectorAll("#fields [data-name]")) {
+    const v = i.type === "checkbox" ? i.checked : i.value.trim();
+    if (v) next[i.dataset.name] = v;
+    const how = FIELDS[kind].find(f => f[0] === i.dataset.name)[2] || "";
+    if (!v && !how.includes("optional") && how !== "check" && !(old.has || []).includes(i.dataset.name)) { tell($("backend"), "Fill in: " + i.labels[0].firstChild.textContent, "error"); i.focus(); return; }
+  }
+  if (kind === settings.storage && kind !== "disk") { apply(); return; }
+  if (kind === settings.storage && next.path === old.path) { apply(); return; }
+  $("switch-text").textContent = `New video goes to ${NAMES[kind]}${next.path ? " (" + next.path + ")" : ""}. What is stored in ${NAMES[settings.storage] || "the old storage"} stays there, but History does not show it until you switch back.`;
+  $("switch").showModal();
+});
+async function apply() { if (await send($("backend"), "storage", next, "Saved. It works.")) { $("form").hidden = true; load(); } }
+$("switch-no").onclick = () => $("switch").close();
+$("switch-yes").onclick = () => { $("switch").close(); apply(); };
+$("memory").addEventListener("submit", e => {
+  e.preventDefault();
+  send(e.target, "memory", { min: Math.round(+$("mem-min").value) * MB, max: Math.round(+$("mem-max").value) * MB, percent: +$("mem-percent").value, chunk: +$("mem-chunk").value }, "Saved and in use.");
+});
+$("recording").addEventListener("submit", e => {
+  e.preventDefault();
+  send(e.target, "recording", { segment: +$("segment").value, hot_window: +$("hot").value }, "Saved. The cameras are reconnecting.");
+});
+
+async function store(s) {
+  $("save").disabled = true;
+  try {
+    await call("", "PUT", { settings: s, confirmed: s.enabled });
+    saved = s;
+    say(s.enabled ? "Saved. Old video is deleted within about five minutes." : "Saved. Nothing will be deleted.", "ok");
+    effect();
+  } catch (e) { say(e.message, "error"); }
+  $("save").disabled = false;
+}
+
+let pending = null, timer;
+$("form").addEventListener("input", () => { say(""); clearTimeout(timer); timer = setTimeout(effect, 300); });
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  say("");
+  try {
+    const s = read();
+    if (!s.enabled) return store(s);
+    const p = await call("/preview", "POST", s);
+    pending = s;
+    $("confirm-text").textContent = (describe(p) ? `${describe(p)} will be deleted within about five minutes.` : "No video is old enough yet, so nothing is deleted right away.");
+    $("go").textContent = saved.enabled ? "Save and keep deleting" : "Turn on deletion";
+    $("confirm").showModal();
+  } catch (err) { say(err.message, "error"); }
+});
+$("cancel").onclick = () => $("confirm").close();
+$("go").onclick = () => { $("confirm").close(); store(pending); };
+loadSettings().then(() => { if (tab === "storage") load(); });
+</script>
+<script src="/aerie/menu.js" defer></script>
+</body>
+</html>

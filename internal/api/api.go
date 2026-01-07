@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,6 +54,14 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		go s.nvr.record(ctx.Done())
 	}
 	srv := &http.Server{Addr: addr, Handler: s.mux, ReadHeaderTimeout: 10 * time.Second}
+	srv.ConnState = func(_ net.Conn, c http.ConnState) {
+		switch c {
+		case http.StateNew:
+			s.n.Clients.Add(1)
+		case http.StateClosed, http.StateHijacked: // websockets go on as viewers
+			s.n.Clients.Add(-1)
+		}
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -150,6 +159,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
 	fl, _ := w.(http.Flusher)
+	s.n.Viewers.Add(1)
+	defer s.n.Viewers.Add(-1)
 	idle := time.NewTimer(30 * time.Second)
 	defer idle.Stop()
 	for {

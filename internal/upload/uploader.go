@@ -38,6 +38,7 @@ type Uploader struct {
 	failures  atomic.Int64
 	lastError atomic.Pointer[string]
 	lastOK    atomic.Int64
+	failing   atomic.Int64 // since when, 0 = the latest upload worked
 }
 
 // Stats are reported by the API.
@@ -107,6 +108,7 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 	u.mu.Lock()
 	u.cfg, u.sink = cfg, sink
 	u.mu.Unlock()
+	u.failing.Store(0)
 	u.signal()
 	return nil
 }
@@ -276,10 +278,12 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 		u.uploaded.Add(1)
 		u.bytes.Add(info.Size)
 		u.lastOK.Store(time.Now().UnixNano())
+		u.failing.Store(0)
 		return
 	}
 	ring.EndUpload(s, false)
 	u.failures.Add(1)
+	u.failing.CompareAndSwap(0, time.Now().UnixNano())
 	msg := redact.String(err.Error())
 	u.lastError.Store(&msg)
 	backoff := time.Second << min(info.Attempts, 10)
@@ -291,6 +295,14 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 			"attempt", info.Attempts, "retry_in", backoff, "err", msg)
 	}
 	u.requeue(it, time.Now().Add(backoff))
+}
+
+// FailingSince is zero unless the latest upload failed.
+func (u *Uploader) FailingSince() time.Time {
+	if t := u.failing.Load(); t > 0 {
+		return time.Unix(0, t)
+	}
+	return time.Time{}
 }
 
 // Drain waits until nothing is queued or in flight, or ctx ends.

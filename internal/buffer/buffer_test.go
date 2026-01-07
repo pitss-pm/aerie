@@ -176,7 +176,7 @@ func TestChunkBoundaries(t *testing.T) {
 	var closed *Segment
 	st.OnSegmentClosed(func(s *Segment) { closed = s })
 	r.Cut(time.Now(), true)
-	want := make([]byte, chunkSize*2+123)
+	want := make([]byte, int(chunkSize.Load())*2+123)
 	for i := range want {
 		want[i] = byte(i * 7)
 	}

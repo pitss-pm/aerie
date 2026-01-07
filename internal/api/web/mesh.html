@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh - Aerie</title>
+<link rel="stylesheet" href="/aerie/style.css">
+<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme"));</script>
+<style>
+.summary { display:flex; flex-wrap:wrap; gap:8px 28px; margin-bottom:16px; } .summary div { color:var(--dim); font-size:14px; } .summary b { display:block; color:var(--text); font-size:22px; line-height:1.25; font-weight:600; }
+#map { position:relative; padding:12px; overflow:hidden; } #map svg { display:block; width:100%; }
+#map text { fill:var(--text); font-size:13px; } #map .small { fill:var(--dim); font-size:11.500px; } #map .head { font-weight:600; }
+.box { fill:var(--card); stroke:var(--line); stroke-width:1; } .self .box { stroke:var(--text); } .lost { opacity:.5; } .lost .box { stroke:var(--bad); stroke-dasharray:4 3; }
+.wire { fill:none; stroke-linecap:round; } .in { stroke:var(--in); } .out { stroke:var(--out); } .peer { stroke:var(--link); } .idle { stroke:var(--line); stroke-dasharray:3 5; } .weak { stroke:var(--warn); }
+.flow { fill:none; stroke:var(--panel); stroke-width:2; stroke-linecap:round; stroke-dasharray:1 13; animation:flow 1.200s linear infinite; pointer-events:none; } .flow.slow { animation-duration:2.400s; }
+@keyframes flow { to { stroke-dashoffset:-14; } } @media (prefers-reduced-motion:reduce) { .flow { display:none; } }
+.hit { fill:none; stroke:transparent; stroke-width:16; pointer-events:stroke; } .item { cursor:default; outline-offset:2px; } .fade { opacity:.15; }
+.legend { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13px; color:var(--dim); padding:8px 4px 0; } .legend i { display:inline-block; width:18px; height:3px; border-radius:2px; vertical-align:middle; margin-right:6px; }
+#tip { position:absolute; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px 11px; font-size:13px; max-width:260px; z-index:5; white-space:pre-line; box-shadow:0 4px 16px #0004; }
+#nodes { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; margin-bottom:14px; } #nodes section { margin:0; }
+.title { display:flex; justify-content:space-between; gap:10px; align-items:baseline; } .title h3 { overflow-wrap:anywhere; }
+dl { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; font-size:14px; margin-top:10px; } dt { color:var(--dim); } dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.meter { display:inline-block; width:64px; height:8px; border-radius:4px; background:var(--line); overflow:hidden; vertical-align:middle; margin-left:8px; } .meter i { display:block; height:100%; background:var(--accent); } .meter.low i { background:var(--bad); }
+.chart { position:relative; margin-top:12px; } .chart p { font-size:13px; color:var(--dim); display:flex; justify-content:space-between; } .chart svg { display:block; width:100%; height:44px; } .chart path { fill:none; stroke-width:2; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+.key::before { content:""; display:inline-block; width:10px; height:3px; border-radius:2px; background:var(--c); vertical-align:middle; margin-right:5px; } .key + .key { margin-left:10px; }
+table { width:100%; border-collapse:collapse; font-size:14px; } th { text-align:left; color:var(--dim); font-weight:500; } th,td { padding:8px 10px 8px 0; border-top:1px solid var(--line); font-variant-numeric:tabular-nums; } tr:first-child th { border-top:0; } .scroll { overflow-x:auto; }
+</style>
+</head>
+<body>
+<main class="wide">
+  <a href="/">← Back to cameras</a>
+  <h1>Mesh</h1>
+  <p id="state" class="dim" role="status">Loading…</p>
+  <div id="all" hidden>
+    <div class="summary" id="summary"></div>
+    <section id="map"><svg role="group" aria-label="Cameras, the devices that record them, and the storage"></svg>
+      <div class="legend"><span><i style="background:var(--in)"></i>Camera video</span><span><i style="background:var(--out)"></i>Uploads</span><span id="peer-key"><i style="background:var(--link)"></i>Mesh link, with latency</span><span><i style="background:var(--line)"></i>Not connected</span></div>
+      <div id="tip" hidden></div></section>
+    <div id="nodes"></div>
+    <section id="links-box"><h2>Links</h2><div class="scroll"><table id="links"></table></div></section>
+    <section><h2>Cameras</h2><div class="scroll"><table id="cameras"></table></div></section>
+    <p id="alone" class="dim" hidden>This device works alone. To share the cameras, run Aerie on another computer or Android phone on this network, and give both <code>mesh: {enabled: true, secret: …}</code> with the same secret. If one fails, the others take over its cameras.</p>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
+const size = b => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const rate = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : Math.round(b / 1e3) + " KB/s";
+const time = s => s >= 172800 ? Math.floor(s / 86400) + " days" : s >= 7200 ? Math.floor(s / 3600) + " hours" : s >= 120 ? Math.floor(s / 60) + " minutes" : Math.round(s) + " seconds";
+const ms = v => v ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" : "measuring";
+const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const sum = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const PLATFORMS = { android: "Android", linux: "Linux", darwin: "Mac", windows: "Windows" };
+const history = new Map(), gone = new Map();
+let known = new Map(), chosen = null, last = null;
+
+const traffic = n => { const l = n.load || {}; return l.net_in >= 0 ? [l.net_in, l.net_out, true] : [sum(l.cameras), l.upload || 0, false]; };
+const processor = n => { const l = n.load || {}; return l.cpu >= 0 ? [l.cpu, true] : l.own >= 0 ? [l.own, false] : [null, false]; };
+
+function remember(o) {
+  const now = new Map(o.nodes.map(n => [n.id, n]));
+  for (const [id, n] of known) if (!now.has(id)) gone.set(id, { ...n, lost: Date.now() });
+  for (const [id, n] of gone) if (now.has(id) || Date.now() - n.lost > 120e3) gone.delete(id);
+  known = now;
+  for (const n of o.nodes) {
+    if (!history.has(n.id)) history.set(n.id, []);
+    const h = history.get(n.id), [i, u] = traffic(n);
+    h.push({ at: Date.now(), cpu: processor(n)[0], in: i, out: u });
+    if (h.length > 150) h.shift();
+  }
+}
+
+// --- Wire map ---
+const cut = (s, px, per = 7.2) => { const n = Math.max(3, Math.floor(px / per)); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+const text = (x, y, s, cls = "", anchor = "start") => { const t = svg("text", { x, y, class: cls, "text-anchor": anchor }); t.textContent = s; return t; };
+
+function drawMap(o) {
+  const root = $("map").querySelector("svg"), W = Math.max($("map").clientWidth - 26, 280), tight = W < 640;
+  const nodes = [...o.nodes, ...gone.values()];
+  const order = new Map(nodes.map((n, i) => [n.id, i]));
+  const cams = o.cameras.filter(c => c.on).sort((a, b) => (order.get(a.active || a.owner) ?? 99) - (order.get(b.active || b.owner) ?? 99) || a.name.localeCompare(b.name));
+  const camW = tight ? W * .27 : Math.min(190, W * .2), nodeW = tight ? W * .32 : Math.min(230, W * .26), stoW = tight ? W * .24 : Math.min(190, W * .2);
+  const camH = 42, nodeH = 84, stoH = 92, peers = o.mesh && nodes.length > 1;
+  const gap = peers ? 46 : 20;
+  const H = Math.max(cams.length * (camH + 10), nodes.length * (nodeH + gap), stoH) + 12;
+  const nodeX = (W - nodeW) / 2 - (tight ? 0 : W * .02), stoX = W - stoW - 1;
+  const camY = i => H / 2 + (i - (cams.length - 1) / 2) * (camH + 10), nodeY = i => H / 2 + (i - (nodes.length - 1) / 2) * Math.max(nodeH + gap, Math.min(H / nodes.length, 190));
+  const wires = [], boxes = [];
+  const wire = (d, cls, width, what, ids, moving) => {
+    const g = svg("g", { class: "item", tabindex: 0, role: "img", "aria-label": what.replaceAll("\n", ", ") }, svg("path", { d, class: "wire " + cls, "stroke-width": width }));
+    if (moving) g.append(svg("path", { d, class: "flow" + (moving < 5e5 ? " slow" : "") }));
+    g.append(svg("path", { d, class: "hit" }));
+    g.ids = ids; hover(g, what); wires.push(g);
+  };
+  const thick = r => r ? Math.min(6, 2 + Math.sqrt(r / 1e6) * 1.5) : 2;
+  const curve = (x1, y1, x2, y2) => `M${x1} ${y1}C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`;
+  const spread = new Map();
+  cams.forEach((c, i) => {
+    const id = c.active || c.owner, n = order.get(id), on = !!c.active;
+    if (n !== undefined) {
+      const mates = cams.filter(x => (x.active || x.owner) === id).length, k = spread.get(id) || 0;
+      spread.set(id, k + 1);
+      wire(curve(camW + 1, camY(i), nodeX, nodeY(n) + (k - (mates - 1) / 2) * Math.min(10, 64 / mates)), on ? "in" : "idle", on ? thick(c.rate) : 1.5,
+        `${c.name} → ${id}\n${on ? rate(c.rate) : "not connected" + (c.error ? ": " + c.error : "")}`, [id], on && c.rate);
+    }
+    const g = svg("g", { class: "item" }, svg("rect", { x: 1, y: camY(i) - camH / 2, width: camW, height: camH, rx: 8, class: "box" }),
+      text(10, camY(i) - 3, cut(c.name, camW - 16)), text(10, camY(i) + 13, on ? cut((tight ? "" : c.motion ? "Motion · " : "") + rate(c.rate), camW - 16, 6) : "Offline", "small"));
+    if (c.motion) g.append(svg("circle", { cx: camW - 8, cy: camY(i) - 12, r: 4, fill: "var(--ok)" }));
+    g.ids = [id]; hover(g, `${c.name}\nRecorded by ${id || "nobody"}${c.motion ? "\nMotion now" : ""}`); boxes.push(g);
+  });
+  nodes.forEach((n, i) => {
+    const y = nodeY(i), l = n.load || {}, [cpu, whole] = processor(n), streams = cams.filter(c => c.active === n.id).length;
+    if (!n.lost && o.storage.type !== "discard") wire(curve(nodeX + nodeW, y, stoX, H / 2 + (i - (nodes.length - 1) / 2) * Math.min(16, 70 / nodes.length)), o.storage.error && n.self ? "weak" : l.upload ? "out" : "idle", thick(l.upload), `${n.id} → ${o.storage.name}\n${rate(l.upload || 0)}`, [n.id], l.upload);
+    const state = n.lost ? `Lost ${time((Date.now() - n.lost) / 1000)} ago` : count(streams, "stream") + (cpu === null ? "" : ` · ${whole ? "" : "Aerie "}CPU ${cpu.toFixed(0)}%`);
+    const more = n.lost ? "" : n.battery ? `${n.battery.charging ? "⚡ Charging" : "Battery"} ${n.battery.level}%` : `↓ ${rate(traffic(n)[0])} ↑ ${rate(traffic(n)[1])}`;
+    const g = svg("g", { class: `item node ${n.self ? "self" : ""} ${n.lost ? "lost" : ""}`, tabindex: 0, role: "button", "aria-label": `${n.id}, ${state}, ${more}` },
+      svg("rect", { x: nodeX, y: y - nodeH / 2, width: nodeW, height: nodeH, rx: 10, class: "box" }),
+      text(nodeX + 12, y - 18, cut(n.id, nodeW - 22, 8), "head"), text(nodeX + 12, y + 1, cut(state, nodeW - 18, 6.2), "small"), text(nodeX + 12, y + 17, cut(more, nodeW - 18, 6.2), "small"));
+    if (!n.lost && cpu !== null) g.append(svg("rect", { x: nodeX + 12, y: y + 27, width: nodeW - 24, height: 5, rx: 2.5, fill: "var(--line)" }), svg("rect", { x: nodeX + 12, y: y + 27, width: Math.max((nodeW - 24) * cpu / 100, 3), height: 5, rx: 2.5, fill: cpu > 85 ? "var(--bad)" : "var(--accent)" }));
+    g.ids = [n.id]; hover(g, `${n.id}${n.self ? " (this one)" : ""}\n${PLATFORMS[n.platform] || n.platform || ""}\n${state}\n${more}`);
+    const pick = () => { chosen = chosen === n.id ? null : n.id; focus(root); };
+    g.onclick = pick; g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+    boxes.push(g);
+    if (!n.lost) for (let j = i + 1; j < o.nodes.length; j++) {
+      const m = nodes[j], a = (n.links || {})[m.id], b = (m.links || {})[n.id], known = [a, b].filter(Boolean);
+      if (!known.length) continue;
+      const rtt = Math.max(...known.map(x => x.rtt)), loss = Math.max(...known.map(x => x.loss)), weak = loss > .1 || rtt > 250;
+      const y1 = y + nodeH / 2, y2 = nodeY(j) - nodeH / 2, near = j === i + 1, x = nodeX + nodeW / 2, side = nodeX + nodeW + 14 * (j - i);
+      const d = near ? `M${x} ${y1}L${x} ${y2}` : `M${nodeX + nodeW} ${y + 24}C${side + 14} ${y + 24} ${side + 14} ${nodeY(j) - 24} ${nodeX + nodeW} ${nodeY(j) - 24}`;
+      wire(d, weak ? "weak" : "peer", 2.5, `${n.id} ↔ ${m.id}\nLatency ${ms(rtt)}\n${(loss * 100).toFixed(0)}% of heartbeats lost`, [n.id, m.id], 1);
+      if (near) { const t = text(x + 10, (y1 + y2) / 2 + 4, ms(rtt) + (weak ? " · weak" : ""), "small"); t.ids = [n.id, m.id]; boxes.push(t); }
+    }
+  });
+  const s = o.storage, share = s.total ? s.used / s.total : 0;
+  const g = svg("g", { class: "item" }, svg("rect", { x: stoX, y: H / 2 - stoH / 2, width: stoW, height: stoH, rx: 10, class: "box" }), text(stoX + 10, H / 2 - 22, cut(s.name, stoW - 16, 7.8), "head"),
+    text(stoX + 10, H / 2 - 3, cut(s.error ? "Uploads failing" : s.type === "discard" ? "Nothing is kept" : size(s.bytes) + (tight ? "" : " of video"), stoW - 14, 6.2), "small"),
+    text(stoX + 10, H / 2 + 14, cut(s.total ? size(s.total - s.used) + " free" : count(s.recordings, "file"), stoW - 14, 6.2), "small"));
+  if (s.total) g.append(svg("rect", { x: stoX + 10, y: H / 2 + 26, width: stoW - 20, height: 5, rx: 2.5, fill: "var(--line)" }), svg("rect", { x: stoX + 10, y: H / 2 + 26, width: Math.max((stoW - 20) * share, 3), height: 5, rx: 2.5, fill: share > .9 ? "var(--bad)" : "var(--accent)" }));
+  g.ids = o.nodes.map(n => n.id); hover(g, `${s.name}${s.detail ? " · " + s.detail : ""}\n${count(s.recordings, "recording")}, ${size(s.bytes)}${s.total ? `\n${size(s.used)} of ${size(s.total)} used` : ""}${s.error ? "\n" + s.error : ""}`); boxes.push(g);
+  const focused = [...root.querySelectorAll(".item")].indexOf(document.activeElement);
+  root.setAttribute("viewBox", `0 0 ${W} ${H}`); root.style.height = H + "px";
+  root.replaceChildren(...wires, ...boxes);
+  if (focused >= 0) root.querySelectorAll(".item")[focused]?.focus({ preventScroll: true });
+  focus(root);
+  $("peer-key").hidden = !peers;
+}
+function focus(root) { for (const g of root.children) g.classList.toggle("fade", !!chosen && known.has(chosen) && !(g.ids || []).includes(chosen)); }
+
+let tipFor = null;
+function hover(g, what) {
+  g.what = what;
+  const move = e => {
+    const box = $("map").getBoundingClientRect(), t = $("tip"), r = g.getBoundingClientRect();
+    const x = (e.clientX || r.x + r.width / 2) - box.x, y = (e.clientY || r.y + r.height / 2) - box.y;
+    t.textContent = what; t.hidden = false; tipFor = what.split("\n")[0];
+    t.style.left = Math.max(4, Math.min(x + 14, box.width - t.offsetWidth - 6)) + "px"; t.style.top = Math.max(4, Math.min(y + 14, box.height - t.offsetHeight - 6)) + "px";
+  };
+  const leave = () => { $("tip").hidden = true; tipFor = null; };
+  g.addEventListener("pointermove", move); g.addEventListener("pointerleave", leave); g.addEventListener("focus", move); g.addEventListener("blur", leave);
+}
+
+// --- Devices ---
+function chart(label, series, points, top, show) {
+  const w = 300, h = 44, t0 = Date.now() - 300e3;
+  const x = p => (p.at - t0) / 300e3 * w, y = v => h - 3 - v / top * (h - 6);
+  const plot = svg("svg", { viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none", role: "img", "aria-label": label });
+  plot.append(svg("path", { d: `M0 ${h - 1}H${w}`, stroke: "var(--line)", style: "stroke-width:1" }));
+  for (const [key, color] of series) plot.append(svg("path", { d: points.filter(p => p[key] !== null).map((p, i) => `${i ? "L" : "M"}${x(p).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(""), stroke: color }));
+  const note = el("span", { textContent: "5 min" });
+  plot.addEventListener("pointermove", e => {
+    const r = plot.getBoundingClientRect(), at = t0 + (e.clientX - r.x) / r.width * 300e3;
+    const p = points.reduce((a, b) => Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a, points[0]);
+    if (p) note.textContent = new Date(p.at).toLocaleTimeString() + " · " + show(p);
+  });
+  plot.addEventListener("pointerleave", () => note.textContent = "5 min");
+  const names = el("span");
+  for (const [, color, name] of series) { const k = el("span", { className: series.length > 1 ? "key" : "", textContent: name }); k.style.setProperty("--c", color); names.append(k); }
+  return el("div", { className: "chart" }, el("p", {}, names, note), plot);
+}
+
+function card(o, n) {
+  const l = n.load || {}, [down, up, whole] = traffic(n), [cpu, all] = processor(n), streams = o.cameras.filter(c => c.active === n.id);
+  const dl = el("dl"), row = (k, ...v) => dl.append(el("dt", { textContent: k }), el("dd", {}, ...v));
+  const meter = (p, low) => { const i = el("i"); i.style.width = p + "%"; return el("span", { className: "meter" + (low ? " low" : "") }, i); };
+  if (n.battery) row("Battery", `${n.battery.level}%${n.battery.charging ? ", charging" : n.battery.level <= 15 ? ", low" : ""}`, meter(n.battery.level, !n.battery.charging && n.battery.level <= 15));
+  row(whole ? "Download" : "Download (Aerie)", rate(down)); row(whole ? "Upload" : "Upload (Aerie)", rate(up));
+  row("Streams", streams.length ? `${streams.length}, ${rate(sum(l.cameras))}` : "None");
+  if (streams.length) row("", ...[el("span", { className: "dim", textContent: streams.map(c => c.name).join(", ") })]);
+  const links = Object.keys(n.links || {}).length;
+  const open = streams.length + links + (l.clients || 0) + (l.viewers || 0);
+  row("Connections", String(open));
+  row("", el("span", { className: "dim", textContent: [[streams.length, "camera"], [links, "device"], [l.clients || 0, "browser or app", "browsers or apps"], [l.viewers || 0, "live view"]].filter(x => x[0]).map(x => count(...x)).join(", ") }));
+  row("Video in memory", `${size(l.mem_used || 0)} of ${size(n.mem_budget)}`, meter(Math.min(100, (l.mem_used || 0) / Math.max(n.mem_budget, 1) * 100)));
+  if (l.disk_read >= 0) row("Disk", `${rate(l.disk_read)} read, ${rate(l.disk_write)} written`);
+  row(n.self ? "Running for" : "Seen for", time(n.up));
+  if (o.mesh && !n.self) row("Last heard", n.seen < 1.5 ? "just now" : time(n.seen) + " ago");
+  if (n.addr) row("Address", n.addr.replace(/:\d+$/, ""));
+  const s = el("section", {}, el("div", { className: "title" }, el("h3", { textContent: n.id }), el("span", { className: "dim", textContent: [PLATFORMS[n.platform] || n.platform, n.self && "this device", o.mesh && n.leader && "leader", n.draining && "handing over its cameras", !n.ffmpeg && "no motion detection"].filter(Boolean).join(" · ") })), dl);
+  const h = history.get(n.id) || [];
+  if (cpu !== null) s.append(chart("Processor use", [["cpu", "var(--in)", `${all ? "CPU" : "CPU (Aerie)"} ${cpu.toFixed(0)}%`]], h, 100, p => `${(p.cpu ?? 0).toFixed(0)}%`));
+  s.append(chart("Network", [["in", "var(--in)", "Down " + rate(down)], ["out", "var(--out)", "Up " + rate(up)]], h, Math.max(1e5, ...h.map(p => Math.max(p.in, p.out))) * 1.1, p => `↓ ${rate(p.in)} ↑ ${rate(p.out)}`));
+  return s;
+}
+
+function table(id, heads, rows) { $(id).replaceChildren(el("tr", {}, ...heads.map(h => el("th", { textContent: h }))), ...rows.map(r => el("tr", {}, ...r.map(c => el("td", c && c.cls ? { textContent: c.text, className: c.cls } : { textContent: c }))))); }
+
+function draw(o) {
+  last = o;
+  $("state").hidden = true; $("all").hidden = false;
+  const live = o.cameras.filter(c => c.active).length, want = o.cameras.filter(c => c.on).length;
+  const tile = (v, k) => el("div", {}, el("b", { textContent: v }), k);
+  $("summary").replaceChildren(tile(o.nodes.length, o.nodes.length === 1 ? "device" : "devices"), tile(`${live} of ${want}`, "cameras recording"), tile(rate(o.cameras.reduce((a, c) => a + c.rate, 0)), "camera video"), tile(rate(o.nodes.reduce((a, n) => a + ((n.load || {}).upload || 0), 0)), "to " + o.storage.name));
+  drawMap(o);
+  if (!$("nodes").matches(":hover")) $("nodes").replaceChildren(...o.nodes.map(n => card(o, n)));
+  const links = o.nodes.flatMap(n => Object.entries(n.links || {}).map(([id, l]) => [n.id, id, ms(l.rtt), l.loss > .1 ? { text: `⚠ ${(l.loss * 100).toFixed(0)}%`, cls: "warn" } : `${(l.loss * 100).toFixed(0)}%`]));
+  $("links-box").hidden = !links.length;
+  table("links", ["Measured by", "About", "Latency", "Heartbeats lost"], links);
+  table("cameras", ["Camera", "Recorded by", "Video", "Motion", "State"], o.cameras.map(c => [c.name, c.active || c.owner || "–", c.active ? rate(c.rate) : "–", c.motion ? "Now" : "–",
+    !c.on ? "Off" : c.active ? (c.owner && c.owner !== c.active ? { text: "Moving to " + c.owner, cls: "warn" } : { text: "✓ Recording", cls: "ok" }) : { text: "✕ " + (c.error || "Not connected"), cls: "error" }]));
+  $("alone").hidden = o.mesh;
+}
+addEventListener("aerie-overview", e => {
+  if (!e.detail) { $("state").hidden = false; $("state").textContent = "Aerie does not answer. Trying again…"; return; }
+  remember(e.detail); draw(e.detail);
+});
+addEventListener("resize", () => last && drawMap(last));
+</script>
+<script src="/aerie/menu.js" defer></script>
+</body>
+</html>

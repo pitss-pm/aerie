@@ -1,8 +1,8 @@
 # Aerie
 
 Aerie records network cameras **into memory** and uploads them to **cloud
-storage**. It never touches local storage: no recording directory, no
-database, no cache, no temp files. Phones, Raspberry Pis and servers on the
+storage**. Unless you choose a local disk as the storage, it keeps nothing on
+the device: no recording directory, no database, no cache, no temp files. Phones, Raspberry Pis and servers on the
 same network form a **leaderless mesh**: they share the camera pool between
 them and pick up a device's cameras when that device dies.
 
@@ -27,7 +27,7 @@ See [NOTICE](NOTICE) for license details.
 
 ## What it does
 
-- **Zero local storage.** Video goes from a camera socket (or an ffmpeg pipe)
+- **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)
   into RAM and from RAM to the cloud. Configuration can come from stdin, an
   HTTP(S) URL, an environment variable or a read-only mount. Logs go to
   stderr. Traced with `strace` while recording through both the native RTSP
@@ -187,10 +187,8 @@ in-memory S3:
   two nodes briefly upload the same camera, under different object keys.
 - Mesh members' clocks must agree within 60s (heartbeats outside that are
   rejected as possible replays).
-- What is **not** implemented yet: object detection, motion,
-  review/events, the web UI, MQTT/Home Assistant integration and the
-  database. All of those depend on local storage or a server process. Aerie
-  covers capture, buffering, upload and failover. Detection would run
-  downstream on the uploaded segments.
+- Features are being implemented in Go one by one; see
+  [docs/FEATURES.md](docs/FEATURES.md). Object detection, events and MQTT are
+  among those still missing.
 - The Android app scaffold and the Docker image have not been built in
   this repository's CI yet. The Go code cross-compiles for `android/arm64`.

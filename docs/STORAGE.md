@@ -80,10 +80,37 @@ storage:
     container_url: "{AERIE_AZURE_SAS_URL}"   # container SAS with create + write
 ```
 
+## A disk of this machine
+
+```yaml
+storage:
+  type: disk
+  disk: { path: /disks/big/aerie }
+```
+
+The only storage for which Aerie writes to a disk. It stops at 1 GB of free
+space and tries again later, as with any failed upload. It cannot be used in a
+mesh, since the other nodes could not reach it.
+
+## Choosing the storage in the web UI
+
+Settings > Storage changes the backend, after testing it. Settings > Memory
+sets the memory limits, the chunk size, and how recordings are cut. Both need
+`api.token`. Set `node.settings_file` to keep the choices: they win over the
+configuration file, and the file has mode 0600. Secrets that are the same as in
+the configuration are left out of it, so renewing a token there still works.
+
+Disks are offered from the folders in `node.disks`. Choosing one puts an ID in
+it (`_aerie/disk-id`). If another disk shows up at that path, because the right
+one is not mounted, nothing is written to it.
+
+Recordings stay where they are when the storage changes. History shows those of
+the storage in use.
+
 ## Playback and deleting old video
 
-Aerie can list, play and delete recordings on `s3` and `gdrive`. The other
-backends only store them.
+Aerie can list, play and delete recordings on `s3`, `gdrive` and `disk`. The
+other backends only store them.
 
 The index of recordings is kept in memory and rebuilt from the storage's
 listing at start. Big archives take a while: Google Drive lists 1,000 files per
@@ -102,10 +129,9 @@ storage:
     quiet_days: 7     # optional: video without motion goes sooner
 ```
 
-With the web UI on, the storage icon in its menu opens a page with the same
-settings and a preview of what they would delete. What is saved there replaces
+With the web UI on, Settings > Storage has the same settings and a preview of what they would delete. What is saved there replaces
 this configuration. It is stored beside the recordings (`aerie-settings.json`
-on Google Drive, `_aerie/settings.json` on S3), so it survives a restart and
+on Google Drive, `_aerie/settings.json` elsewhere), so it survives a restart and
 applies to the whole mesh. If it cannot be read, nothing is deleted.
 
 The oldest video goes first. `max_size` and `min_free` never touch the last

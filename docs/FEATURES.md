@@ -14,11 +14,11 @@ is "none". Switches that are not implemented show as off.
 | Web UI | serves the static UI from `nvr.ui_dir`; React UI at `/aerie/` |
 | Sign in | one `admin` user, password = `api.token`; users and roles not started |
 | Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
-| Stats, system page | camera fps and memory; CPU, GPU and process figures not started |
+| Stats, system page | camera fps and memory. Aerie adds a status bar with storage, CPU, network and disk traffic, and a mesh page (`/aerie/mesh`); GPU and process figures not started |
 | Recording | Aerie's memory buffer and cloud upload |
-| Playback, history, calendar, downloads | implemented, from memory and from `s3` or `gdrive`; no audio |
-| Retention | by age, total size and free space, set in the UI or the configuration; `motion` and `active_objects` modes need detection, so everything in the period is kept |
-| Motion detection | not started |
+| Playback, history, calendar, downloads | implemented, from memory and from `s3`, `gdrive` or `disk`; no audio |
+| Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
+| Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
 | Events, snapshots, review, explore | not started; needs detection and a database |
 | Exports, previews, birdseye | not started |

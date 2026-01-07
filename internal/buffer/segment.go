@@ -6,6 +6,7 @@ package buffer
 
 import (
 	"io"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,7 +32,14 @@ func (s State) String() string {
 	return [...]string{"open", "pending", "uploading", "uploaded", "retained", "dropped"}[s]
 }
 
-const chunkSize = 64 << 10
+// chunkSize is how much memory a segment grows by.
+var chunkSize atomic.Int64
+
+func init() { chunkSize.Store(64 << 10) }
+
+// SetChunkSize changes how much memory open segments grow by: small steps
+// waste less, large ones cost less work. It applies to new memory.
+func SetChunkSize(n int) { chunkSize.Store(int64(min(max(n, 4<<10), 4<<20))) }
 
 // Segment is a piece of one camera's stream, starting at a keyframe when
 // the stream allows it. Its bytes are a complete MPEG-TS file.
@@ -105,8 +113,9 @@ func (s *Segment) appendLocked(p []byte) (grew int64) {
 	for len(p) > 0 {
 		n := len(s.chunks)
 		if n == 0 || len(s.chunks[n-1]) == cap(s.chunks[n-1]) {
-			s.chunks = append(s.chunks, make([]byte, 0, chunkSize))
-			grew += chunkSize
+			step := chunkSize.Load()
+			s.chunks = append(s.chunks, make([]byte, 0, step))
+			grew += step
 			n++
 		}
 		last := s.chunks[n-1]

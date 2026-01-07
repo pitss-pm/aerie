@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aerie/internal/archive"
@@ -25,6 +27,7 @@ import (
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
 	"aerie/internal/placement"
+	"aerie/internal/sysload"
 	"aerie/internal/upload"
 )
 
@@ -37,6 +40,8 @@ type Node struct {
 	up        *upload.Uploader
 	arc       *archive.Archive
 	motion    *motion.Tracker
+	sys       *sysload.Sampler
+	rates     rates
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
 	apiPort   int
@@ -55,13 +60,22 @@ type Node struct {
 		level    int
 		charging bool
 	}
-	runCtx context.Context
+	runCtx  context.Context
+	started time.Time
+
+	saveMu sync.Mutex // serialises edits made in the UI
+	saved  config.Settings
+	base   config.StorageConfig // of the configuration file
+
+	// Clients and Viewers are kept by the API.
+	Clients, Viewers atomic.Int64
 }
 
 // New builds a node from its configuration.
 func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n := &Node{
-		cfg: cfg, log: log, poolCh: make(chan struct{}, 1),
+		started: time.Now(),
+		cfg:     cfg, log: log, poolCh: make(chan struct{}, 1),
 		running: map[string]*camRunner{}, assignment: map[string]string{},
 		handoff: map[string]time.Time{}, fetching: map[string]time.Time{}, stopping: map[string]chan struct{}{},
 	}
@@ -70,6 +84,11 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	pool := cfg.Pool
 	n.pool = &pool
+	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	if n.base.Type == "" {
+		n.base = pool.Storage
+	}
+	buffer.SetChunkSize(int(cfg.Memory.Chunk))
 	n.store = buffer.NewStore(func() int64 { return n.gov.Budget() }, log)
 	n.gov = memory.New(cfg.Memory, n.store.Used, log)
 	if err := n.gov.CheckMin(); err != nil {
@@ -85,6 +104,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	n.up = up
 	n.store.OnSegmentClosed(up.Enqueue)
+	n.sys = sysload.New()
 	n.motion = motion.NewTracker(log)
 	up.OnMotion(n.motion.Lag, n.motion.Count)
 	n.arc = archive.New(n.store.Get, log)
@@ -109,6 +129,8 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.up.Run(upCtx)
 	go n.gov.Run(ctx)
 	go n.store.Run(ctx)
+	go n.sys.Run(ctx)
+	go n.measure(ctx)
 
 	var meshChanged <-chan struct{}
 	if n.mesh != nil {
@@ -231,6 +253,9 @@ func (n *Node) reconcile() {
 		var nodes []placement.Node
 		for _, m := range n.mesh.Eligible() {
 			members[m.ID] = m
+			if m.PoolHash == "" {
+				continue // it has yet to fetch the cameras
+			}
 			nodes = append(nodes, memberNode(m))
 		}
 		assign = placement.Assign(cameraSpecs(pool), nodes)
@@ -380,13 +405,18 @@ func (n *Node) advert() mesh.Advert {
 	bat := n.battery
 	n.mu.Unlock()
 	sort.Strings(active)
+	var battery *mesh.Battery
+	if bat.known {
+		battery = &mesh.Battery{Level: bat.level, Charging: bat.charging}
+	}
 	budget := n.gov.Budget()
 	return mesh.Advert{
 		ID: n.cfg.Node.ID, APIPort: n.apiPort, APIAddr: n.cfg.Mesh.AdvertiseAPI,
 		Weight: n.weight(budget), Labels: n.cfg.Node.Labels, MaxCameras: n.cfg.Node.MaxCameras,
 		FFmpeg: n.hasFFmpeg, MemBudget: budget, Active: active,
 		Draining:    bat.known && !bat.charging && bat.level < n.cfg.Mesh.BatteryLowPercent,
-		PoolVersion: pool.Version, PoolHash: pool.Hash(),
+		PoolVersion: pool.Version, PoolHash: pool.Hash(), Load: n.load(),
+		Platform: runtime.GOOS, Battery: battery,
 	}
 }
 

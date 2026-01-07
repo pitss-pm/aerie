@@ -84,6 +84,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if err := cfg.LoadSettings(); err != nil {
+		log.Error("the saved settings cannot be used; going by the configuration", "err", err)
+	}
 	n, err := node.New(cfg, log)
 	if err != nil {
 		log.Error("cannot start", "err", err)

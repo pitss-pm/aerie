@@ -62,8 +62,18 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("GET /api/aerie/retention", s.auth(a.getRetention))
 	s.mux.HandleFunc("PUT /api/aerie/retention", s.auth(a.putRetention))
 	s.mux.HandleFunc("POST /api/aerie/retention/preview", s.auth(a.previewRetention))
-	s.mux.HandleFunc("GET /aerie/storage", a.storagePage)
-	s.mux.HandleFunc("GET /aerie/menu.js", a.menuScript)
+	s.mux.HandleFunc("GET /api/aerie/overview", s.auth(a.overview))
+	s.mux.HandleFunc("GET /api/aerie/settings", s.auth(a.getSettings))
+	s.mux.HandleFunc("PUT /api/aerie/settings/storage", s.auth(a.putStorage))
+	s.mux.HandleFunc("PUT /api/aerie/settings/memory", s.auth(a.putMemory))
+	s.mux.HandleFunc("PUT /api/aerie/settings/recording", s.auth(a.putRecording))
+	s.mux.HandleFunc("GET /aerie/settings", a.page(settingsPage))
+	s.mux.HandleFunc("GET /aerie/mesh", a.page(meshPage))
+	s.mux.HandleFunc("GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/settings#storage", http.StatusFound) // where it used to be
+	})
+	s.mux.HandleFunc("GET /aerie/menu.js", a.asset(menuScript, "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("GET /aerie/style.css", a.asset(styleSheet, "text/css; charset=utf-8"))
 	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
 	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
@@ -428,6 +438,8 @@ func (a *nvrAPI) mse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	a.s.n.Viewers.Add(1)
+	defer a.s.n.Viewers.Add(-1)
 	a.log.Debug("live view ended", "camera", name, "reason", live.MSE(r.Context(), ws, ring))
 }
 
@@ -450,6 +462,8 @@ func (a *nvrAPI) jsmpeg(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	a.s.n.Viewers.Add(1)
+	defer a.s.n.Viewers.Add(-1)
 	width, height := a.cfg.DetectSize(name)
 	a.log.Debug("transcoded live view ended", "camera", name, "reason", live.JSMpeg(r.Context(), ws, ring, a.ffmpeg, width, height))
 }

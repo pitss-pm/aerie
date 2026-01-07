@@ -132,3 +132,35 @@ func TestSealOpen(t *testing.T) {
 		t.Fatal("opened with the wrong key")
 	}
 }
+
+func TestMeasure(t *testing.T) {
+	m := &Mesh{seq: 10}
+	at := time.Now()
+	for i := uint64(1); i <= 10; i++ {
+		m.sent[i] = at.Add(time.Duration(i) * time.Second)
+	}
+	mem := &Member{}
+	hear := func(seq uint64, l Link, now time.Time) {
+		a := Advert{Seq: seq, Links: map[string]Link{"me": l}}
+		m.measure(mem, a, "me", now)
+		mem.Advert = a
+	}
+	// It heard our number 9 and answered 400 ms later; 3 ms were on the way.
+	hear(1, Link{Seq: 9, Held: 400_000}, m.sent[9].Add(403*time.Millisecond))
+	if mem.rtt < 2.9 || mem.rtt > 3.1 {
+		t.Errorf("round trip %v", mem.rtt)
+	}
+	before := mem.rtt
+	hear(2, Link{Seq: 99, Held: 1}, at)        // from before we restarted
+	hear(5, Link{Seq: 9, Held: 9_000_000}, at) // nonsense
+	m.members = map[string]*Member{"it": mem}
+	if l := m.linksLocked(at)["it"]; mem.rtt != before || l.Loss != 0.4 || l.Seq != 5 {
+		t.Errorf("%+v", l)
+	}
+	for i := uint64(6); i < 80; i++ {
+		hear(i, Link{}, at)
+	}
+	if l := m.linksLocked(at)["it"]; l.Loss != 0 {
+		t.Errorf("loss is not forgotten: %v", l.Loss)
+	}
+}
