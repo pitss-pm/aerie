@@ -66,6 +66,7 @@ func (n *Node) SetStorage(ctx context.Context, st config.StorageConfig) error {
 	st.FillSecrets(n.base)
 	st.Concurrency, st.Timeout, st.MaxBackoff = was.Concurrency, was.Timeout, was.MaxBackoff
 	st.Retention = was.Retention
+	st.MinFileSize, st.MaxFileWait = was.MinFileSize, was.MaxFileWait
 	if !st.CanManage() {
 		st.Retention.Enabled = false
 	}
@@ -140,12 +141,85 @@ func (n *Node) SetRecording(r config.RecordingSetting) error {
 	p := *cur
 	p.Cameras = maps.Clone(cur.Cameras)
 	r.Apply(&p)
+	// The length set for all cameras replaces those set for single ones.
+	single := maps.Clone(n.saved.Cameras)
+	for name, c := range single {
+		c.HotWindow = 0
+		single[name] = c
+	}
+	config.ApplyCameras(single, &p)
 	p.Version = cur.Version + 1
 	if err := n.UpdatePool(&p); err != nil {
 		return err
 	}
 	s := n.saved
-	s.Recording, s.PoolVersion = &r, p.Version
+	s.Recording, s.Cameras, s.PoolVersion = &r, single, p.Version
+	return n.save(s)
+}
+
+// SetFiles changes how large uploaded files are.
+func (n *Node) SetFiles(f config.FileSetting) error {
+	if f.MinSize < 0 || f.MinSize > 32<<20 {
+		return bad("The smallest file must be at most 32 MB.")
+	}
+	if err := config.ValidFiles(f.MinSize, f.MaxWait); err != nil {
+		return bad("The longest wait must be 30 seconds to 10 minutes.")
+	}
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	// Video that waits to fill a file is held in memory.
+	if need, budget := int64(f.MinSize)*int64(len(cur.Cameras)), n.gov.Budget(); need > budget/2 {
+		return bad("%d cameras would hold up to %s while their files fill, more than half of the %s for video. Choose a smaller size or allow more memory.",
+			len(cur.Cameras), config.FormatBytes(need), config.FormatBytes(budget))
+	}
+	for name, c := range cur.Cameras {
+		if m := c.Buffer.MaxPending; m > 0 && m < 2*f.MinSize {
+			return bad("%s may hold only %s while waiting to upload. That must be at least twice the file size.", name, config.FormatBytes(int64(m)))
+		}
+	}
+	p := *cur
+	p.Storage.MinFileSize, p.Storage.MaxFileWait = f.MinSize, f.MaxWait
+	p.Version = cur.Version + 1
+	if err := n.UpdatePool(&p); err != nil {
+		return err
+	}
+	s := n.saved
+	s.Files, s.PoolVersion = &f, p.Version
+	return n.save(s)
+}
+
+// SetCameras sets the memory of single cameras. Those that change reconnect.
+func (n *Node) SetCameras(set map[string]config.CameraSetting) error {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	smallest := max(2*cur.Storage.MinFileSize, 8<<20)
+	for name, c := range set {
+		if _, ok := cur.Cameras[name]; !ok {
+			return bad("There is no camera %q.", name)
+		}
+		if d := c.HotWindow.D(); d < 5*time.Second || d > time.Hour {
+			return bad("%s: video must stay in memory for 5 seconds to 60 minutes.", name)
+		}
+		if c.MaxPending != 0 && c.MaxPending < smallest {
+			return bad("%s: the limit while waiting to upload must be empty or at least %s.", name, config.FormatBytes(int64(smallest)))
+		}
+	}
+	p := *cur
+	p.Cameras = maps.Clone(cur.Cameras)
+	config.ApplyCameras(set, &p)
+	p.Version = cur.Version + 1
+	if err := n.UpdatePool(&p); err != nil {
+		return err
+	}
+	all := maps.Clone(n.saved.Cameras)
+	if all == nil {
+		all = map[string]config.CameraSetting{}
+	}
+	maps.Copy(all, set)
+	s := n.saved
+	s.Cameras, s.PoolVersion = all, p.Version
 	return n.save(s)
 }
 

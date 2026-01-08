@@ -3,7 +3,9 @@ package upload
 import (
 	"container/heap"
 	"context"
+	"io"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -22,6 +24,8 @@ type Uploader struct {
 	log  *slog.Logger
 
 	mu       sync.Mutex
+	batches  map[*buffer.Ring]*batch
+	draining bool
 	cfg      config.StorageConfig
 	sink     Sink
 	queue    itemHeap
@@ -53,8 +57,22 @@ type Stats struct {
 	LastUpload time.Time `json:"last_upload,omitzero"`
 }
 
+// batch collects a camera's recordings until they make a file of the smallest
+// size that is wanted. They stay pending, so live view is not held back.
+type batch struct {
+	segs  []*buffer.Segment
+	size  int64
+	since time.Time
+}
+
+// batchGap ends a batch: the camera was away.
+const batchGap = 2 * time.Second
+
 type item struct {
-	seg       *buffer.Segment
+	seg *buffer.Segment
+	// more follow seg in the same file.
+	more      []*buffer.Segment
+	keyOf     uint64 // the segment the key was made from
 	priority  int
 	notBefore time.Time
 
@@ -94,7 +112,7 @@ func New(node string, cfg config.StorageConfig, log *slog.Logger) (*Uploader, er
 	if err != nil {
 		return nil, err
 	}
-	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1)}
+	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1), batches: map[*buffer.Ring]*batch{}}
 	u.idle = sync.NewCond(&u.mu)
 	return u, nil
 }
@@ -107,6 +125,9 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 	}
 	u.mu.Lock()
 	u.cfg, u.sink = cfg, sink
+	if cfg.MinFileSize == 0 {
+		u.flushLocked(time.Time{})
+	}
 	u.mu.Unlock()
 	u.failing.Store(0)
 	u.signal()
@@ -140,16 +161,52 @@ func (u *Uploader) SetSink(s Sink) {
 
 // Enqueue schedules a closed segment for upload.
 func (u *Uploader) Enqueue(s *buffer.Segment) {
-	it := &item{seg: s, priority: s.Priority()}
+	ring, size, priority := s.Ring(), s.Size(), s.Priority()
+	u.mu.Lock()
+	smallest := int64(u.cfg.MinFileSize)
+	b := u.batches[ring]
+	if b != nil && s.Start.Sub(b.segs[len(b.segs)-1].End()) > batchGap {
+		u.pushLocked(ring, b, priority)
+		b = nil
+	}
+	if b == nil {
+		b = &batch{since: time.Now()}
+		u.batches[ring] = b
+	}
+	b.segs, b.size = append(b.segs, s), b.size+size
+	if b.size >= smallest || u.draining {
+		u.pushLocked(ring, b, priority)
+	}
+	u.mu.Unlock()
+	u.signal()
+}
+
+// pushLocked queues a batch as one file.
+func (u *Uploader) pushLocked(ring *buffer.Ring, b *batch, priority int) {
+	delete(u.batches, ring)
+	it := &item{seg: b.segs[0], more: b.segs[1:], priority: priority}
 	if f := u.settle; f != nil {
-		if d := f(s.Camera); d > 0 {
+		if d := f(it.seg.Camera); d > 0 {
 			it.notBefore = time.Now().Add(d)
 		}
 	}
-	u.mu.Lock()
 	heap.Push(&u.queue, it)
-	u.mu.Unlock()
-	u.signal()
+}
+
+// flushLocked queues the batches started before t (all when t is zero) and
+// returns how long until the next one is due.
+func (u *Uploader) flushLocked(t time.Time) time.Duration {
+	next := time.Second
+	for ring, b := range u.batches {
+		due := b.since.Add(u.cfg.MaxFileWait.D())
+		if t.IsZero() || !due.After(t) {
+			u.pushLocked(ring, b, b.segs[0].Priority())
+			next = 0
+		} else {
+			next = min(next, due.Sub(t))
+		}
+	}
+	return next
 }
 
 func (u *Uploader) signal() {
@@ -195,23 +252,24 @@ func (u *Uploader) Run(ctx context.Context) {
 func (u *Uploader) next() (*item, time.Duration) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	due := u.flushLocked(time.Now())
 	if u.inflight >= max(u.cfg.Concurrency, 1) {
 		return nil, 100 * time.Millisecond
 	}
 	for u.queue.Len() > 0 {
 		it := u.queue[0]
 		if d := time.Until(it.notBefore); d > 0 {
-			return nil, d
+			return nil, min(d, max(due, 10*time.Millisecond))
 		}
 		heap.Pop(&u.queue)
-		if !it.seg.Ring().Pending(it.seg) {
+		if !slices.ContainsFunc(append([]*buffer.Segment{it.seg}, it.more...), it.seg.Ring().Pending) {
 			continue // evicted, or uploaded by an earlier attempt
 		}
 		u.inflight++
 		return it, 0
 	}
 	u.idle.Broadcast()
-	return nil, time.Second
+	return nil, max(due, 10*time.Millisecond)
 }
 
 func (u *Uploader) requeue(it *item, at time.Time) {
@@ -229,21 +287,44 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 		u.mu.Unlock()
 		u.signal()
 	}()
-	s := it.seg
-	ring := s.Ring()
-	if !ring.BeginUpload(s) {
+	ring := it.seg.Ring()
+	// Some may have been evicted while waiting.
+	var segs []*buffer.Segment
+	for _, s := range append([]*buffer.Segment{it.seg}, it.more...) {
+		if ring.BeginUpload(s) {
+			segs = append(segs, s)
+		}
+	}
+	if len(segs) == 0 {
 		return
 	}
-	info := s.Info()
+	info := segs[0].Info()
+	readers := []io.Reader{}
+	info.Size = 0
+	for _, s := range segs {
+		i := s.Info()
+		info.Size, info.End = info.Size+i.Size, i.End
+		readers = append(readers, s.Reader())
+	}
+	end := func(ok bool) {
+		for _, s := range segs {
+			ring.EndUpload(s, ok)
+		}
+	}
 	u.mu.Lock()
 	sink, cfg := u.sink, u.cfg
 	u.mu.Unlock()
 
-	if it.key == "" {
+	if it.key == "" || it.keyOf != info.Seq {
+		it.keyOf = info.Seq
 		if u.count != nil {
 			it.motion, it.analysed = u.count(info.Camera, info.Start, info.End)
 		}
 		it.key = Key(cfg.Prefix, info.Camera, u.node, info.Start, info.Seq)
+		// Where the next recording starts does not tell how long this is.
+		if d := info.End.Sub(info.Start); len(it.more) > 0 || d > time.Minute {
+			it.key = withDuration(it.key, d)
+		}
 		if it.analysed {
 			it.key = withMotion(it.key, it.motion)
 		}
@@ -263,9 +344,9 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	var ref string
 	var err error
 	if lib, ok := sink.(Library); ok {
-		ref, err = lib.PutRef(pctx, key, s.Reader(), info.Size, meta)
+		ref, err = lib.PutRef(pctx, key, io.MultiReader(readers...), info.Size, meta)
 	} else {
-		err = sink.Put(pctx, key, s.Reader(), info.Size, meta)
+		err = sink.Put(pctx, key, io.MultiReader(readers...), info.Size, meta)
 	}
 	cancel()
 	if err == nil {
@@ -274,14 +355,14 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 			u.onUploaded(Object{Camera: info.Camera, Start: info.Start, End: info.End, Size: info.Size, Ref: ref,
 				Motion: it.motion, Analysed: it.analysed})
 		}
-		ring.EndUpload(s, true)
+		end(true)
 		u.uploaded.Add(1)
 		u.bytes.Add(info.Size)
 		u.lastOK.Store(time.Now().UnixNano())
 		u.failing.Store(0)
 		return
 	}
-	ring.EndUpload(s, false)
+	end(false)
 	u.failures.Add(1)
 	u.failing.CompareAndSwap(0, time.Now().UnixNano())
 	msg := redact.String(err.Error())
@@ -310,6 +391,9 @@ func (u *Uploader) Drain(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
 		u.mu.Lock()
+		u.draining = true
+		u.flushLocked(time.Time{})
+		u.signal()
 		for (u.queue.Len() > 0 || u.inflight > 0) && ctx.Err() == nil {
 			u.idle.Wait()
 		}
@@ -334,6 +418,9 @@ func (u *Uploader) Drain(ctx context.Context) bool {
 func (u *Uploader) Stats() Stats {
 	u.mu.Lock()
 	st := Stats{Sink: u.sink.Name(), Queued: u.queue.Len(), InFlight: u.inflight}
+	for _, b := range u.batches {
+		st.Queued += len(b.segs)
+	}
 	u.mu.Unlock()
 	st.Uploaded = u.uploaded.Load()
 	st.Bytes = u.bytes.Load()

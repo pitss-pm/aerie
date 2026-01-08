@@ -20,6 +20,36 @@ type Settings struct {
 	Storage     *StorageConfig    `yaml:"storage,omitempty"`
 	Memory      *MemorySettings   `yaml:"memory,omitempty"`
 	Recording   *RecordingSetting `yaml:"recording,omitempty"`
+	Files       *FileSetting      `yaml:"files,omitempty"`
+	// Cameras hold what is set for single cameras.
+	Cameras map[string]CameraSetting `yaml:"cameras,omitempty"`
+}
+
+// FileSetting is how large uploaded files are.
+type FileSetting struct {
+	MinSize ByteSize `yaml:"min_size"`
+	MaxWait Duration `yaml:"max_wait"`
+}
+
+// CameraSetting is one camera's share of memory. HotWindow 0 follows the rest.
+type CameraSetting struct {
+	HotWindow  Duration `yaml:"hot_window,omitempty"`
+	MaxPending ByteSize `yaml:"max_pending"`
+}
+
+// Apply sets the cameras of p that it knows.
+func ApplyCameras(set map[string]CameraSetting, p *PoolConfig) {
+	for name, s := range set {
+		cam, ok := p.Cameras[name]
+		if !ok {
+			continue
+		}
+		if s.HotWindow != 0 {
+			cam.Buffer.HotWindow = s.HotWindow
+		}
+		cam.Buffer.MaxPending = s.MaxPending
+		p.Cameras[name] = cam
+	}
 }
 
 // MemorySettings are the parts of MemoryConfig that can be set in the UI.
@@ -112,6 +142,10 @@ func (s Settings) Apply(c *Config) {
 	}
 	if s.Recording != nil {
 		s.Recording.Apply(&c.Pool)
+	}
+	ApplyCameras(s.Cameras, &c.Pool)
+	if f := s.Files; f != nil {
+		c.Pool.Storage.MinFileSize, c.Pool.Storage.MaxFileWait = f.MinSize, f.MaxWait
 	}
 	c.Pool.Version = max(c.Pool.Version, s.PoolVersion)
 }

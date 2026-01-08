@@ -23,7 +23,14 @@ import (
 
 // TestPlayback records to S3, restarts with an empty memory, and plays the
 // recordings back from storage alone, for H.264 and H.265.
-func TestPlayback(t *testing.T) {
+func TestPlayback(t *testing.T) { playback(t, "") }
+
+// The same with several segments joined into each file.
+func TestPlaybackJoinedFiles(t *testing.T) {
+	playback(t, "min_file_size: 600KiB, max_file_wait: 30s, ")
+}
+
+func playback(t *testing.T, files string) {
 	if testing.Short() {
 		t.Skip("end-to-end test")
 	}
@@ -71,8 +78,8 @@ func TestPlayback(t *testing.T) {
 memory: {min: 32MiB, max: 128MiB}
 api: {listen: "127.0.0.1:%d"}
 pool:
-  storage: {type: s3, prefix: p, s3: {endpoint: %q, bucket: cams, access_key: k, secret_key: s, path_style: true}}
-%s`, port, s3.URL, cameras)))
+  storage: {%stype: s3, prefix: p, s3: {endpoint: %q, bucket: cams, access_key: k, secret_key: s, path_style: true}}
+%s`, port, files, s3.URL, cameras)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +96,7 @@ pool:
 		return n, func() { stop(); <-ran; <-served }
 	}
 	n, stop := start("  cameras:\n" + pool)
-	waitFor(t, 30*time.Second, "uploads", func() bool {
+	waitFor(t, 100*time.Second, "uploads", func() bool {
 		st := n.Status().Archive
 		return st.Cameras["avc"].Recordings >= 4 && st.Cameras["hevc"].Recordings >= 4
 	})

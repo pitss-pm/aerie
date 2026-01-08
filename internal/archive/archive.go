@@ -23,8 +23,10 @@ const (
 	// unknownLength is assumed for a recording whose end is not known.
 	unknownLength = 10 * time.Second
 	longest       = 60 * time.Second
-	cacheBytes    = 64 << 20
-	maxRecording  = 64 << 20
+	// reach is how far back a recording that overlaps a time may start.
+	reach        = 15 * time.Minute
+	cacheBytes   = 64 << 20
+	maxRecording = 64 << 20
 )
 
 // ErrGone means the recording is neither in memory nor in storage.
@@ -211,7 +213,7 @@ func (a *Archive) Range(camera string, from, to time.Time) []Recording {
 	var all []entry
 	a.mu.RLock()
 	l := a.cameras[camera]
-	i := sort.Search(len(l), func(i int) bool { return l[i].start >= f-longest.Milliseconds() })
+	i := sort.Search(len(l), func(i int) bool { return l[i].start >= f-reach.Milliseconds() })
 	for ; i < len(l) && l[i].start <= t; i++ {
 		e := l[i]
 		e.end = endOf(l, i)
@@ -258,24 +260,25 @@ func (a *Archive) Each(camera string, f func(Recording)) {
 // Read returns the MPEG-TS of the recording that starts at start.
 func (a *Archive) Read(ctx context.Context, camera string, start time.Time) ([]byte, error) {
 	ms := start.UnixMilli()
+	a.mu.RLock()
+	lib, l := a.lib, a.cameras[camera]
+	i := sort.Search(len(l), func(i int) bool { return l[i].start >= ms })
+	found := i < len(l) && l[i].start == ms
+	ref, size := "", int64(0)
+	if found {
+		ref, size = l[i].ref, l[i].size
+	}
+	a.mu.RUnlock()
 	if r := a.ring(camera); r != nil {
 		for _, s := range r.Segments() {
-			if s.Start.UnixMilli() == ms && s.State != "open" {
+			// A file in storage may hold more than the segment it starts with.
+			if s.Start.UnixMilli() == ms && s.State != "open" && (!found || s.Size == size) {
 				if seg := r.Segment(s.Seq); seg != nil {
 					return io.ReadAll(seg.Reader())
 				}
 			}
 		}
 	}
-	a.mu.RLock()
-	lib, l := a.lib, a.cameras[camera]
-	i := sort.Search(len(l), func(i int) bool { return l[i].start >= ms })
-	found := i < len(l) && l[i].start == ms
-	ref := ""
-	if found {
-		ref = l[i].ref
-	}
-	a.mu.RUnlock()
 	if !found || lib == nil {
 		return nil, ErrGone
 	}

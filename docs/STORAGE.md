@@ -107,6 +107,20 @@ one is not mounted, nothing is written to it.
 Recordings stay where they are when the storage changes. History shows those of
 the storage in use.
 
+## File size
+
+```yaml
+storage:
+  min_file_size: 8MiB   # 0 (default): each segment is its own file
+  max_file_wait: 5m     # upload what there is after this long (30s to 10m)
+```
+
+A camera's segments are joined into one file once they reach `min_file_size`,
+which leaves fewer files in storage. Live view and motion detection are not
+delayed, but video that waits is only in memory, so a crash loses it, and
+playback from storage starts later for it. Settings > Storage has both values.
+At most 32 MiB.
+
 ## Playback and deleting old video
 
 Aerie can list, play and delete recordings on `s3`, `gdrive` and `disk`. The

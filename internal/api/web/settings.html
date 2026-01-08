@@ -15,6 +15,7 @@ input:not([type=checkbox]),select { background:var(--bg); border:1px solid var(-
 input[type=number] { width:92px; text-align:right; } .text input,.text select { width:min(320px,52vw); }
 input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); }
 .effect { border-left:3px solid var(--line); padding-left:12px; } .effect.deletes { border-color:var(--bad); }
+.scroll { overflow-x:auto; } table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14px; } th { text-align:left; color:var(--dim); font-weight:500; } th,td { padding:8px 8px 8px 0; border-top:1px solid var(--line); } tr th { border-top:0; } td input[type=number] { width:88px; }
 .message { min-height:24px; margin-top:12px; }
 dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; } dialog::backdrop { background:#000a; }
 dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
@@ -41,6 +42,17 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
       <p id="kind-note" class="dim"></p>
       <p class="message" role="status"></p>
       <button class="main">Test and save</button>
+    </section>
+  </form>
+
+  <form id="files" data-tab="storage" hidden novalidate>
+    <section>
+      <h2>File size</h2>
+      <div class="row"><label for="min-size">Smallest file to upload<span class="dim">Short recordings are joined until they reach this. Empty uploads each one by itself</span></label><span class="field"><input id="min-size" type="number" min="1" max="32" step="1" inputmode="numeric"> MB</span></div>
+      <div class="row"><label for="max-wait">But wait at most<span class="dim">Video still in memory is lost if the server crashes or loses power</span></label><span class="field"><input id="max-wait" type="number" min="30" max="600" step="30" inputmode="numeric"> seconds</span></div>
+      <p id="files-effect" class="dim" aria-live="polite"></p>
+      <p class="message" role="status"></p>
+      <button class="main">Save</button>
     </section>
   </form>
 
@@ -84,6 +96,17 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
       <div class="row"><label for="segment">Length of one recording<span class="dim">Shorter reaches storage sooner, longer makes fewer files</span></label><span class="field"><input id="segment" type="number" min="2" max="60" step="1"> seconds</span></div>
       <div class="row"><label for="hot">Keep in memory for<span class="dim">Instant playback of the latest video</span></label><span class="field"><input id="hot" type="number" min="5" max="3600" step="1"> seconds</span></div>
       <p class="dim">Cameras reconnect when you save this, which takes a few seconds.</p>
+      <p class="message" role="status"></p>
+      <button class="main">Save</button>
+    </section>
+  </form>
+
+  <form id="percamera" data-tab="memory" hidden novalidate>
+    <section>
+      <h2>Memory for each camera</h2>
+      <p class="dim">Keep is how long uploaded video stays for instant playback. Limit is the most that is held while storage cannot be reached; older video is then lost. Empty shares all the memory.</p>
+      <div class="scroll"><table><thead><tr><th>Camera</th><th>In use now</th><th>Keep (seconds)</th><th>Limit (MB)</th></tr></thead><tbody id="camera-rows"></tbody></table></div>
+      <p class="dim">A camera whose values change reconnects.</p>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
     </section>
@@ -254,14 +277,50 @@ function drawSettings(s) {
   $("mem-used").style.width = Math.min(100, y.used / Math.max(y.budget, 1) * 100) + "%";
   $("mem-usage").textContent = `${Math.round(y.used / MB)} MB of ${Math.round(y.budget / MB)} MB in use` + (y.total ? ` · ${(y.total / 1024 / MB).toFixed(1)} GB in the system, ${(y.available / 1024 / MB).toFixed(1)} GB free` : "");
   $("mem-min").value = Math.round(m.min / MB); $("mem-max").value = m.max ? Math.round(m.max / MB) : ""; $("mem-percent").value = m.percent;
-  const sizes = [16, 32, 64, 128, 256, 512, 1024];
+  const sizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
   if (!sizes.includes(m.chunk / 1024)) sizes.push(m.chunk / 1024);
   $("mem-chunk").replaceChildren(...sizes.sort((a, b) => a - b).map(k => new Option(k >= 1024 ? k / 1024 + " MB" : k + " KB", k * 1024, false, k * 1024 === m.chunk)));
   $("segment").value = Math.round(s.recording.segment); $("hot").value = Math.round(s.recording.hot_window); $("mixed").hidden = !s.recording_mixed;
   need();
+  $("min-size").value = s.files.min_size ? Math.round(s.files.min_size / MB) : ""; $("max-wait").value = Math.round(s.files.max_wait);
+  filesEffect();
+  drawCameras(s);
   $("loading").hidden = true;
-  for (const id of ["backend", "memory", "recording"]) $(id).hidden = $(id).dataset.tab !== tab;
+  for (const id of ["backend", "files", "memory", "recording", "percamera"]) $(id).hidden = $(id).dataset.tab !== tab;
 }
+
+function filesEffect() {
+  const min = +$("min-size").value * MB, wait = +$("max-wait").value, n = settings.cameras.length, rate = settings.system.rate / Math.max(n, 1);
+  if (!min) { $("files-effect").textContent = `Each recording of ${Math.round(settings.recording.segment)} seconds is one file.`; return; }
+  const secs = rate ? Math.min(wait, Math.max(settings.recording.segment, min / rate)) : wait;
+  $("files-effect").textContent = rate ? `At the cameras' average rate a file fills in about ${Math.round(secs)} seconds, at about ${size(rate * secs)}. Busier cameras fill theirs sooner.` : "";
+}
+$("files").addEventListener("input", filesEffect);
+$("files").addEventListener("submit", e => {
+  e.preventDefault();
+  send(e.target, "files", { min_size: Math.round(+$("min-size").value) * MB, max_wait: +$("max-wait").value }, "Saved and in use.");
+});
+
+function drawCameras(s) {
+  $("camera-rows").replaceChildren(...s.cameras.map(c => {
+    const tr = document.createElement("tr");
+    const cell = (...kids) => { const td = document.createElement("td"); td.append(...kids); tr.append(td); };
+    const input = (cls, label, value, min) => Object.assign(document.createElement("input"), { type: "number", min, step: 1, value, className: cls, ariaLabel: `${label} for ${c.name}` });
+    cell(c.name);
+    cell(c.here ? size(c.memory) + (c.pending ? `, ${size(c.pending)} waiting` : "") : s.mesh ? "On another device" : "Reconnecting");
+    cell(input("keep", "Seconds to keep", Math.round(c.hot_window), 5));
+    cell(input("limit", "Limit in MB", c.max_pending ? Math.round(c.max_pending / MB) : "", 8));
+    tr.dataset.name = c.name;
+    return tr;
+  }));
+}
+$("percamera").addEventListener("submit", e => {
+  e.preventDefault();
+  const changed = [...$("camera-rows").rows].map(r => ({ name: r.dataset.name, hot_window: +r.querySelector(".keep").value, max_pending: Math.round(+r.querySelector(".limit").value) * MB }))
+    .filter(c => { const o = settings.cameras.find(x => x.name === c.name); return c.hot_window !== Math.round(o.hot_window) || c.max_pending !== Math.round(o.max_pending / MB) * MB; });
+  if (!changed.length) { tell(e.target, "Nothing changed."); return; }
+  send(e.target, "cameras", changed, "Saved.");
+});
 
 function need() {
   const secs = +$("hot").value + +$("segment").value, rate = settings.system.rate;

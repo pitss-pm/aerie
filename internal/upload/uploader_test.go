@@ -3,8 +3,10 @@ package upload
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,5 +86,92 @@ func TestHTTPUploadRetriesAndKeepsSegmentInMemory(t *testing.T) {
 	// Uploaded, hot window 0: freed.
 	if st.Used() != 0 {
 		t.Fatalf("memory not freed: %d", st.Used())
+	}
+}
+
+func TestJoinedFiles(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got[r.URL.Path] = string(b)
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	cfg := config.StorageConfig{Type: "http", HTTP: config.HTTPSink{URL: srv.URL + "/{key}", Method: "PUT"}, Concurrency: 1,
+		Timeout: config.Duration(5 * time.Second), MaxBackoff: config.Duration(time.Second),
+		MinFileSize: 10, MaxFileWait: config.Duration(400 * time.Millisecond)}
+	u, err := New("n1", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.Run(ctx)
+	uploads := func() (out []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, k := range slices.Sorted(maps.Keys(got)) {
+			out = append(out, got[k])
+		}
+		return
+	}
+	at := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	seg := func(from int, data string) {
+		ring.Cut(at.Add(time.Duration(from)*time.Second), true)
+		ring.Write([]byte(data))
+		ring.Close(at.Add(time.Duration(from+10) * time.Second))
+	}
+
+	seg(0, "aaaaaa")
+	time.Sleep(100 * time.Millisecond)
+	if len(uploads()) != 0 || u.Stats().Queued != 1 {
+		t.Fatalf("too early: %q", uploads())
+	}
+	seg(10, "bbbbbb") // enough
+	seg(20, "cc")     // waits for the time limit
+	time.Sleep(900 * time.Millisecond)
+	if g := uploads(); !slices.Equal(g, []string{"aaaaaabbbbbb", "cc"}) {
+		t.Fatalf("%q", g)
+	}
+	mu.Lock()
+	first := slices.Sorted(maps.Keys(got))[0]
+	mu.Unlock()
+	if _, start, ok := ParseKey("", strings.TrimPrefix(first, "/")); !ok || !start.Equal(at) || !keyEnd(first, start).Equal(at.Add(20*time.Second)) {
+		t.Fatalf("%s: %v %v %v", first, ok, start, keyEnd(first, start))
+	}
+
+	seg(40, "dd") // a gap: not joined with what follows
+	seg(70, "ee")
+	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dcancel()
+	if !u.Drain(dctx) {
+		t.Fatal("drain timed out")
+	}
+	if g := uploads(); !slices.Equal(g, []string{"aaaaaabbbbbb", "cc", "dd", "ee"}) {
+		t.Fatalf("%q", g)
+	}
+	if st.Used() != 0 {
+		t.Fatalf("memory not freed: %d", st.Used())
+	}
+}
+
+func TestKeyEnd(t *testing.T) {
+	at := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	for _, node := range []string{"n", "my_d5", "a_m3"} {
+		k := Key("p", "yard", node, at, 7)
+		if !keyEnd(k, at).IsZero() {
+			t.Errorf("%s: a length out of nowhere", k)
+		}
+		k = withDuration(k, 90*time.Second)
+		for _, k := range []string{k, withMotion(k, 4)} {
+			if !keyEnd(k, at).Equal(at.Add(90 * time.Second)) {
+				t.Errorf("%s: %v", k, keyEnd(k, at))
+			}
+		}
 	}
 }

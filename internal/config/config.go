@@ -177,6 +177,11 @@ type StorageConfig struct {
 	// segments stay in memory and are retried until they are evicted.
 	MaxBackoff Duration        `yaml:"max_backoff"`
 	Retention  RetentionConfig `yaml:"retention,omitempty"`
+	// MinFileSize joins a camera's segments into files of at least this size.
+	// 0 uploads each segment by itself. MaxFileWait is how long to wait for
+	// that much video before uploading what there is.
+	MinFileSize ByteSize `yaml:"min_file_size,omitempty"`
+	MaxFileWait Duration `yaml:"max_file_wait,omitempty"`
 }
 
 // RetentionConfig deletes old video from storage, oldest first. Deletion is
@@ -292,6 +297,17 @@ func (s *StorageConfig) DropSecrets(old StorageConfig) {
 	if maps.Equal(s.HTTP.Headers, old.HTTP.Headers) {
 		s.HTTP.Headers = nil
 	}
+}
+
+// ValidFiles checks min_file_size and max_file_wait.
+func ValidFiles(smallest ByteSize, wait Duration) error {
+	if smallest < 0 || smallest > 32<<20 {
+		return errors.New("min_file_size must be at most 32MiB")
+	}
+	if w := wait.D(); w < 30*time.Second || w > 10*time.Minute {
+		return errors.New("max_file_wait must be 30s to 10m")
+	}
+	return nil
 }
 
 // AzureConfig uploads to Azure Blob Storage.
@@ -649,6 +665,9 @@ func (p *PoolConfig) ApplyDefaults() {
 	if s.Concurrency == 0 {
 		s.Concurrency = 4
 	}
+	if s.MaxFileWait == 0 {
+		s.MaxFileWait = Duration(5 * time.Minute)
+	}
 	if s.Timeout == 0 {
 		s.Timeout = Duration(60 * time.Second)
 	}
@@ -761,6 +780,9 @@ func (p *PoolConfig) Validate() error {
 	case "discard":
 	default:
 		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, disk, discard", p.Storage.Type))
+	}
+	if err := ValidFiles(p.Storage.MinFileSize, p.Storage.MaxFileWait); err != nil {
+		errs = append(errs, fmt.Errorf("pool.storage: %w", err))
 	}
 	if r := p.Storage.Retention; r.Enabled && !p.Storage.CanManage() {
 		errs = append(errs, fmt.Errorf("pool.storage.retention is not supported for %s", p.Storage.Type))

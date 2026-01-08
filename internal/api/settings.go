@@ -148,6 +148,52 @@ type recordingForm struct {
 	HotWindow float64 `json:"hot_window"` // seconds
 }
 
+type filesForm struct {
+	MinSize int64   `json:"min_size"`
+	MaxWait float64 `json:"max_wait"` // seconds
+}
+
+type cameraForm struct {
+	Name       string  `json:"name"`
+	HotWindow  float64 `json:"hot_window"` // seconds
+	MaxPending int64   `json:"max_pending"`
+}
+
+type cameraUse struct {
+	cameraForm
+	Here    bool  `json:"here"`
+	Memory  int64 `json:"memory"`
+	Pending int64 `json:"pending"`
+}
+
+func (a *nvrAPI) putFiles(w http.ResponseWriter, r *http.Request) {
+	var f filesForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if !(f.MaxWait >= 0 && f.MaxWait <= 86400) {
+		fail(w, http.StatusBadRequest, "Invalid length.")
+		return
+	}
+	a.settingResult(w, a.s.n.SetFiles(config.FileSetting{MinSize: config.ByteSize(f.MinSize), MaxWait: config.Duration(f.MaxWait * float64(time.Second))}))
+}
+
+func (a *nvrAPI) putCameras(w http.ResponseWriter, r *http.Request) {
+	var f []cameraForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	set := map[string]config.CameraSetting{}
+	for _, c := range f {
+		if !(c.HotWindow >= 0 && c.HotWindow <= 86400) || c.MaxPending < 0 {
+			fail(w, http.StatusBadRequest, "Invalid value.")
+			return
+		}
+		set[c.Name] = config.CameraSetting{HotWindow: config.Duration(c.HotWindow * float64(time.Second)), MaxPending: config.ByteSize(c.MaxPending)}
+	}
+	a.settingResult(w, a.s.n.SetCameras(set))
+}
+
 func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 	n := a.s.n
 	pool, m, st := n.Pool(), n.Memory(), n.Status()
@@ -165,6 +211,18 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		}
 		mixed = mixed || r != rec
 	}
+	cameras := []cameraUse{}
+	for _, c := range st.Cameras {
+		pc, ok := pool.Cameras[c.Name]
+		if !ok {
+			continue
+		}
+		u := cameraUse{cameraForm: cameraForm{c.Name, pc.Buffer.HotWindow.D().Seconds(), int64(pc.Buffer.MaxPending)}, Here: c.Here}
+		if c.Buffer != nil {
+			u.Memory, u.Pending = c.Buffer.MemoryBytes, c.Buffer.PendingBytes
+		}
+		cameras = append(cameras, u)
+	}
 	rate := int64(0)
 	for _, c := range n.Overview().Cameras {
 		rate += c.Rate
@@ -172,7 +230,8 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{
 		"storage": pool.Storage.Type, "kinds": kinds, "disks": n.Disks(),
 		"memory":    memoryForm{int64(m.Min), int64(m.Max), m.MaxPercent, int64(m.Chunk)},
-		"recording": rec, "recording_mixed": mixed,
+		"recording": rec, "recording_mixed": mixed, "cameras": cameras,
+		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
 	})

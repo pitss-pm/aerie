@@ -157,7 +157,7 @@ func (d *diskSink) List(ctx context.Context, from time.Time, page func([]Object)
 			return nil
 		}
 		motion, analysed := keyMotion(name)
-		if out = append(out, Object{Camera: cam, Start: start, Size: info.Size(), Ref: name, Motion: motion, Analysed: analysed}); len(out) == 1000 {
+		if out = append(out, Object{Camera: cam, Start: start, End: keyEnd(name, start), Size: info.Size(), Ref: name, Motion: motion, Analysed: analysed}); len(out) == 1000 {
 			err := page(out)
 			out = nil
 			return err

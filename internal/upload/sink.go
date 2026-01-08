@@ -170,7 +170,7 @@ func (s *S3Sink) List(ctx context.Context, from time.Time, page func([]Object) e
 				continue
 			}
 			motion, analysed := keyMotion(o.Key)
-			if out = append(out, Object{Camera: cam, Start: start, Size: o.Size, Ref: o.Key, Motion: motion, Analysed: analysed}); len(out) == 1000 {
+			if out = append(out, Object{Camera: cam, Start: start, End: keyEnd(o.Key, start), Size: o.Size, Ref: o.Key, Motion: motion, Analysed: analysed}); len(out) == 1000 {
 				if err := page(out); err != nil {
 					return err
 				}
@@ -284,6 +284,27 @@ func ParseKey(prefix, key string) (camera string, start time.Time, ok bool) {
 		return "", time.Time{}, false
 	}
 	return parts[0], start, true
+}
+
+// withDuration adds how long a recording is: ..._seq_d60000.ts.
+func withDuration(key string, d time.Duration) string {
+	return strings.TrimSuffix(key, ".ts") + "_d" + strconv.FormatInt(d.Milliseconds(), 10) + ".ts"
+}
+
+// keyEnd is zero when the key does not say.
+func keyEnd(key string, start time.Time) time.Time {
+	parts := strings.Split(strings.TrimSuffix(key[strings.LastIndex(key, "/")+1:], ".ts"), "_")
+	if len(parts) > 1 {
+		if _, ok := keyMotion(key); ok {
+			parts = parts[:len(parts)-1]
+		}
+	}
+	if v, ok := strings.CutPrefix(parts[len(parts)-1], "d"); ok && len(parts) > 3 {
+		if ms, err := strconv.ParseUint(v, 10, 31); err == nil {
+			return start.Add(time.Duration(ms) * time.Millisecond)
+		}
+	}
+	return time.Time{}
 }
 
 // withMotion adds the motion in a recording to its key, as a listing of S3

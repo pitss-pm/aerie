@@ -473,6 +473,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 		// A new retention policy alone does not change what is stored.
 		was, now := n.Pool().Storage, p.Storage
 		was.Retention, now.Retention = config.RetentionConfig{}, config.RetentionConfig{}
+		was.MinFileSize, was.MaxFileWait = now.MinFileSize, now.MaxFileWait
 		if reflect.DeepEqual(was, now) {
 			n.arc.KeepLibrary(n.up.Library())
 		} else {

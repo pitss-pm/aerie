@@ -67,6 +67,8 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("PUT /api/aerie/settings/storage", s.auth(a.putStorage))
 	s.mux.HandleFunc("PUT /api/aerie/settings/memory", s.auth(a.putMemory))
 	s.mux.HandleFunc("PUT /api/aerie/settings/recording", s.auth(a.putRecording))
+	s.mux.HandleFunc("PUT /api/aerie/settings/files", s.auth(a.putFiles))
+	s.mux.HandleFunc("PUT /api/aerie/settings/cameras", s.auth(a.putCameras))
 	s.mux.HandleFunc("GET /aerie/settings", a.page(settingsPage))
 	s.mux.HandleFunc("GET /aerie/mesh", a.page(meshPage))
 	s.mux.HandleFunc("GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
