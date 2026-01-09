@@ -42,6 +42,14 @@ mesh:
   handoff_timeout: 15s            # old owner keeps streaming at most this long
   battery_low_percent: 15         # phones below this, unplugged, shed cameras
 
+# --- Finding more cameras -----------------------------------------------------
+# Looks for devices like your cameras (same RTSP software, port and path) and
+# records them. Settings > Cameras in the web UI does the same.
+discovery:
+  auto: false
+  interval: 5m
+  networks: []                    # extra subnets, /22 or smaller
+
 # --- HTTP API (status, live view from memory, pool edits, mesh pool sync) ----
 api:
   listen: ":5080"

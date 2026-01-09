@@ -28,7 +28,7 @@ func (a *nvrAPI) getRetention(w http.ResponseWriter, _ *http.Request) {
 		retentionError(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"settings": s, "storage": a.s.n.Archive().Stats(), "cameras": a.cfg.Cameras})
+	writeJSON(w, map[string]any{"settings": s, "storage": a.s.n.Archive().Stats(), "cameras": a.conf().Cameras})
 }
 
 func (a *nvrAPI) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {

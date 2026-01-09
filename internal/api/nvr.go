@@ -37,13 +37,17 @@ const (
 // docs/FEATURES.md for what is implemented.
 type nvrAPI struct {
 	s       *Server
-	cfg     *nvr.Config
+	base    *nvr.Config // as the file has it; see conf
 	ui      fs.FS
 	log     *slog.Logger
 	started time.Time
 	ffmpeg  string
 
 	transcodes chan struct{}
+
+	confMu sync.Mutex
+	seen   string // the pool that cur was made for
+	cur    *nvr.Config
 
 	mu       sync.Mutex
 	history  []map[string]any
@@ -53,7 +57,7 @@ type nvrAPI struct {
 // EnableNVR adds the extended API, and the web UI if uiDir is set.
 // Call it before serving.
 func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
-	a := &nvrAPI{s: s, cfg: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes)}
+	a := &nvrAPI{s: s, base: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes)}
 	a.ffmpeg, _ = exec.LookPath(s.n.Config().Node.FFmpegPath)
 	s.nvr = a
 	s.mux.HandleFunc("POST /api/login", a.login)
@@ -68,6 +72,8 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("PUT /api/aerie/settings/memory", s.auth(a.putMemory))
 	s.mux.HandleFunc("PUT /api/aerie/settings/recording", s.auth(a.putRecording))
 	s.mux.HandleFunc("PUT /api/aerie/settings/files", s.auth(a.putFiles))
+	s.mux.HandleFunc("GET /api/aerie/discovery", s.auth(a.getDiscovery))
+	s.mux.HandleFunc("POST /api/aerie/discovery", s.auth(a.postDiscovery))
 	s.mux.HandleFunc("PUT /api/aerie/settings/cameras", s.auth(a.putCameras))
 	s.mux.HandleFunc("GET /aerie/settings", a.page(settingsPage))
 	s.mux.HandleFunc("GET /aerie/mesh", a.page(meshPage))
@@ -84,6 +90,23 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 		a.ui = os.DirFS(uiDir)
 		s.mux.HandleFunc("/", a.static)
 	}
+}
+
+// conf is the configuration with the cameras that were added while running.
+func (a *nvrAPI) conf() *nvr.Config {
+	pool := a.s.n.Pool()
+	urls := map[string]string{}
+	var key strings.Builder
+	for _, name := range pool.CameraNames() {
+		urls[name] = pool.Cameras[name].URL
+		key.WriteString(name + " " + urls[name] + "\n")
+	}
+	a.confMu.Lock()
+	defer a.confMu.Unlock()
+	if a.cur == nil || a.seen != key.String() {
+		a.seen, a.cur = key.String(), a.base.With(urls)
+	}
+	return a.cur
 }
 
 // --- Sign in ------------------------------------------------------------------
@@ -213,10 +236,10 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, []map[string]string{{"username": "admin", "role": "admin"}})
 		return
 	case p == "config":
-		writeJSON(w, a.cfg.Document())
+		writeJSON(w, a.conf().Document())
 		return
 	case p == "config/raw":
-		writeJSON(w, a.cfg.Raw())
+		writeJSON(w, a.conf().Raw())
 		return
 	case p == "stats/history":
 		a.mu.Lock()
@@ -225,7 +248,7 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, h)
 		return
 	case p == "labels":
-		writeJSON(w, a.cfg.Labels())
+		writeJSON(w, a.conf().Labels())
 		return
 	case p == "recordings/summary":
 		a.recordingDays(w, r)
@@ -250,12 +273,12 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"lines": []string{"Aerie logs to its standard error; see docker logs."}, "totalLines": 1})
 		return
 	case strings.HasPrefix(p, "go2rtc/streams/"):
-		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.cfg.Known(name) {
+		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.conf().Known(name) {
 			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": []string{"video, recvonly"}}}, "consumers": []any{}})
 			return
 		}
 	}
-	if cam, rest, ok := strings.Cut(p, "/"); ok && a.cfg.Known(cam) {
+	if cam, rest, ok := strings.Cut(p, "/"); ok && a.conf().Known(cam) {
 		switch rest {
 		case "latest.jpg", "latest.webp", "latest.png", "latest.jpeg":
 			r.SetPathValue("name", cam)
@@ -291,7 +314,7 @@ func (a *nvrAPI) stats() map[string]any {
 	st := a.s.n.Status()
 	cams := map[string]any{}
 	// Cameras that another node records have no figures here.
-	for _, n := range a.cfg.Cameras {
+	for _, n := range a.conf().Cameras {
 		cams[n] = map[string]any{"camera_fps": 0.0, "process_fps": 0.0, "skipped_fps": 0.0, "detection_fps": 0.0,
 			"detection_enabled": false, "pid": 0, "capture_pid": 0, "ffmpeg_pid": 0, "audio_rms": 0.0, "audio_dBFS": 0.0}
 	}
@@ -377,7 +400,7 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 				if e.Active {
 					state = "ON"
 				}
-				if a.cfg.Known(e.Camera) && send(e.Camera+"/motion", state) != nil {
+				if a.conf().Known(e.Camera) && send(e.Camera+"/motion", state) != nil {
 					return
 				}
 			}
@@ -412,8 +435,8 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 		switch m.Topic {
 		case "onConnect":
 			activity := map[string]any{}
-			for _, n := range a.cfg.Cameras {
-				activity[n] = map[string]any{"config": a.cfg.TopicState(n), "motion": a.s.n.Motion().Active(n), "objects": []any{}}
+			for _, n := range a.conf().Cameras {
+				activity[n] = map[string]any{"config": a.conf().TopicState(n), "motion": a.s.n.Motion().Active(n), "objects": []any{}}
 			}
 			send("camera_activity", activity)
 			send("model_state", map[string]any{})
@@ -466,7 +489,7 @@ func (a *nvrAPI) jsmpeg(w http.ResponseWriter, r *http.Request) {
 	defer ws.Close()
 	a.s.n.Viewers.Add(1)
 	defer a.s.n.Viewers.Add(-1)
-	width, height := a.cfg.DetectSize(name)
+	width, height := a.conf().DetectSize(name)
 	a.log.Debug("transcoded live view ended", "camera", name, "reason", live.JSMpeg(r.Context(), ws, ring, a.ffmpeg, width, height))
 }
 

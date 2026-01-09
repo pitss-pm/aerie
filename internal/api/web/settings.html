@@ -28,7 +28,7 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
 <main>
   <a class="back" href="/">← Back to cameras</a>
   <h1>Settings</h1>
-  <nav><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
+  <nav><a href="?tab=cameras">Cameras</a><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
   <p id="loading" class="dim" role="status">Loading…</p>
   <p id="volatile" class="dim" hidden>Changes here last until the next restart. Set node.settings_file to keep them.</p>
 
@@ -110,6 +110,18 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
       <p class="message" role="status"></p>
       <button class="main">Save</button>
     </section>
+  </form>
+
+  <form id="discovery" data-tab="cameras" hidden novalidate>
+    <section>
+      <h2>Find cameras</h2>
+      <div class="row"><label for="auto">Add new cameras automatically<span class="dim">Searches your network for cameras like the ones you have, every few minutes, and records them</span></label><input id="auto" type="checkbox"></div>
+      <p id="scan-state" class="dim" role="status"></p>
+      <p class="message" role="status"></p>
+      <button id="scan" type="button" class="main">Search now</button>
+    </section>
+    <section id="found-box" hidden><h2>Found, not added</h2><div id="found"></div></section>
+    <section id="added-box" hidden><h2>Added by searching</h2><p class="dim">Removing one keeps its recordings, and it is not added again.</p><div id="added"></div></section>
   </form>
 
   <dialog id="switch">
@@ -201,7 +213,7 @@ function fill({ settings: s, storage, cameras }) {
   effect();
 }
 
-const tab = new URLSearchParams(location.search).get("tab") === "memory" ? "memory" : "storage";
+const tab = ["cameras", "memory"].find(t => t === new URLSearchParams(location.search).get("tab")) || "storage";
 if (top !== self) document.body.classList.add("embedded");
 document.querySelector(`nav a[href$="${tab}"]`).setAttribute("aria-current", "page");
 for (const a of document.querySelectorAll("nav a")) if (top !== self) a.target = "_self";
@@ -291,9 +303,13 @@ function drawSettings(s) {
 
 function filesEffect() {
   const min = +$("min-size").value * MB, wait = +$("max-wait").value, n = settings.cameras.length, rate = settings.system.rate / Math.max(n, 1);
-  if (!min) { $("files-effect").textContent = `Each recording of ${Math.round(settings.recording.segment)} seconds is one file.`; return; }
-  const secs = rate ? Math.min(wait, Math.max(settings.recording.segment, min / rate)) : wait;
-  $("files-effect").textContent = rate ? `At the cameras' average rate a file fills in about ${Math.round(secs)} seconds, at about ${size(rate * secs)}. Busier cameras fill theirs sooner.` : "";
+  const say = text => { $("files-effect").textContent = text; };
+  if (!min) return say(`Each recording of ${Math.round(settings.recording.segment)} seconds is one file.`);
+  if (min > 32 * MB) return say("At most 32 MB: a file is read whole before it plays, and each camera holds one in memory while it fills.");
+  if (!rate) return say("");
+  const secs = Math.max(settings.recording.segment, min / rate);
+  say(secs > wait ? `A camera of average rate has only about ${size(rate * wait)} after ${Math.round(wait)} seconds, so the wait ends its files before they reach this size. Raising the size changes nothing for such cameras.`
+    : `At the cameras' average rate a file fills in about ${Math.round(secs)} seconds. Busier cameras fill theirs sooner.`);
 }
 $("files").addEventListener("input", filesEffect);
 $("files").addEventListener("submit", e => {
@@ -399,7 +415,59 @@ $("form").addEventListener("submit", async e => {
 });
 $("cancel").onclick = () => $("confirm").close();
 $("go").onclick = () => { $("confirm").close(); store(pending); };
-loadSettings().then(() => { if (tab === "storage") load(); });
+// --- Finding cameras ---
+let searched = "";
+function line(title, note, button) {
+  const row = document.createElement("div"), label = document.createElement("label");
+  row.className = "row"; label.textContent = title;
+  label.append(Object.assign(document.createElement("span"), { className: "dim", textContent: note }));
+  row.append(label);
+  if (button) row.append(button);
+  return row;
+}
+function action(text, body, done) {
+  const b = Object.assign(document.createElement("button"), { type: "button", textContent: text });
+  b.onclick = async () => {
+    b.disabled = true; tell($("discovery"), "");
+    try { await request("/api/aerie/discovery", "POST", body); tell($("discovery"), done, "ok"); }
+    catch (e) { tell($("discovery"), e.message, "error"); }
+    searched = ""; await drawDiscovery(); b.disabled = false;
+  };
+  return b;
+}
+async function drawDiscovery() {
+  let d;
+  try { d = await request("/api/aerie/discovery", "GET"); }
+  catch (e) { $("loading").textContent = e.message; return; }
+  $("loading").hidden = true; $("discovery").hidden = false;
+  $("auto").checked = d.auto;
+  $("scan").disabled = d.scanning;
+  $("scan-state").textContent = d.scanning ? "Searching your network…" : d.last ? `Last searched at ${new Date(d.last).toLocaleTimeString()}. ${d.found.length ? "" : "Nothing new."}` : "Not searched since the last restart.";
+  const state = JSON.stringify([d.found, d.added]);
+  if (state === searched) return d;
+  searched = state;
+  $("found-box").hidden = !d.found.length; $("added-box").hidden = !d.added.length;
+  $("found").replaceChildren(...d.found.map(f => line(f.address, f.problem ? f.problem[0].toUpperCase() + f.problem.slice(1) : "Looks like " + f.like, f.problem ? null : action("Add", { action: "add", camera: f.address }, "Added."))));
+  $("added").replaceChildren(...d.added.map(c => line(c.name, `${c.address} · set up like ${c.like}`, action("Remove", { action: "remove", camera: c.name }, "Removed."))));
+  return d;
+}
+let watching;
+async function watch() {
+  clearTimeout(watching);
+  const d = await drawDiscovery();
+  watching = setTimeout(watch, d && d.scanning ? 2000 : 10000);
+}
+async function discover(body) {
+  tell($("discovery"), "");
+  try { await request("/api/aerie/discovery", "POST", body); } catch (e) { tell($("discovery"), e.message, "error"); }
+  watch();
+}
+$("scan").onclick = () => discover({ action: "scan" });
+$("auto").onchange = () => discover({ action: "auto", on: $("auto").checked });
+$("discovery").addEventListener("submit", e => e.preventDefault());
+
+if (tab === "cameras") watch();
+else loadSettings().then(() => { if (tab === "storage") load(); });
 </script>
 <script src="/aerie/menu.js" defer></script>
 </body>

@@ -33,12 +33,13 @@ import (
 
 // Config is the whole configuration of one node.
 type Config struct {
-	Node   NodeConfig   `yaml:"node"`
-	Memory MemoryConfig `yaml:"memory"`
-	Mesh   MeshConfig   `yaml:"mesh"`
-	API    APIConfig    `yaml:"api"`
-	NVR    NVRConfig    `yaml:"nvr"`
-	Pool   PoolConfig   `yaml:"pool"`
+	Node      NodeConfig      `yaml:"node"`
+	Memory    MemoryConfig    `yaml:"memory"`
+	Mesh      MeshConfig      `yaml:"mesh"`
+	API       APIConfig       `yaml:"api"`
+	NVR       NVRConfig       `yaml:"nvr"`
+	Discovery DiscoveryConfig `yaml:"discovery"`
+	Pool      PoolConfig      `yaml:"pool"`
 
 	// Saved is what came from node.settings_file, and FileStorage the
 	// storage before that was applied.
@@ -136,6 +137,15 @@ type APIConfig struct {
 	// Token, when set, is required as "Authorization: Bearer <token>" on
 	// every endpoint except /api/health.
 	Token string `yaml:"token"`
+}
+
+// DiscoveryConfig looks for more cameras like the configured ones.
+type DiscoveryConfig struct {
+	// Auto adds what is found and keeps looking. The UI can change it.
+	Auto     bool     `yaml:"auto"`
+	Interval Duration `yaml:"interval,omitempty"`
+	// Networks adds subnets (CIDR, /22 or smaller) to those of the cameras.
+	Networks []string `yaml:"networks,omitempty"`
 }
 
 // NVRConfig turns on the extended API and web UI.
@@ -628,6 +638,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if m.PollInterval == 0 {
 		m.PollInterval = Duration(5 * time.Second)
+	}
+	if c.Discovery.Interval == 0 {
+		c.Discovery.Interval = Duration(5 * time.Minute)
 	}
 	ms := &c.Mesh
 	if ms.Bind == "" {

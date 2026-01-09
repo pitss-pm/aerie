@@ -61,13 +61,13 @@ func (a *nvrAPI) recordings(w http.ResponseWriter, r *http.Request, cam string) 
 // recordingDays tells which days have recordings, for the calendar.
 func (a *nvrAPI) recordingDays(w http.ResponseWriter, r *http.Request) {
 	zone := queryZone(r)
-	cams := a.cfg.Cameras
+	cams := a.conf().Cameras
 	if q := r.URL.Query().Get("cameras"); q != "" && q != "all" {
 		cams = strings.Split(q, ",")
 	}
 	days := map[string]bool{}
 	for _, cam := range cams {
-		if a.cfg.Known(cam) {
+		if a.conf().Known(cam) {
 			a.s.n.Archive().Each(cam, func(rec archive.Recording) { days[rec.Start.In(zone).Format("2006-01-02")] = true })
 		}
 	}
@@ -126,14 +126,14 @@ func (a *nvrAPI) motionActivity(w http.ResponseWriter, r *http.Request) {
 		Motion    float64 `json:"motion"`
 		Camera    string  `json:"camera"`
 	}
-	cams := a.cfg.Cameras
+	cams := a.conf().Cameras
 	if q := r.URL.Query().Get("cameras"); q != "" && q != "all" {
 		cams = strings.Split(q, ",")
 	}
 	most := map[int64]*bin{}
 	first, last := int64(math.MaxInt64), int64(0)
 	for _, cam := range cams {
-		if !a.cfg.Known(cam) {
+		if !a.conf().Known(cam) {
 			continue
 		}
 		for _, rec := range a.s.n.Archive().Range(cam, from, to) {
@@ -218,7 +218,7 @@ func span(s string) (from, to time.Time, ok bool) {
 // vod plays recordings as HLS with fragmented MP4, which also carries H.265.
 func (a *nvrAPI) vod(w http.ResponseWriter, r *http.Request) {
 	cam, rest := r.PathValue("camera"), r.PathValue("rest")
-	if !a.cfg.Known(cam) {
+	if !a.conf().Known(cam) {
 		fail(w, http.StatusNotFound, "No such camera.")
 		return
 	}

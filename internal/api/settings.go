@@ -298,3 +298,33 @@ func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
 	length := func(s float64) config.Duration { return config.Duration(s * float64(time.Second)) }
 	a.settingResult(w, a.s.n.SetRecording(config.RecordingSetting{Segment: length(f.Segment), HotWindow: length(f.HotWindow)}))
 }
+
+func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, a.s.n.Discovery())
+}
+
+func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Action string `json:"action"` // scan, auto, add or remove
+		On     bool   `json:"on"`
+		Camera string `json:"camera"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	var err error
+	switch f.Action {
+	case "scan":
+		a.s.n.ScanCameras()
+	case "auto":
+		err = a.s.n.SetAutoDiscovery(f.On)
+	case "add":
+		err = a.s.n.AddCamera(f.Camera)
+	case "remove":
+		err = a.s.n.RemoveCamera(f.Camera)
+	default:
+		fail(w, http.StatusBadRequest, "Unknown action.")
+		return
+	}
+	a.settingResult(w, err)
+}

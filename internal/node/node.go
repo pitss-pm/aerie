@@ -65,6 +65,7 @@ type Node struct {
 
 	saveMu sync.Mutex // serialises edits made in the UI
 	saved  config.Settings
+	disco  discovery
 	base   config.StorageConfig // of the configuration file
 
 	// Clients and Viewers are kept by the API.
@@ -131,6 +132,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.store.Run(ctx)
 	go n.sys.Run(ctx)
 	go n.measure(ctx)
+	go n.discoverLoop(ctx)
 
 	var meshChanged <-chan struct{}
 	if n.mesh != nil {

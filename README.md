@@ -27,6 +27,11 @@ See [NOTICE](NOTICE) for license details.
 
 ## What it does
 
+- **Finds more cameras.** With `discovery.auto` (or Settings > Cameras),
+  devices on the cameras' subnet that use the same RTSP software, port and
+  path, and send H.264 or H.265, are added and recorded with the same
+  settings. A password is only sent to such a device, and never in clear text.
+  Removed cameras stay removed.
 - **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)
   into RAM and from RAM to the cloud. Configuration can come from stdin, an
   HTTP(S) URL, an environment variable or a read-only mount. Logs go to

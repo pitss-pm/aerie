@@ -36,7 +36,7 @@
   }
 
   // --- Settings ---
-  const TABS = { storage: "Storage", memory: "Memory" };
+  const TABS = { cameras: "Cameras", storage: "Storage", memory: "Memory" };
   let shown = null;
   function settings() {
     if (location.pathname !== "/settings") { shown = null; return; }
