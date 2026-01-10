@@ -130,10 +130,10 @@ func (n *Node) SetMemory(m config.MemorySettings) error {
 // SetRecording changes how all cameras are cut and held. They reconnect.
 func (n *Node) SetRecording(r config.RecordingSetting) error {
 	if d := r.Segment.D(); d < 2*time.Second || d > time.Minute {
-		return bad("Recordings must be 2 to 60 seconds long.")
+		return bad("Recordings must be 2 to 60 seconds long, so that live view stays quick. For larger files, set the smallest file to upload under Storage.")
 	}
-	if d := r.HotWindow.D(); d < 5*time.Second || d > time.Hour {
-		return bad("Video must stay in memory for 5 seconds to 60 minutes.")
+	if d := r.HotWindow.D(); d < 5*time.Second || d > 24*time.Hour {
+		return bad("Video must stay in memory for 5 seconds to 24 hours.")
 	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
@@ -199,8 +199,8 @@ func (n *Node) SetCameras(set map[string]config.CameraSetting) error {
 		if _, ok := cur.Cameras[name]; !ok {
 			return bad("There is no camera %q.", name)
 		}
-		if d := c.HotWindow.D(); d < 5*time.Second || d > time.Hour {
-			return bad("%s: video must stay in memory for 5 seconds to 60 minutes.", name)
+		if d := c.HotWindow.D(); d < 5*time.Second || d > 24*time.Hour {
+			return bad("%s: video must stay in memory for 5 seconds to 24 hours.", name)
 		}
 		if c.MaxPending != 0 && c.MaxPending < smallest {
 			return bad("%s: the limit while waiting to upload must be empty or at least %s.", name, config.FormatBytes(int64(smallest)))

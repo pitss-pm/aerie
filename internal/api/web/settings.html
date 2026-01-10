@@ -93,8 +93,8 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
     <section>
       <h2>Recordings</h2>
       <p id="mixed" class="dim" hidden>Cameras have different settings now. Saving gives all of them these.</p>
-      <div class="row"><label for="segment">Length of one recording<span class="dim">Shorter reaches storage sooner, longer makes fewer files</span></label><span class="field"><input id="segment" type="number" min="2" max="60" step="1"> seconds</span></div>
-      <div class="row"><label for="hot">Keep in memory for<span class="dim">Instant playback of the latest video</span></label><span class="field"><input id="hot" type="number" min="5" max="3600" step="1"> seconds</span></div>
+      <div class="row"><label for="segment">Length of one recording<span class="dim">2 to 60, so that live view stays quick. For fewer, larger files use File size under Storage</span></label><span class="field"><input id="segment" type="number" min="2" max="60" step="1"> seconds</span></div>
+      <div class="row"><label for="hot">Keep in memory for<span class="dim">Instant playback of the latest video, up to 86400 (24 hours)</span></label><span class="field"><input id="hot" type="number" min="5" max="86400" step="1"> seconds</span></div>
       <p class="dim">Cameras reconnect when you save this, which takes a few seconds.</p>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
@@ -340,7 +340,9 @@ $("percamera").addEventListener("submit", e => {
 
 function need() {
   const secs = +$("hot").value + +$("segment").value, rate = settings.system.rate;
-  $("mem-need").textContent = rate ? `The cameras send ${(rate / 1e6).toFixed(1)} MB a second, so ${secs} seconds need about ${Math.round(rate * secs / MB)} MB. The rest is kept for times when uploads are slow.` : "";
+  const want = rate * secs, have = settings.system.budget;
+  $("mem-need").textContent = !rate ? "" : `The cameras send ${(rate / 1e6).toFixed(1)} MB a second, so ${secs} seconds need about ${size(want)}. ` +
+    (want > have ? `Only ${size(have)} is available for video, so about ${Math.round(have / rate / 60)} minutes are kept. Allow more memory above to keep it all.` : "The rest is kept for times when uploads are slow.");
 }
 $("recording").addEventListener("input", need);
 
