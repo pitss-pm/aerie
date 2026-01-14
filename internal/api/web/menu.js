@@ -23,15 +23,20 @@
   // --- Menu ---
   function menu() {
     if (document.getElementById("aerie-mesh-link")) return;
-    const link = document.querySelector('a[href$="/export"]') || document.querySelector('a[href$="/explore"]');
+    const links = ['a[href$="/export"]', 'a[href$="/explore"]', 'a[href$="/review"]'].flatMap(q => [...document.querySelectorAll(q)]);
+    const link = links[0];
     if (!link) return;
     // The group that holds the links to the pages: a side bar on computers, a
     // bottom bar on phones.
     let item = link;
     while (item.parentElement && item.parentElement.querySelectorAll("a[href]").length < 3) item = item.parentElement;
-    const a = el("a", { id: "aerie-mesh-link", href: "/aerie/mesh", title: "Mesh", className: "flex flex-col justify-center items-center rounded-lg text-secondary-foreground bg-secondary hover:bg-muted" }, icon(ICONS.mesh, 20));
+    // Dress it like a link to a page that is not open, so that size and
+    // spacing are the UI's own.
+    const model = links.find(l => l.getAttribute("href") !== location.pathname) || link;
+    const mesh = icon(ICONS.mesh, 20);
+    mesh.setAttribute("class", model.querySelector("svg")?.getAttribute("class") || "");
+    const a = el("a", { id: "aerie-mesh-link", href: "/aerie/mesh", title: "Mesh", className: model.className }, mesh);
     a.setAttribute("aria-label", "Mesh");
-    a.style.cssText = "width:32px;height:32px;flex:none";
     item.after(a);
   }
 

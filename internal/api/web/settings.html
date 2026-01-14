@@ -6,21 +6,43 @@
 <title>Settings - Aerie</title>
 <link rel="stylesheet" href="/aerie/style.css">
 <style>
-.bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; margin:12px 0 8px; } .bar div { height:100%; background:var(--accent); min-width:2px; }
-.row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; border-top:1px solid var(--line); } .row:first-of-type { border-top:0; }
-.row label { flex:1; } .row .dim { display:block; }
-#usage,#mem-usage { margin-top:4px; } #span,#mem-need { margin-bottom:10px; }
+/* The look of the web UI's own settings pages: one bordered panel, headings
+   with rules, fields stacked and left aligned, small buttons. */
+:root { --panel:hsl(0 0% 98.5%); --line:hsl(210 20% 94%); --edge:hsl(222 17% 36%); --accent:hsl(228 89% 63%); --soft:hsl(210 20% 94%); --dim:hsl(215 6% 47%); }
+:root[data-theme=dark] { --panel:hsl(0 0% 9%); --line:hsl(0 0% 15%); --edge:hsl(0 0% 42%); --accent:hsl(228 89% 63%); --soft:hsl(0 0% 15%); --dim:hsl(0 0% 64%); }
+html,body { height:100%; }
+body { font-size:14px; }
+main { max-width:900px; }
+.panel { background:var(--panel); border:1px solid var(--edge); border-radius:8px; padding:8px 12px 24px; }
+h2 { font-size:20px; line-height:28px; font-weight:600; margin:12px 0; padding-top:12px; border-top:1px solid var(--line); }
+form:first-of-type h2:first-child, h2.first { border-top:0; padding-top:0; margin-top:8px; }
+section { background:none; border:0; border-radius:0; padding:0; margin:0; }
+form { max-width:none; }
+.row { display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin:18px 0; max-width:32rem; }
+.row label { font-size:15px; font-weight:500; } .row .dim { display:block; font-weight:400; font-size:13px; margin-top:2px; }
+.row:has(> input[type=checkbox]) { flex-direction:row-reverse; justify-content:flex-end; align-items:center; gap:12px; }
+.dim { color:var(--dim); font-size:13px; max-width:36rem; }
 .field { display:flex; align-items:center; gap:8px; white-space:nowrap; }
-input:not([type=checkbox]),select { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:0; }
-input[type=number] { width:92px; text-align:right; } .text input,.text select { width:min(320px,52vw); }
-input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); }
-.effect { border-left:3px solid var(--line); padding-left:12px; } .effect.deletes { border-color:var(--bad); }
-.scroll { overflow-x:auto; } table { width:100%; border-collapse:collapse; margin:10px 0; font-size:14px; } th { text-align:left; color:var(--dim); font-weight:500; } th,td { padding:8px 8px 8px 0; border-top:1px solid var(--line); } tr th { border-top:0; } td input[type=number] { width:88px; }
-.message { min-height:24px; margin-top:12px; }
-dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:22px; } dialog::backdrop { background:#000a; }
+input:not([type=checkbox]),select { background:transparent; border:1px solid var(--line); border-radius:6px; padding:7px 10px; min-width:0; }
+input[type=number] { width:110px; } .text input,.text select { width:min(32rem,80vw); }
+select option { background:var(--panel); }
+input[type=checkbox] { appearance:none; flex:none; width:44px; height:24px; border-radius:12px; background:var(--edge); position:relative; cursor:pointer; transition:background .15s; }
+input[type=checkbox]::after { content:""; position:absolute; top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s; }
+input[type=checkbox]:checked { background:var(--accent); } input[type=checkbox]:checked::after { transform:translateX(20px); }
+button { font-size:14px; font-weight:500; min-width:9rem; padding:8px 16px; border:0; border-radius:6px; background:var(--soft); }
+button.main { background:var(--accent); }
+.bar { height:8px; max-width:32rem; border-radius:4px; background:var(--soft); overflow:hidden; margin:12px 0 8px; } .bar div { height:100%; background:var(--accent); min-width:2px; }
+#usage,#mem-usage { margin-top:4px; }
+.scroll { overflow-x:auto; max-width:40rem; } table { width:100%; border-collapse:collapse; margin:10px 0; } th { text-align:left; color:var(--dim); font-weight:500; } th,td { padding:8px 8px 8px 0; border-top:1px solid var(--line); } tr th { border-top:0; } td input[type=number] { width:88px; }
+.effect { border-left:3px solid var(--edge); padding-left:12px; max-width:36rem; } .effect.deletes { border-color:var(--bad); }
+.message { min-height:21px; margin:8px 0; }
+dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--edge); border-radius:8px; padding:22px; } dialog::backdrop { background:#000a; }
 dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
-nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; border-radius:8px; background:var(--panel); } nav a[aria-current] { background:var(--accent); color:#fff; }
+nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; border-radius:6px; background:var(--soft); } nav a[aria-current] { background:var(--accent); color:#fff; }
 .embedded nav,.embedded h1,.embedded .back { display:none; }
+/* Inside the UI the panel fills the space and scrolls by itself. */
+.embedded main { max-width:none; height:100%; margin:0; padding:0 8px 0 0; }
+.embedded .panel { height:100%; overflow-y:auto; }
 </style>
 <script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme"));</script>
 </head>
@@ -29,6 +51,7 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
   <a class="back" href="/">← Back to cameras</a>
   <h1>Settings</h1>
   <nav><a href="?tab=cameras">Cameras</a><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
+  <div class="panel">
   <p id="loading" class="dim" role="status">Loading…</p>
   <p id="volatile" class="dim" hidden>Changes here last until the next restart. Set node.settings_file to keep them.</p>
 
@@ -57,7 +80,7 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
   </form>
 
   <form id="form" data-tab="storage" hidden novalidate>
-    <h2 style="margin:22px 0 10px">How long video is kept</h2>
+    <h2>How long video is kept</h2>
     <section>
       <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Oldest first. Deleted video cannot be recovered.</span></label><input id="enabled" type="checkbox"></div>
       <div class="row"><label for="days">Keep video for<span class="dim">Empty for no age limit</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
@@ -123,6 +146,8 @@ nav { display:flex; gap:8px; margin-bottom:16px; } nav a { padding:6px 12px; bor
     <section id="found-box" hidden><h2>Found, not added</h2><div id="found"></div></section>
     <section id="added-box" hidden><h2>Added by searching</h2><p class="dim">Removing one keeps its recordings, and it is not added again.</p><div id="added"></div></section>
   </form>
+
+  </div>
 
   <dialog id="switch">
     <h2>Change where video is stored?</h2>
