@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -226,6 +227,32 @@ func (n *Node) retention() archive.Policy {
 	return p
 }
 
+// assignCameras places the pool. Nodes without ffmpeg cannot detect motion, so
+// they only take cameras that want it while no other node can.
+func assignCameras(pool *config.PoolConfig, nodes []placement.Node) map[string]string {
+	full := []placement.Node{}
+	for _, nd := range nodes {
+		if nd.HasFFmpeg && !nd.Draining {
+			full = append(full, nd)
+		}
+	}
+	specs := cameraSpecs(pool)
+	if len(full) == 0 || len(full) == len(nodes) {
+		return placement.Assign(specs, nodes)
+	}
+	var moving, rest []placement.Camera
+	for _, c := range specs {
+		if pool.Cameras[c.Name].Motion.On() {
+			moving = append(moving, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	out := placement.Assign(rest, nodes)
+	maps.Copy(out, placement.Assign(moving, full))
+	return out
+}
+
 // cameraSpecs turns the pool into placement input.
 func cameraSpecs(pool *config.PoolConfig) []placement.Camera {
 	var out []placement.Camera
@@ -260,7 +287,7 @@ func (n *Node) reconcile() {
 			}
 			nodes = append(nodes, memberNode(m))
 		}
-		assign = placement.Assign(cameraSpecs(pool), nodes)
+		assign = assignCameras(pool, nodes)
 	}
 
 	n.mu.Lock()

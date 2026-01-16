@@ -44,6 +44,7 @@ class AerieService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundNotification()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(WANTED, true).apply()
         if (!Mobile.running()) {
             val config = intent?.getStringExtra(EXTRA_CONFIG)
                 ?: getSharedPreferences(PREFS, MODE_PRIVATE).getString(EXTRA_CONFIG, null)
@@ -130,5 +131,12 @@ class AerieService : Service() {
         const val CHANNEL = "aerie"
         const val PREFS = "aerie"
         const val EXTRA_CONFIG = "config"
+        /** Set while the user wants it running, to come back after a restart. */
+        const val WANTED = "wanted"
+
+        fun start(context: Context) {
+            val i = Intent(context, AerieService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+        }
     }
 }

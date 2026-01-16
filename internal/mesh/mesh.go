@@ -29,6 +29,22 @@ import (
 	"aerie/internal/sysload"
 )
 
+// startTTL is the time to live that unicast heartbeats leave with.
+const startTTL = 64
+
+// hopsOf is the number of routers a packet passed, -1 if unknown.
+func hopsOf(cm *ipv4.ControlMessage) int {
+	switch {
+	case cm == nil || cm.TTL == 0:
+		return -1
+	case cm.Dst != nil && cm.Dst.IsMulticast():
+		return 0 // sent with a TTL of 1, so it never crosses a router
+	case cm.TTL > startTTL:
+		return -1
+	}
+	return startTTL - cm.TTL
+}
+
 // maxClockSkew bounds how far a heartbeat's timestamp may be from ours.
 const maxClockSkew = 60 * time.Second
 
@@ -73,6 +89,8 @@ type Link struct {
 	RTT float64 `json:"rtt"`
 	// Loss is the share of the last heartbeats that never arrived.
 	Loss float64 `json:"loss"`
+	// Hops is the number of routers in between, -1 if not known.
+	Hops int `json:"hops"`
 	// Seq is the last heartbeat heard and Held how many microseconds ago
 	// that was; the other side works out the round trip from them.
 	Seq  uint64 `json:"seq"`
@@ -83,7 +101,9 @@ type Link struct {
 type Load struct {
 	sysload.Load
 	MemUsed int64 `json:"mem_used"` // video held in memory
-	Upload  int64 `json:"upload"`   // sent to storage
+	// Pressure means the system is short of memory.
+	Pressure bool  `json:"pressure"`
+	Upload   int64 `json:"upload"` // sent to storage
 	// Clients are open connections to the API and web UI, Viewers the live
 	// streams being watched.
 	Clients int64 `json:"clients"`
@@ -102,6 +122,7 @@ type Member struct {
 	LastSeen  time.Time `json:"last_seen"`
 
 	rtt   float64
+	hops  int    // routers in between, -1 until known
 	heard uint64 // one bit for each of the last heartbeats, newest lowest
 	span  int    // how many of those bits count
 	Self  bool   `json:"self,omitempty"`
@@ -199,6 +220,10 @@ func (m *Mesh) Start(ctx context.Context) error {
 	}
 	m.conn = conn
 	m.pc = ipv4.NewPacketConn(conn)
+	// A known starting value lets the receiver count the routers. Systems
+	// without control messages just do not report hops.
+	m.pc.SetTTL(startTTL)
+	m.pc.SetControlMessage(ipv4.FlagTTL|ipv4.FlagDst, true)
 	if m.cfg.Multicast != "" {
 		if err := m.joinMulticast(); err != nil {
 			// Unicast still works through static and gossiped peers.
@@ -322,7 +347,7 @@ func (m *Mesh) linksLocked(now time.Time) map[string]Link {
 	for id, mem := range m.members {
 		lost := mem.span - bits.OnesCount64(mem.heard)
 		links[id] = Link{RTT: math.Round(mem.rtt*1000) / 1000, Loss: float64(lost) / float64(max(mem.span, 1)),
-			Seq: mem.Seq, Held: now.Sub(mem.LastSeen).Microseconds()}
+			Hops: mem.hops, Seq: mem.Seq, Held: now.Sub(mem.LastSeen).Microseconds()}
 	}
 	return links
 }
@@ -356,18 +381,22 @@ func (m *Mesh) measure(mem *Member, a Advert, selfID string, now time.Time) {
 func (m *Mesh) recvLoop(ctx context.Context) {
 	buf := make([]byte, 64<<10)
 	for {
-		n, from, err := m.conn.ReadFromUDP(buf)
+		n, cm, src, err := m.pc.ReadFrom(buf)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			continue
 		}
-		m.handle(buf[:n], from, time.Now())
+		from, ok := src.(*net.UDPAddr)
+		if !ok {
+			continue
+		}
+		m.handle(buf[:n], from, hopsOf(cm), time.Now())
 	}
 }
 
-func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
+func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, hops int, now time.Time) {
 	var env envelope
 	if json.Unmarshal(pkt, &env) != nil || !m.keys.Verify(env.Body, env.MAC) {
 		m.reject()
@@ -416,7 +445,7 @@ func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
 	}
 	changed := false
 	if !alive || mem.Incarnation != a.Incarnation {
-		mem = &Member{FirstSeen: now}
+		mem = &Member{FirstSeen: now, hops: -1}
 		m.members[a.ID] = mem
 		changed = true
 		if m.log != nil {
@@ -426,6 +455,9 @@ func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
 		changed = true
 	}
 	m.measure(mem, a, selfID, now)
+	if hops >= 0 {
+		mem.hops = hops
+	}
 	mem.Advert = a
 	mem.Addr = addr
 	mem.LastSeen = now

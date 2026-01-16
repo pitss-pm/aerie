@@ -13,6 +13,7 @@
 .box { fill:var(--card); stroke:var(--line); stroke-width:1; } .self .box { stroke:var(--text); } .lost { opacity:.5; } .lost .box { stroke:var(--bad); stroke-dasharray:4 3; }
 .wire { fill:none; stroke-linecap:round; } .in { stroke:var(--in); } .out { stroke:var(--out); } .peer { stroke:var(--link); } .idle { stroke:var(--line); stroke-dasharray:3 5; } .weak { stroke:var(--warn); }
 .flow { fill:none; stroke:var(--panel); stroke-width:2; stroke-linecap:round; stroke-dasharray:1 13; animation:flow 1.200s linear infinite; pointer-events:none; } .flow.slow { animation-duration:2.400s; }
+.pulse { fill:var(--bad); animation:pulse 1s ease-in-out infinite alternate; } @keyframes pulse { from { opacity:.25; } }
 @keyframes flow { to { stroke-dashoffset:-14; } } @media (prefers-reduced-motion:reduce) { .flow { display:none; } }
 .hit { fill:none; stroke:transparent; stroke-width:16; pointer-events:stroke; } .item { cursor:default; outline-offset:2px; } .fade { opacity:.15; }
 .legend { display:flex; flex-wrap:wrap; gap:6px 18px; font-size:13px; color:var(--dim); padding:8px 4px 0; } .legend i { display:inline-block; width:18px; height:3px; border-radius:2px; vertical-align:middle; margin-right:6px; }
@@ -34,7 +35,7 @@ table { width:100%; border-collapse:collapse; font-size:14px; } th { text-align:
   <div id="all" hidden>
     <div class="summary" id="summary"></div>
     <section id="map"><svg role="group" aria-label="Cameras, the devices that record them, and the storage"></svg>
-      <div class="legend"><span><i style="background:var(--in)"></i>Camera video</span><span><i style="background:var(--out)"></i>Uploads</span><span id="peer-key"><i style="background:var(--link)"></i>Mesh link, with latency</span><span><i style="background:var(--line)"></i>Not connected</span></div>
+      <div class="legend"><span><i style="background:var(--in)"></i>Camera video</span><span><i style="background:var(--out)"></i>Uploads</span><span><i style="background:var(--accent)"></i>CPU bar</span><span><i style="background:var(--link)"></i>Memory bar</span><span id="peer-key"><i style="background:var(--link)"></i>Mesh link, with latency</span><span><i style="background:var(--line)"></i>Not connected</span></div>
       <div id="tip" hidden></div></section>
     <div id="nodes"></div>
     <section id="links-box"><h2>Links</h2><div class="scroll"><table id="links"></table></div></section>
@@ -50,6 +51,7 @@ const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS("
 const size = b => b >= 1e12 ? (b / 1e12).toFixed(2) + " TB" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 const rate = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : Math.round(b / 1e3) + " KB/s";
 const time = s => s >= 172800 ? Math.floor(s / 86400) + " days" : s >= 7200 ? Math.floor(s / 3600) + " hours" : s >= 120 ? Math.floor(s / 60) + " minutes" : Math.round(s) + " seconds";
+const hopText = h => h === undefined || h < 0 ? "–" : h === 0 ? "direct" : count(h, "hop");
 const ms = v => v ? (v < 10 ? v.toFixed(1) : Math.round(v)) + " ms" : "measuring";
 const count = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const sum = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
@@ -83,7 +85,7 @@ function drawMap(o) {
   const order = new Map(nodes.map((n, i) => [n.id, i]));
   const cams = o.cameras.filter(c => c.on).sort((a, b) => (order.get(a.active || a.owner) ?? 99) - (order.get(b.active || b.owner) ?? 99) || a.name.localeCompare(b.name));
   const camW = tight ? W * .27 : Math.min(190, W * .2), nodeW = tight ? W * .32 : Math.min(230, W * .26), stoW = tight ? W * .24 : Math.min(190, W * .2);
-  const camH = 42, nodeH = 84, stoH = 92, peers = o.mesh && nodes.length > 1;
+  const camH = 42, nodeH = 96, stoH = 92, peers = o.mesh && nodes.length > 1;
   const gap = peers ? 46 : 20;
   const H = Math.max(cams.length * (camH + 10), nodes.length * (nodeH + gap), stoH) + 12;
   const nodeX = (W - nodeW) / 2 - (tight ? 0 : W * .02), stoX = W - stoW - 1;
@@ -91,7 +93,7 @@ function drawMap(o) {
   const wires = [], boxes = [];
   const wire = (d, cls, width, what, ids, moving) => {
     const g = svg("g", { class: "item", tabindex: 0, role: "img", "aria-label": what.replaceAll("\n", ", ") }, svg("path", { d, class: "wire " + cls, "stroke-width": width }));
-    if (moving) g.append(svg("path", { d, class: "flow" + (moving < 5e5 ? " slow" : "") }));
+    if (moving) g.append(svg("path", { d, class: "flow", style: `animation-duration:${Math.max(.35, Math.min(3, 4e5 / Math.max(moving, 1e5))).toFixed(2)}s` }));
     g.append(svg("path", { d, class: "hit" }));
     g.ids = ids; hover(g, what); wires.push(g);
   };
@@ -120,18 +122,23 @@ function drawMap(o) {
       svg("rect", { x: nodeX, y: y - nodeH / 2, width: nodeW, height: nodeH, rx: 10, class: "box" }),
       text(nodeX + 12, y - 18, cut(n.id, nodeW - 22, 8), "head"), text(nodeX + 12, y + 1, cut(state, nodeW - 18, 6.2), "small"), text(nodeX + 12, y + 17, cut(more, nodeW - 18, 6.2), "small"));
     if (!n.lost && cpu !== null) g.append(svg("rect", { x: nodeX + 12, y: y + 27, width: nodeW - 24, height: 5, rx: 2.5, fill: "var(--line)" }), svg("rect", { x: nodeX + 12, y: y + 27, width: Math.max((nodeW - 24) * cpu / 100, 3), height: 5, rx: 2.5, fill: cpu > 85 ? "var(--bad)" : "var(--accent)" }));
-    g.ids = [n.id]; hover(g, `${n.id}${n.self ? " (this one)" : ""}\n${PLATFORMS[n.platform] || n.platform || ""}\n${state}\n${more}`);
+    if (!n.lost) {
+      const used = Math.min(1, (l.mem_used || 0) / Math.max(n.mem_budget, 1)), bw = nodeW - 24;
+      g.append(svg("rect", { x: nodeX + 12, y: y + 37, width: bw, height: 5, rx: 2.5, fill: "var(--line)" }), svg("rect", { x: nodeX + 12, y: y + 37, width: Math.max(bw * used, 3), height: 5, rx: 2.5, fill: l.pressure ? "var(--bad)" : "var(--link)" }));
+      if (l.pressure) g.append(svg("circle", { cx: nodeX + nodeW - 12, cy: y - 22, r: 5, class: "pulse" }));
+    }
+    g.ids = [n.id]; hover(g, `${l.pressure ? "⚠ Memory pressure\n" : ""}Memory ${size(l.mem_used || 0)} of ${size(n.mem_budget)}\n${n.id}${n.self ? " (this one)" : ""}\n${PLATFORMS[n.platform] || n.platform || ""}\n${state}\n${more}`);
     const pick = () => { chosen = chosen === n.id ? null : n.id; focus(root); };
     g.onclick = pick; g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
     boxes.push(g);
     if (!n.lost) for (let j = i + 1; j < o.nodes.length; j++) {
       const m = nodes[j], a = (n.links || {})[m.id], b = (m.links || {})[n.id], known = [a, b].filter(Boolean);
       if (!known.length) continue;
-      const rtt = Math.max(...known.map(x => x.rtt)), loss = Math.max(...known.map(x => x.loss)), weak = loss > .1 || rtt > 250;
+      const rtt = Math.max(...known.map(x => x.rtt)), hops = Math.max(...known.map(x => x.hops ?? -1)), loss = Math.max(...known.map(x => x.loss)), weak = loss > .1 || rtt > 250;
       const y1 = y + nodeH / 2, y2 = nodeY(j) - nodeH / 2, near = j === i + 1, x = nodeX + nodeW / 2, side = nodeX + nodeW + 14 * (j - i);
       const d = near ? `M${x} ${y1}L${x} ${y2}` : `M${nodeX + nodeW} ${y + 24}C${side + 14} ${y + 24} ${side + 14} ${nodeY(j) - 24} ${nodeX + nodeW} ${nodeY(j) - 24}`;
-      wire(d, weak ? "weak" : "peer", 2.5, `${n.id} ↔ ${m.id}\nLatency ${ms(rtt)}\n${(loss * 100).toFixed(0)}% of heartbeats lost`, [n.id, m.id], 1);
-      if (near) { const t = text(x + 10, (y1 + y2) / 2 + 4, ms(rtt) + (weak ? " · weak" : ""), "small"); t.ids = [n.id, m.id]; boxes.push(t); }
+      wire(d, weak ? "weak" : "peer", 2.5, `${n.id} ↔ ${m.id}\nLatency ${ms(rtt)}\n${hopText(hops)}\n${(loss * 100).toFixed(0)}% of heartbeats lost`, [n.id, m.id], 1);
+      if (near) { const t = text(x + 10, (y1 + y2) / 2 + 4, ms(rtt) + (hops >= 0 ? " · " + hopText(hops) : "") + (weak ? " · weak" : ""), "small"); t.ids = [n.id, m.id]; boxes.push(t); }
     }
   });
   const s = o.storage, share = s.total ? s.used / s.total : 0;
@@ -193,7 +200,8 @@ function card(o, n) {
   const open = streams.length + links + (l.clients || 0) + (l.viewers || 0);
   row("Connections", String(open));
   row("", el("span", { className: "dim", textContent: [[streams.length, "camera"], [links, "device"], [l.clients || 0, "browser or app", "browsers or apps"], [l.viewers || 0, "live view"]].filter(x => x[0]).map(x => count(...x)).join(", ") }));
-  row("Video in memory", `${size(l.mem_used || 0)} of ${size(n.mem_budget)}`, meter(Math.min(100, (l.mem_used || 0) / Math.max(n.mem_budget, 1) * 100)));
+  row("Video in memory", `${size(l.mem_used || 0)} of ${size(n.mem_budget)}`, meter(Math.min(100, (l.mem_used || 0) / Math.max(n.mem_budget, 1) * 100), l.pressure));
+  row("Memory pressure", el("span", { className: l.pressure ? "error" : "ok", textContent: l.pressure ? "⚠ Short of memory" : "✓ None" }));
   if (l.disk_read >= 0) row("Disk", `${rate(l.disk_read)} read, ${rate(l.disk_write)} written`);
   row(n.self ? "Running for" : "Seen for", time(n.up));
   if (o.mesh && !n.self) row("Last heard", n.seen < 1.5 ? "just now" : time(n.seen) + " ago");
@@ -215,9 +223,9 @@ function draw(o) {
   $("summary").replaceChildren(tile(o.nodes.length, o.nodes.length === 1 ? "device" : "devices"), tile(`${live} of ${want}`, "cameras recording"), tile(rate(o.cameras.reduce((a, c) => a + c.rate, 0)), "camera video"), tile(rate(o.nodes.reduce((a, n) => a + ((n.load || {}).upload || 0), 0)), "to " + o.storage.name));
   drawMap(o);
   if (!$("nodes").matches(":hover")) $("nodes").replaceChildren(...o.nodes.map(n => card(o, n)));
-  const links = o.nodes.flatMap(n => Object.entries(n.links || {}).map(([id, l]) => [n.id, id, ms(l.rtt), l.loss > .1 ? { text: `⚠ ${(l.loss * 100).toFixed(0)}%`, cls: "warn" } : `${(l.loss * 100).toFixed(0)}%`]));
+  const links = o.nodes.flatMap(n => Object.entries(n.links || {}).map(([id, l]) => [n.id, id, ms(l.rtt), hopText(l.hops), l.loss > .1 ? { text: `⚠ ${(l.loss * 100).toFixed(0)}%`, cls: "warn" } : `${(l.loss * 100).toFixed(0)}%`]));
   $("links-box").hidden = !links.length;
-  table("links", ["Measured by", "About", "Latency", "Heartbeats lost"], links);
+  table("links", ["Measured by", "About", "Latency", "Hops", "Heartbeats lost"], links);
   table("cameras", ["Camera", "Recorded by", "Video", "Motion", "State"], o.cameras.map(c => [c.name, c.active || c.owner || "–", c.active ? rate(c.rate) : "–", c.motion ? "Now" : "–",
     !c.on ? "Off" : c.active ? (c.owner && c.owner !== c.active ? { text: "Moving to " + c.owner, cls: "warn" } : { text: "✓ Recording", cls: "ok" }) : { text: "✕ " + (c.error || "Not connected"), cls: "error" }]));
   $("alone").hidden = o.mesh;

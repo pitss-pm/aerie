@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/net/ipv4"
 	"net"
 	"testing"
 	"time"
@@ -95,25 +96,25 @@ func TestRejectsWrongSecretAndReplays(t *testing.T) {
 		b, _ := json.Marshal(envelope{Body: body, MAC: k.Sign(body)})
 		return b
 	}
-	m.handle(pkt(DeriveKeys("an-attackers-secret"), 1), from, now)
+	m.handle(pkt(DeriveKeys("an-attackers-secret"), 1), from, -1, now)
 	if len(m.members) != 0 {
 		t.Fatal("accepted a heartbeat signed with another secret")
 	}
 	good := pkt(m.keys, 5)
-	m.handle(good, from, now)
+	m.handle(good, from, -1, now)
 	if len(m.members) != 1 {
 		t.Fatal("rejected a valid heartbeat")
 	}
 	before := m.Stats().Rejected
-	m.handle(good, from, now) // replay
-	m.handle(pkt(m.keys, 4), from, now)
+	m.handle(good, from, -1, now) // replay
+	m.handle(pkt(m.keys, 4), from, -1, now)
 	if m.Stats().Rejected != before+2 {
 		t.Fatal("accepted a replayed heartbeat")
 	}
 	// Stale timestamps are rejected even with a valid signature.
 	body, _ := json.Marshal(Advert{ID: "y", Incarnation: 1, Seq: 1, Time: now.Add(-10 * time.Minute).UnixMilli()})
 	b, _ := json.Marshal(envelope{Body: body, MAC: m.keys.Sign(body)})
-	m.handle(b, from, now)
+	m.handle(b, from, -1, now)
 	if _, ok := m.members["y"]; ok {
 		t.Fatal("accepted a stale heartbeat")
 	}
@@ -162,5 +163,17 @@ func TestMeasure(t *testing.T) {
 	}
 	if l := m.linksLocked(at)["it"]; l.Loss != 0 {
 		t.Errorf("loss is not forgotten: %v", l.Loss)
+	}
+}
+
+func TestHops(t *testing.T) {
+	uni, multi := net.ParseIP("192.168.1.2"), net.ParseIP("239.255.77.77")
+	for want, cm := range map[int]*ipv4.ControlMessage{2: {TTL: 62, Dst: uni}, 0: {TTL: 1, Dst: multi}, -1: {TTL: 128, Dst: uni}} {
+		if got := hopsOf(cm); got != want {
+			t.Errorf("%+v: %d, want %d", cm, got, want)
+		}
+	}
+	if hopsOf(nil) != -1 {
+		t.Error("hops out of nothing")
 	}
 }

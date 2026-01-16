@@ -1,7 +1,7 @@
 // Package mobile is the Android (and iOS) binding of Aerie, built with
 // gomobile:
 //
-//	gomobile bind -target=android -androidapi 24 -o aerie.aar ./mobile
+//	gomobile bind -target=android -androidapi 21 -o aerie.aar ./mobile
 //
 // The app runs one node in-process from a foreground service. It passes the
 // configuration as a string, so nothing is read from or written to storage.
@@ -121,6 +121,18 @@ func Stats() string {
 		return ""
 	}
 	b, _ := json.Marshal(inst.n.Status())
+	return string(b)
+}
+
+// Overview returns the mesh as this node sees it, as JSON ("" when stopped).
+func Overview() string {
+	mu.Lock()
+	inst := current
+	mu.Unlock()
+	if inst == nil {
+		return ""
+	}
+	b, _ := json.Marshal(inst.n.Overview())
 	return string(b)
 }
 

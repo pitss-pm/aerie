@@ -63,7 +63,7 @@ func (n *Node) measure(ctx context.Context) {
 }
 
 func (n *Node) load() *mesh.Load {
-	l := &mesh.Load{Load: n.sys.Load(), MemUsed: n.store.Used(),
+	l := &mesh.Load{Load: n.sys.Load(), MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
 		Clients: n.Clients.Load(), Viewers: n.Viewers.Load()}
 	n.rates.mu.Lock()
 	defer n.rates.mu.Unlock()
