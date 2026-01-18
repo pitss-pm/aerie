@@ -161,6 +161,13 @@ of the config: the mesh secret, plus a memory floor if you want one. It gets
 the camera pool from any node already in the mesh. For Termux or
 `adb shell`, `make android` builds a static CLI.
 
+The app's screen shows the device's traffic per second, its video memory, and a
+moving wire map of the mesh with latency and hops. It needs Android 5.0 or
+later. It asks to be excused from battery optimisation, points to the maker's
+background settings, and starts again after a reboot if it was running. A phone
+has no ffmpeg, so it detects no motion and takes cameras that want it only when
+no other node can.
+
 ## Testing
 
 ```bash
