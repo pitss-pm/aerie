@@ -73,7 +73,7 @@ pool: {cameras: {yard: {url: "rtsp://x/1"}, door: {url: "rtsp://x/2"}}}`))
 	if y.HotWindow.D() != time.Minute || y.MaxPending != 64<<20 || d.HotWindow.D() != 20*time.Second || len(c.Pool.Cameras) != 2 || c.Pool.Storage.MinFileSize != 4<<20 {
 		t.Fatalf("%+v %+v %+v", y, d, c.Pool.Storage)
 	}
-	if ValidFiles(64<<20, Duration(time.Minute)) == nil || ValidFiles(0, Duration(time.Hour)) == nil {
+	if ValidFiles(512<<20, Duration(time.Minute)) == nil || ValidFiles(0, Duration(2*time.Hour)) == nil {
 		t.Error("accepted bad file settings")
 	}
 }

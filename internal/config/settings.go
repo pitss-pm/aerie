@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -182,7 +183,7 @@ func (s Settings) Apply(c *Config) {
 // Apply sets all cameras of p.
 func (r RecordingSetting) Apply(p *PoolConfig) {
 	for name, cam := range p.Cameras {
-		cam.Segment.Duration, cam.Segment.MaxDuration = r.Segment, 3*r.Segment
+		cam.Segment.Duration, cam.Segment.MaxDuration = r.Segment, min(3*r.Segment, r.Segment+Duration(time.Minute))
 		cam.Buffer.HotWindow = r.HotWindow
 		p.Cameras[name] = cam
 	}

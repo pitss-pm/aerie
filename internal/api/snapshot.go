@@ -93,7 +93,7 @@ func newestStill(ctx context.Context, ffmpeg string, ring *buffer.Ring) ([]byte,
 			continue
 		}
 		tries++
-		if jpeg, _ := lastKeyframe(ctx, ffmpeg, seg.Reader()); len(jpeg) > 0 {
+		if jpeg, _ := lastKeyframe(ctx, ffmpeg, seg.Tail()); len(jpeg) > 0 {
 			return jpeg, nil
 		}
 	}

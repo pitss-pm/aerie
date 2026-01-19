@@ -186,9 +186,8 @@ func (t *Tracker) Run(ctx context.Context, cfg config.MotionConfig, d *Detector,
 		var cur buffer.Cursor
 		var start time.Time
 		for ok := false; !ok; {
-			if l := ring.Segments(); len(l) > 0 {
-				s := l[len(l)-1]
-				cur, start, ok = buffer.Cursor{Seq: s.Seq}, s.Start, s.Keyframe && !s.Start.Before(since)
+			if c, at, found := ring.LiveStartAt(); found {
+				cur, start, ok = c, at, !at.Before(since)
 			}
 			if !ok {
 				select {

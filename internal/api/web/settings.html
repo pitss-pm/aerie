@@ -35,6 +35,7 @@ button.main { background:var(--accent); }
 #usage,#mem-usage { margin-top:4px; }
 .scroll { overflow-x:auto; max-width:40rem; } table { width:100%; border-collapse:collapse; margin:10px 0; } th { text-align:left; color:var(--dim); font-weight:500; } th,td { padding:8px 8px 8px 0; border-top:1px solid var(--line); } tr th { border-top:0; } td input[type=number] { width:88px; }
 .effect { border-left:3px solid var(--edge); padding-left:12px; max-width:36rem; } .effect.deletes { border-color:var(--bad); }
+.why { margin-top:4px; opacity:.8; } #together { margin:8px 0 14px; } #together p { color:var(--dim); font-size:13px; margin-top:4px; }
 .message { min-height:21px; margin:8px 0; }
 dialog { margin:auto; max-width:440px; background:var(--panel); color:var(--text); border:1px solid var(--edge); border-radius:8px; padding:22px; } dialog::backdrop { background:#000a; }
 dialog p { margin:10px 0; } .actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
@@ -53,6 +54,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
   <nav><a href="?tab=cameras">Cameras</a><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
   <div class="panel">
   <p id="loading" class="dim" role="status">Loading…</p>
+  <div id="together" class="effect" aria-live="polite" hidden></div>
   <p id="volatile" class="dim" hidden>Changes here last until the next restart. Set node.settings_file to keep them.</p>
 
   <form id="backend" data-tab="storage" hidden novalidate>
@@ -60,7 +62,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
       <h2>Where recordings are stored</h2>
       <div class="bar"><div id="used"></div></div>
       <p id="usage"></p><p id="span" class="dim"></p>
-      <div class="row text"><label for="kind">Storage</label><select id="kind"></select></div>
+      <div class="row text"><label for="kind">Storage<span class="dim">Where recordings go.</span><span class="dim why">Only Google Drive, S3 and a disk can be played back and cleaned up by Aerie. Recordings stay where they are when you switch.</span></label><select id="kind"></select></div>
       <div id="fields"></div>
       <p id="kind-note" class="dim"></p>
       <p class="message" role="status"></p>
@@ -71,8 +73,8 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
   <form id="files" data-tab="storage" hidden novalidate>
     <section>
       <h2>File size</h2>
-      <div class="row"><label for="min-size">Smallest file to upload<span class="dim">Short recordings are joined until they reach this. Empty uploads each one by itself</span></label><span class="field"><input id="min-size" type="number" min="1" max="32" step="1" inputmode="numeric"> MB</span></div>
-      <div class="row"><label for="max-wait">But wait at most<span class="dim">Video still in memory is lost if the server crashes or loses power</span></label><span class="field"><input id="max-wait" type="number" min="30" max="600" step="30" inputmode="numeric"> seconds</span></div>
+      <div class="row"><label for="min-size">Smallest file to upload<span class="dim">A camera&rsquo;s short recordings are joined until they reach this. Empty uploads each one by itself. Up to 256 MB.</span><span class="dim why">Larger means fewer files, but video reaches storage later, stays only in memory longer, and takes longer to start playing. Each camera holds up to this much memory while its file fills.</span></label><span class="field"><input id="min-size" type="number" min="1" max="256" step="1" inputmode="numeric"> MB</span></div>
+      <div class="row"><label for="max-wait">But wait at most<span class="dim">Upload what there is after this long, even if the file is still small. 5 to 3600 seconds.</span><span class="dim why">This is the most video a crash or power cut can lose. A shorter wait wins over the smallest size for slow cameras.</span></label><span class="field"><input id="max-wait" type="number" min="5" max="3600" step="1" inputmode="numeric"> seconds</span></div>
       <p id="files-effect" class="dim" aria-live="polite"></p>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
@@ -82,11 +84,11 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
   <form id="form" data-tab="storage" hidden novalidate>
     <h2>How long video is kept</h2>
     <section>
-      <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Oldest first. Deleted video cannot be recovered.</span></label><input id="enabled" type="checkbox"></div>
-      <div class="row"><label for="days">Keep video for<span class="dim">Empty for no age limit</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
-      <div class="row"><label for="quiet">Keep video without motion for<span class="dim">Empty to keep it as long as the rest</span></label><span class="field"><input id="quiet" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
-      <div class="row"><label for="max">Use at most<span class="dim">Total for all cameras. Empty for no limit</span></label><span class="field"><input id="max" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
-      <div class="row" id="free-row"><label for="free">Always leave free<span class="dim">On the whole disk or account, including other files. Empty to ignore</span></label><span class="field"><input id="free" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+      <div class="row"><label for="enabled">Delete old video automatically<span class="dim">Removes old video by itself, oldest first. Deleted video cannot be recovered.</span><span class="dim why">While off, nothing is ever removed and the limits below only show what they would do. Storage keeps filling until uploads fail.</span></label><input id="enabled" type="checkbox"></div>
+      <div class="row"><label for="days">Keep video for<span class="dim">Video older than this is deleted. Empty for no age limit.</span><span class="dim why">Space needed is about the daily amount times this number. A size or free space limit can delete video earlier.</span></label><span class="field"><input id="days" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="quiet">Keep video without motion for<span class="dim">Video in which nothing moved goes sooner. Empty to keep it as long as the rest.</span><span class="dim why">Saves the most space on quiet cameras. Needs motion detection; video that was not checked is kept.</span></label><span class="field"><input id="quiet" type="number" min="1" step="1" inputmode="numeric"> days</span></div>
+      <div class="row"><label for="max">Use at most<span class="dim">A cap on all recordings together. Empty for no limit.</span><span class="dim why">When it is reached the oldest video goes, even if it is younger than the days above. The last hour is always kept.</span></label><span class="field"><input id="max" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
+      <div class="row" id="free-row"><label for="free">Always leave free<span class="dim">Space to leave in the whole disk or account, including other files.</span><span class="dim why">Works like the size limit, but follows what everything else there uses.</span></label><span class="field"><input id="free" type="number" min="1" step="1" inputmode="numeric"> GB</span></div>
     </section>
     <section>
       <h2>Different periods for some cameras</h2>
@@ -104,10 +106,10 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
       <h2>Memory for video</h2>
       <div class="bar"><div id="mem-used"></div></div>
       <p id="mem-usage"></p><p id="mem-need" class="dim"></p>
-      <div class="row"><label for="mem-min">Always allow<span class="dim">Used even when the system is short of memory</span></label><span class="field"><input id="mem-min" type="number" min="32" step="1"> MB</span></div>
-      <div class="row"><label for="mem-max">Never more than<span class="dim">Empty for no limit</span></label><span class="field"><input id="mem-max" type="number" min="32" step="1"> MB</span></div>
-      <div class="row"><label for="mem-percent">Share of free memory<span class="dim">In between, use at most this much of what is free</span></label><span class="field"><input id="mem-percent" type="number" min="1" max="95" step="1"> %</span></div>
-      <div class="row"><label for="mem-chunk">Chunk size<span class="dim">Recordings grow in these steps. Smaller wastes less memory, larger takes less work</span></label><select id="mem-chunk"></select></div>
+      <div class="row"><label for="mem-min">Always allow<span class="dim">Video may always use this much.</span><span class="dim why">If the system is short of memory, Aerie still takes this, and reports memory pressure.</span></label><span class="field"><input id="mem-min" type="number" min="16" step="1"> MB</span></div>
+      <div class="row"><label for="mem-max">Never more than<span class="dim">The most video may use. Empty for no limit.</span><span class="dim why">It decides how far back instant playback reaches, and how long an outage of the storage is survived. It cannot go past the container&rsquo;s limit.</span></label><span class="field"><input id="mem-max" type="number" min="32" step="1"> MB</span></div>
+      <div class="row"><label for="mem-percent">Share of free memory<span class="dim">Between the two limits above, take at most this share of the memory that is free.</span><span class="dim why">Higher keeps more video but leaves less for other programs on the server.</span></label><span class="field"><input id="mem-percent" type="number" min="1" max="95" step="1"> %</span></div>
+      <div class="row"><label for="mem-chunk">Chunk size<span class="dim">Memory is set aside in steps of this size as video arrives.</span><span class="dim why">Each camera can waste up to one step. Larger steps mean slightly less work, smaller ones waste less; it makes little difference below 4 MB.</span></label><select id="mem-chunk"></select></div>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
     </section>
@@ -116,8 +118,8 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
     <section>
       <h2>Recordings</h2>
       <p id="mixed" class="dim" hidden>Cameras have different settings now. Saving gives all of them these.</p>
-      <div class="row"><label for="segment">Length of one recording<span class="dim">2 to 60, so that live view stays quick. For fewer, larger files use File size under Storage</span></label><span class="field"><input id="segment" type="number" min="2" max="60" step="1"> seconds</span></div>
-      <div class="row"><label for="hot">Keep in memory for<span class="dim">Instant playback of the latest video, up to 86400 (24 hours)</span></label><span class="field"><input id="hot" type="number" min="5" max="86400" step="1"> seconds</span></div>
+      <div class="row"><label for="segment">Length of one recording<span class="dim">How long one recording is before the next starts. 2 to 600 seconds.</span><span class="dim why">Longer means fewer files, but video reaches storage later, a crash loses more, motion is marked more coarsely and playback from storage starts later.</span></label><span class="field"><input id="segment" type="number" min="2" max="600" step="1"> seconds</span></div>
+      <div class="row"><label for="hot">Keep in memory for<span class="dim">How long uploaded video stays in memory for instant playback. 1 to 604800 seconds (7 days).</span><span class="dim why">Needs memory: data rate times this. If memory runs out, this shrinks first, before anything not yet uploaded is lost.</span></label><span class="field"><input id="hot" type="number" min="1" max="604800" step="1"> seconds</span></div>
       <p class="dim">Cameras reconnect when you save this, which takes a few seconds.</p>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
@@ -127,7 +129,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
   <form id="percamera" data-tab="memory" hidden novalidate>
     <section>
       <h2>Memory for each camera</h2>
-      <p class="dim">Keep is how long uploaded video stays for instant playback. Limit is the most that is held while storage cannot be reached; older video is then lost. Empty shares all the memory.</p>
+      <p class="dim">Keep is how long this camera&rsquo;s uploaded video stays for instant playback; it replaces the value above. Limit is the most that is held while storage cannot be reached: beyond it the oldest is lost, so set it only to stop one camera from crowding out the others. At least 1 MB and twice the smallest file.</p>
       <div class="scroll"><table><thead><tr><th>Camera</th><th>In use now</th><th>Keep (seconds)</th><th>Limit (MB)</th></tr></thead><tbody id="camera-rows"></tbody></table></div>
       <p class="dim">A camera whose values change reconnects.</p>
       <p class="message" role="status"></p>
@@ -314,11 +316,12 @@ function drawSettings(s) {
   $("mem-used").style.width = Math.min(100, y.used / Math.max(y.budget, 1) * 100) + "%";
   $("mem-usage").textContent = `${Math.round(y.used / MB)} MB of ${Math.round(y.budget / MB)} MB in use` + (y.total ? ` · ${(y.total / 1024 / MB).toFixed(1)} GB in the system, ${(y.available / 1024 / MB).toFixed(1)} GB free` : "");
   $("mem-min").value = Math.round(m.min / MB); $("mem-max").value = m.max ? Math.round(m.max / MB) : ""; $("mem-percent").value = m.percent;
-  const sizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+  const sizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
   if (!sizes.includes(m.chunk / 1024)) sizes.push(m.chunk / 1024);
   $("mem-chunk").replaceChildren(...sizes.sort((a, b) => a - b).map(k => new Option(k >= 1024 ? k / 1024 + " MB" : k + " KB", k * 1024, false, k * 1024 === m.chunk)));
   $("segment").value = Math.round(s.recording.segment); $("hot").value = Math.round(s.recording.hot_window); $("mixed").hidden = !s.recording_mixed;
   need();
+  queueMicrotask(together);
   $("min-size").value = s.files.min_size ? Math.round(s.files.min_size / MB) : ""; $("max-wait").value = Math.round(s.files.max_wait);
   filesEffect();
   drawCameras(s);
@@ -330,7 +333,7 @@ function filesEffect() {
   const min = +$("min-size").value * MB, wait = +$("max-wait").value, n = settings.cameras.length, rate = settings.system.rate / Math.max(n, 1);
   const say = text => { $("files-effect").textContent = text; };
   if (!min) return say(`Each recording of ${Math.round(settings.recording.segment)} seconds is one file.`);
-  if (min > 32 * MB) return say("At most 32 MB: a file is read whole before it plays, and each camera holds one in memory while it fills.");
+  if (min > 256 * MB) return say("At most 256 MB: a file is read whole before it plays, and each camera holds one in memory while it fills.");
   if (!rate) return say("");
   const secs = Math.max(settings.recording.segment, min / rate);
   say(secs > wait ? `A camera of average rate has only about ${size(rate * wait)} after ${Math.round(wait)} seconds, so the wait ends its files before they reach this size. Raising the size changes nothing for such cameras.`
@@ -362,6 +365,31 @@ $("percamera").addEventListener("submit", e => {
   if (!changed.length) { tell(e.target, "Nothing changed."); return; }
   send(e.target, "cameras", changed, "Saved.");
 });
+
+// What the settings add up to, at the rate the cameras send now.
+function together() {
+  const box = $("together");
+  if (!settings || tab === "cameras") { box.hidden = true; return; }
+  const n = Math.max(settings.cameras.length, 1), rate = settings.system.rate, each = rate / n;
+  const seg = +$("segment").value || settings.recording.segment, hot = +$("hot").value || settings.recording.hot_window;
+  const min = (+$("min-size").value || 0) * MB, wait = +$("max-wait").value || settings.files.max_wait;
+  const span = min && each ? Math.max(seg, Math.min(wait, min / each)) : seg;
+  const ago = t => t < 120 ? Math.round(t) + " seconds" : t < 7200 ? Math.round(t / 60) + " minutes" : (t / 3600).toFixed(1) + " hours";
+  const lines = !rate ? ["Waiting for camera data to estimate."] : [
+    `${n} cameras send ${(rate / 1e6).toFixed(2)} MB a second, about ${size(rate * 86400)} a day.`,
+    `Video reaches storage about ${ago(span)} after it was recorded, in files of about ${size(each * span)}: roughly ${Math.round(n * 86400 / span).toLocaleString()} files a day. A crash can lose up to ${ago(span)}.`,
+    `Keeping ${ago(hot)} for instant playback needs about ${size(rate * (hot + span))} of the ${size(settings.system.budget)} available.`,
+    `If storage cannot be reached, video is held for about ${ago(settings.system.budget / rate)} before the oldest is lost.`,
+  ];
+  if (!rate && !together.waiting) together.waiting = setTimeout(async () => {
+    together.waiting = 0;
+    // Rates are measured a few seconds after the start. Only they are taken, so that nothing typed is lost.
+    try { settings.system = (await request("/api/aerie/settings", "GET")).system; together(); } catch {}
+  }, 4000);
+  box.replaceChildren(Object.assign(document.createElement("strong"), { textContent: "What these settings add up to" }), ...lines.map(t => Object.assign(document.createElement("p"), { textContent: t })));
+  box.hidden = false;
+}
+document.addEventListener("input", together);
 
 function need() {
   const secs = +$("hot").value + +$("segment").value, rate = settings.system.rate;

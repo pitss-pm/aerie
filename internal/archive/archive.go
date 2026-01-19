@@ -24,9 +24,9 @@ const (
 	unknownLength = 10 * time.Second
 	longest       = 60 * time.Second
 	// reach is how far back a recording that overlaps a time may start.
-	reach        = 15 * time.Minute
+	reach        = 2 * time.Hour
 	cacheBytes   = 64 << 20
-	maxRecording = 64 << 20
+	maxRecording = 512 << 20
 )
 
 // ErrGone means the recording is neither in memory nor in storage.

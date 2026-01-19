@@ -340,7 +340,7 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	if it.analysed {
 		meta["Motion"] = strconv.Itoa(it.motion)
 	}
-	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D())
+	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D()+time.Duration(info.Size/(256<<10))*time.Second) // more for large files
 	var ref string
 	var err error
 	if lib, ok := sink.(Library); ok {

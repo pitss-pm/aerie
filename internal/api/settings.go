@@ -185,7 +185,7 @@ func (a *nvrAPI) putCameras(w http.ResponseWriter, r *http.Request) {
 	}
 	set := map[string]config.CameraSetting{}
 	for _, c := range f {
-		if !(c.HotWindow >= 0 && c.HotWindow <= 86400) || c.MaxPending < 0 {
+		if !(c.HotWindow >= 0 && c.HotWindow <= 604800) || c.MaxPending < 0 {
 			fail(w, http.StatusBadRequest, "Invalid value.")
 			return
 		}
@@ -291,7 +291,7 @@ func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
 		return
 	}
-	if !(f.Segment >= 0 && f.Segment <= 3600) || !(f.HotWindow >= 0 && f.HotWindow <= 86400) {
+	if !(f.Segment >= 0 && f.Segment <= 3600) || !(f.HotWindow >= 0 && f.HotWindow <= 604800) {
 		fail(w, http.StatusBadRequest, "Invalid length.")
 		return
 	}

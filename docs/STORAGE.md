@@ -112,14 +112,14 @@ the storage in use.
 ```yaml
 storage:
   min_file_size: 8MiB   # 0 (default): each segment is its own file
-  max_file_wait: 5m     # upload what there is after this long (30s to 10m)
+  max_file_wait: 5m     # upload what there is after this long (5s to 1h)
 ```
 
 A camera's segments are joined into one file once they reach `min_file_size`,
 which leaves fewer files in storage. Live view and motion detection are not
 delayed, but video that waits is only in memory, so a crash loses it, and
 playback from storage starts later for it. Settings > Storage has both values.
-At most 32 MiB.
+At most 256 MiB.
 
 ## Playback and deleting old video
 

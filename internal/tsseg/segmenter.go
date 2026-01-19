@@ -11,6 +11,17 @@ import (
 // PacketSize is the MPEG-TS packet size.
 const PacketSize = 188
 
+const (
+	// markEvery is how often a place to start from is noted in a segment.
+	markEvery = 5 * time.Second
+	// maxBytes ends a segment whatever its length, so that a long one of a
+	// fast camera can still be read back whole.
+	maxBytes = 256 << 20
+)
+
+// marker is a Sink that remembers places where playback can start.
+type marker interface{ Mark(t time.Time) }
+
 // Sink receives the segmented stream.
 type Sink interface {
 	// Cut starts a new segment at t.
@@ -37,6 +48,8 @@ type Segmenter struct {
 	started   bool
 	firstSeen time.Time
 	segStart  time.Time
+	lastMark  time.Time
+	segBytes  int64
 	forceCut  bool
 	packets   int64
 	keyframes int64
@@ -170,25 +183,37 @@ func (s *Segmenter) handle(pkt []byte) {
 
 	elapsed := now.Sub(s.segStart)
 	switch {
-	case keyframe && elapsed >= s.dur:
+	case keyframe && (elapsed >= s.dur || s.segBytes >= maxBytes):
 		s.startSegment(now, true, isTable)
-	case elapsed >= s.maxDur:
+	case keyframe && now.Sub(s.lastMark) >= markEvery && s.pmt != nil:
+		if m, ok := s.sink.(marker); ok {
+			// Repeat the tables, so what follows plays on its own.
+			m.Mark(now)
+			s.lastMark = now
+			s.writeTables()
+		}
+	case elapsed >= s.maxDur || s.segBytes >= maxBytes+maxBytes/8:
 		s.forceCut = true
 	}
 	if s.forceCut && (frameStart || (s.videoPID < 0 && pusi && !isTable)) {
 		s.forceCut = false
 		s.startSegment(now, keyframe, isTable)
 	}
+	s.segBytes += PacketSize
 	s.sink.Write(pkt)
 }
 
 func (s *Segmenter) startSegment(now time.Time, keyframe, isTable bool) {
 	s.started = true
-	s.segStart = now
+	s.segStart, s.lastMark, s.segBytes = now, now, 0
 	s.sink.Cut(now, keyframe)
 	if isTable {
 		return
 	}
+	s.writeTables()
+}
+
+func (s *Segmenter) writeTables() {
 	for _, p := range s.pat {
 		s.sink.Write(p)
 	}

@@ -311,11 +311,11 @@ func (s *StorageConfig) DropSecrets(old StorageConfig) {
 
 // ValidFiles checks min_file_size and max_file_wait.
 func ValidFiles(smallest ByteSize, wait Duration) error {
-	if smallest < 0 || smallest > 32<<20 {
-		return errors.New("min_file_size must be at most 32MiB")
+	if smallest < 0 || smallest > 256<<20 {
+		return errors.New("min_file_size must be at most 256MiB")
 	}
-	if w := wait.D(); w < 30*time.Second || w > 10*time.Minute {
-		return errors.New("max_file_wait must be 30s to 10m")
+	if w := wait.D(); w < 5*time.Second || w > time.Hour {
+		return errors.New("max_file_wait must be 5s to 1h")
 	}
 	return nil
 }

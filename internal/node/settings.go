@@ -107,14 +107,14 @@ func (n *Node) SetStorage(ctx context.Context, st config.StorageConfig) error {
 func (n *Node) SetMemory(m config.MemorySettings) error {
 	const mib = 1 << 20
 	switch {
-	case m.Min < 32*mib:
-		return bad("The guaranteed memory must be at least 32 MB.")
+	case m.Min < 16*mib:
+		return bad("The guaranteed memory must be at least 16 MB.")
 	case m.Max != 0 && m.Max < m.Min:
 		return bad("The most memory must not be less than the guaranteed memory.")
 	case !(m.MaxPercent >= 1 && m.MaxPercent <= 95):
 		return bad("The share of free memory must be 1 to 95 percent.")
-	case m.Chunk < 4<<10 || m.Chunk > 4*mib:
-		return bad("The chunk size must be 4 KB to 4 MB.")
+	case m.Chunk < 4<<10 || m.Chunk > 64*mib:
+		return bad("The chunk size must be 4 KB to 64 MB.")
 	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
@@ -129,11 +129,11 @@ func (n *Node) SetMemory(m config.MemorySettings) error {
 
 // SetRecording changes how all cameras are cut and held. They reconnect.
 func (n *Node) SetRecording(r config.RecordingSetting) error {
-	if d := r.Segment.D(); d < 2*time.Second || d > time.Minute {
-		return bad("Recordings must be 2 to 60 seconds long, so that live view stays quick. For larger files, set the smallest file to upload under Storage.")
+	if d := r.Segment.D(); d < 2*time.Second || d > 10*time.Minute {
+		return bad("Recordings must be 2 seconds to 10 minutes long.")
 	}
-	if d := r.HotWindow.D(); d < 5*time.Second || d > 24*time.Hour {
-		return bad("Video must stay in memory for 5 seconds to 24 hours.")
+	if d := r.HotWindow.D(); d < time.Second || d > 7*24*time.Hour {
+		return bad("Video must stay in memory for 1 second to 7 days.")
 	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
@@ -159,18 +159,18 @@ func (n *Node) SetRecording(r config.RecordingSetting) error {
 
 // SetFiles changes how large uploaded files are.
 func (n *Node) SetFiles(f config.FileSetting) error {
-	if f.MinSize < 0 || f.MinSize > 32<<20 {
-		return bad("The smallest file must be at most 32 MB.")
+	if f.MinSize < 0 || f.MinSize > 256<<20 {
+		return bad("The smallest file must be at most 256 MB.")
 	}
 	if err := config.ValidFiles(f.MinSize, f.MaxWait); err != nil {
-		return bad("The longest wait must be 30 seconds to 10 minutes.")
+		return bad("The longest wait must be 5 seconds to 1 hour.")
 	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
 	cur := n.Pool()
 	// Video that waits to fill a file is held in memory.
-	if need, budget := int64(f.MinSize)*int64(len(cur.Cameras)), n.gov.Budget(); need > budget/2 {
-		return bad("%d cameras would hold up to %s while their files fill, more than half of the %s for video. Choose a smaller size or allow more memory.",
+	if need, budget := int64(f.MinSize)*int64(len(cur.Cameras)), n.gov.Budget(); need > budget*3/4 {
+		return bad("%d cameras would hold up to %s while their files fill, more than three quarters of the %s for video. Choose a smaller size or allow more memory.",
 			len(cur.Cameras), config.FormatBytes(need), config.FormatBytes(budget))
 	}
 	for name, c := range cur.Cameras {
@@ -194,13 +194,13 @@ func (n *Node) SetCameras(set map[string]config.CameraSetting) error {
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
 	cur := n.Pool()
-	smallest := max(2*cur.Storage.MinFileSize, 8<<20)
+	smallest := max(2*cur.Storage.MinFileSize, 1<<20)
 	for name, c := range set {
 		if _, ok := cur.Cameras[name]; !ok {
 			return bad("There is no camera %q.", name)
 		}
-		if d := c.HotWindow.D(); d < 5*time.Second || d > 24*time.Hour {
-			return bad("%s: video must stay in memory for 5 seconds to 24 hours.", name)
+		if d := c.HotWindow.D(); d < time.Second || d > 7*24*time.Hour {
+			return bad("%s: video must stay in memory for 1 second to 7 days.", name)
 		}
 		if c.MaxPending != 0 && c.MaxPending < smallest {
 			return bad("%s: the limit while waiting to upload must be empty or at least %s.", name, config.FormatBytes(int64(smallest)))

@@ -39,7 +39,7 @@ func init() { chunkSize.Store(64 << 10) }
 
 // SetChunkSize changes how much memory open segments grow by: small steps
 // waste less, large ones cost less work. It applies to new memory.
-func SetChunkSize(n int) { chunkSize.Store(int64(min(max(n, 4<<10), 4<<20))) }
+func SetChunkSize(n int) { chunkSize.Store(int64(min(max(n, 4<<10), 64<<20))) }
 
 // Segment is a piece of one camera's stream, starting at a keyframe when
 // the stream allows it. Its bytes are a complete MPEG-TS file.
@@ -51,6 +51,8 @@ type Segment struct {
 
 	ring *Ring
 	// Guarded by ring.mu.
+	mark     int64 // the newest place to start decoding, 0 = the start
+	markAt   time.Time
 	end      time.Time
 	chunks   [][]byte
 	size     int64
@@ -105,6 +107,14 @@ func (s *Segment) Priority() int { return s.ring.Priority() }
 func (s *Segment) Reader() io.Reader {
 	s.ring.mu.Lock()
 	chunks := append([][]byte(nil), s.chunks...)
+	s.ring.mu.Unlock()
+	return &chunkReader{chunks: chunks}
+}
+
+// Tail reads from the newest place that can be decoded on its own.
+func (s *Segment) Tail() io.Reader {
+	s.ring.mu.Lock()
+	chunks := sliceFrom(s.chunks, s.mark)
 	s.ring.mu.Unlock()
 	return &chunkReader{chunks: chunks}
 }
