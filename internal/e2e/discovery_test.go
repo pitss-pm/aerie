@@ -169,3 +169,49 @@ pool:
 		t.Fatal("came back after a restart")
 	}
 }
+
+// TestCameraMoves follows a camera to a new address when its old one is silent,
+// as happens when it joins a phone's hotspot.
+func TestCameraMoves(t *testing.T) {
+	if testing.Short() {
+		t.Skip("end-to-end test")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := devlab.StartRTSP("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p := devlab.TestCamera(ctx, s.URL("live"), "libx264")
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); p.Wait() }()
+	waitFor(t, 15*time.Second, "test camera", func() bool { return s.Ready("live") })
+
+	found := strings.TrimSuffix(strings.TrimPrefix(s.URL("live"), "rtsp://"), "/live")
+	// Where it was: the same port on an address where nothing answers.
+	_, port, _ := net.SplitHostPort(found)
+	old := net.JoinHostPort("127.0.0.77", port)
+	cfg, err := config.Parse([]byte(fmt.Sprintf(`node: {id: phone}
+memory: {min: 32MiB, max: 64MiB}
+pool:
+  cameras:
+    yard: {url: "rtsp://%s/live"}`, old)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := node.New(cfg, logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.SetCandidates(func() []string { return []string{found} })
+	n.Discover(ctx) // automatic adding is off, but a known camera is followed
+	cams := n.Pool().Cameras
+	if len(cams) != 1 || cams["yard"].URL != "rtsp://"+found+"/live" {
+		t.Fatalf("%+v %+v", cams, n.Discovery())
+	}
+}

@@ -202,6 +202,8 @@ function card(o, n) {
   row("", el("span", { className: "dim", textContent: [[streams.length, "camera"], [links, "device"], [l.clients || 0, "browser or app", "browsers or apps"], [l.viewers || 0, "live view"]].filter(x => x[0]).map(x => count(...x)).join(", ") }));
   row("Video in memory", `${size(l.mem_used || 0)} of ${size(n.mem_budget)}`, meter(Math.min(100, (l.mem_used || 0) / Math.max(n.mem_budget, 1) * 100), l.pressure));
   row("Memory pressure", el("span", { className: l.pressure ? "error" : "ok", textContent: l.pressure ? "⚠ Short of memory" : "✓ None" }));
+  row("Data since start", `↓ ${size(l.received || 0)} from cameras, ↑ ${size(l.sent || 0)} to storage`);
+  if (l.disk_total) row("Disk space", `${size(l.disk_free)} free of ${size(l.disk_total)}`);
   if (l.disk_read >= 0) row("Disk", `${rate(l.disk_read)} read, ${rate(l.disk_write)} written`);
   row(n.self ? "Running for" : "Seen for", time(n.up));
   if (o.mesh && !n.self) row("Last heard", n.seen < 1.5 ? "just now" : time(n.seen) + " ago");

@@ -1,8 +1,10 @@
 package node
 
 import (
+	"aerie/internal/upload"
 	"context"
 	"maps"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,9 @@ type rates struct {
 	mu      sync.Mutex
 	cameras map[string]int64
 	upload  int64
+	// received adds up across cameras that come and go.
+	received int64
+	seen     map[string]int64
 }
 
 // measure keeps the rates current. Uploads come in bursts, one recording at a
@@ -37,6 +42,19 @@ func (n *Node) measure(ctx context.Context) {
 			now.cameras[name] = r.ring.Status().BytesIn
 		}
 		n.mu.Unlock()
+		n.rates.mu.Lock()
+		if n.rates.seen == nil {
+			n.rates.seen = map[string]int64{}
+		}
+		for name, v := range now.cameras {
+			if was := n.rates.seen[name]; v >= was {
+				n.rates.received += v - was
+			} else {
+				n.rates.received += v
+			}
+			n.rates.seen[name] = v
+		}
+		n.rates.mu.Unlock()
 		if past = append(past, now); len(past) > window+1 {
 			past = past[1:]
 		}
@@ -63,11 +81,18 @@ func (n *Node) measure(ctx context.Context) {
 }
 
 func (n *Node) load() *mesh.Load {
-	l := &mesh.Load{Load: n.sys.Load(), MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
+	folder := "/"
+	if n.cfg.Node.PoolFile != "" {
+		folder = filepath.Dir(n.cfg.Node.PoolFile)
+	}
+	l := &mesh.Load{Load: n.sys.Load(), Sent: n.up.Stats().Bytes, MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
 		Clients: n.Clients.Load(), Viewers: n.Viewers.Load()}
 	n.rates.mu.Lock()
 	defer n.rates.mu.Unlock()
-	l.Cameras, l.Upload = maps.Clone(n.rates.cameras), n.rates.upload
+	l.Cameras, l.Upload, l.Received = maps.Clone(n.rates.cameras), n.rates.upload, n.rates.received
+	if total, free, err := upload.DiskSpace(folder); err == nil {
+		l.DiskTotal, l.DiskFree = total, free
+	}
 	for name := range l.Cameras {
 		if n.motion.Active(name) {
 			l.Motion = append(l.Motion, name)
@@ -88,6 +113,15 @@ type Overview struct {
 	Cameras     []OverviewCamera `json:"cameras"`
 	Storage     OverviewStorage  `json:"storage"`
 	PoolVersion int64            `json:"pool_version"`
+	Discovery   OverviewSearch   `json:"discovery"`
+}
+
+// OverviewSearch is the state of looking for cameras.
+type OverviewSearch struct {
+	Auto  bool      `json:"auto"`
+	Last  time.Time `json:"last,omitzero"`
+	Found int       `json:"found"` // seen but not added
+	Added int       `json:"added"`
 }
 
 // OverviewNode is one live node.
@@ -207,5 +241,7 @@ func (n *Node) Overview() Overview {
 	if o.Storage.Error == "" && strings.HasPrefix(st.Archive.LastError, "list recordings") {
 		o.Storage.Error = st.Archive.LastError
 	}
+	d := n.Discovery()
+	o.Discovery = OverviewSearch{Auto: d.Auto, Last: d.Last, Found: len(d.Found), Added: len(d.Added)}
 	return o
 }

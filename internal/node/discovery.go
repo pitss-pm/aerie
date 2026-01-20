@@ -22,6 +22,8 @@ type discovery struct {
 	found []discover.Found
 	last  time.Time
 	wake  chan struct{}
+	// networks are those the system told us about (Android).
+	networks []string
 	// candidates replaces the network scan (tests).
 	candidates func() []string
 }
@@ -40,6 +42,13 @@ type AddedCamera struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Like    string `json:"like"`
+}
+
+// SetNetworks names the networks this device is on, where Go cannot ask.
+func (n *Node) SetNetworks(cidrs []string) {
+	n.disco.mu.Lock()
+	defer n.disco.mu.Unlock()
+	n.disco.networks = cidrs
 }
 
 // SetCandidates replaces the network scan (tests). Call before Run.
@@ -121,11 +130,26 @@ func (n *Node) discoverLoop(ctx context.Context) {
 		case <-time.After(delay):
 		}
 		delay = n.cfg.Discovery.Interval.D()
+		// A camera that is gone may only have a new address: look sooner.
+		if n.silentCamera() {
+			delay = min(delay, 30*time.Second)
+		}
 		leads := n.mesh == nil || n.retention().Leader
 		if asked || n.autoDiscovery() && leads {
 			n.Discover(ctx)
 		}
 	}
+}
+
+func (n *Node) silentCamera() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, r := range n.running {
+		if !r.streaming() {
+			return true
+		}
+	}
+	return false
 }
 
 // Discover scans once. With automatic discovery on, what is found is added.
@@ -145,7 +169,10 @@ func (n *Node) Discover(ctx context.Context) {
 	if f := n.disco.candidates; f != nil {
 		candidates = f()
 	} else {
-		candidates = discover.Candidates(known, n.cfg.Discovery.Networks)
+		n.disco.mu.Lock()
+		extra := slices.Concat(n.cfg.Discovery.Networks, n.disco.networks)
+		n.disco.mu.Unlock()
+		candidates = discover.Candidates(known, append(extra, discover.LocalNetworks()...))
 	}
 	began := time.Now()
 	found := discover.Scan(ctx, known, candidates)
@@ -170,8 +197,28 @@ func (n *Node) use(found []discover.Found, known []discover.Known) []discover.Fo
 			d.MACs[k.Name], changed = mac, true
 		}
 	}
+	// Cameras that do not answer at their address.
+	var silent []discover.Known
+	for _, k := range known {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if _, err := discover.Fingerprint(ctx, discover.Address(k.URL)); err != nil {
+			silent = append(silent, k)
+		}
+		cancel()
+	}
 	var rest []discover.Found
 	var add []discover.Found
+	move := func(name, address string) {
+		if a, ok := d.Added[name]; ok {
+			a.Address = address
+			d.Added[name] = a
+		} else {
+			d.Moved[name] = address
+		}
+		silent = slices.DeleteFunc(silent, func(k discover.Known) bool { return k.Name == name })
+		changed = true
+		n.log.Info("camera found at a new address", "camera", name, "address", address)
+	}
 	for _, f := range found {
 		if slices.Contains(d.Ignored, f.Address) || f.MAC != "" && slices.Contains(d.Ignored, f.MAC) {
 			continue
@@ -182,25 +229,22 @@ func (n *Node) use(found []discover.Found, known []discover.Known) []discover.Fo
 				moved = name
 			}
 		}
+		// Where the system does not tell MACs, a camera that went silent and a
+		// device that sends at the same path are taken to be the same one.
+		same := slices.IndexFunc(silent, func(k discover.Known) bool {
+			i := slices.IndexFunc(known, func(l discover.Known) bool { return l.Name == f.Like })
+			return i >= 0 && samePath(k.URL, known[i].URL) && (f.MAC == "" || d.MACs[k.Name] == "")
+		})
 		switch {
 		case f.Problem != "":
 			rest = append(rest, f)
 		case moved != "":
 			// The same device at another address, if the old one is silent.
-			i := slices.IndexFunc(known, func(k discover.Known) bool { return k.Name == moved })
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, err := discover.Fingerprint(ctx, discover.Address(known[i].URL))
-			cancel()
-			if err != nil {
-				if a, ok := d.Added[moved]; ok {
-					a.Address = f.Address
-					d.Added[moved] = a
-				} else {
-					d.Moved[moved] = f.Address
-				}
-				changed = true
-				n.log.Info("camera found at a new address", "camera", moved, "address", f.Address)
+			if slices.ContainsFunc(silent, func(k discover.Known) bool { return k.Name == moved }) {
+				move(moved, f.Address)
 			}
+		case same >= 0:
+			move(silent[same].Name, f.Address)
 		case auto:
 			add = append(add, f)
 		default:
@@ -215,6 +259,13 @@ func (n *Node) use(found []discover.Found, known []discover.Known) []discover.Fo
 		return append(rest, add...)
 	}
 	return rest
+}
+
+// samePath tells whether two camera URLs differ only in the device.
+func samePath(a, b string) bool {
+	x, ok1 := discover.WithAddress(a, "x:1")
+	y, ok2 := discover.WithAddress(b, "x:1")
+	return ok1 && ok2 && x == y
 }
 
 // newName follows how the cameras are named: cpplus_55 gives cpplus_80 for

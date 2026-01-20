@@ -3,16 +3,18 @@ package dev.aerie.node
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import android.provider.Settings
@@ -55,7 +57,7 @@ class AerieService : Service() {
             acquireLocks()
             val deviceId = "android-" + Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
             try {
-                Mobile.start(withDns(config), deviceId, object : Logger {
+                Mobile.start(withDns(config), deviceId, filesDir.path, object : Logger {
                     override fun log(level: String, line: String) {
                         when (level) {
                             "error" -> Log.e(TAG, line)
@@ -77,6 +79,7 @@ class AerieService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(refresh)
         runCatching { unregisterReceiver(batteryReceiver) }
         // Uploads what is still buffered, within node.shutdown_timeout.
         Thread { Mobile.stop() }.apply { start(); join(25_000) }
@@ -98,8 +101,7 @@ class AerieService : Service() {
     /** Go builds without cgo have no resolv.conf on Android; hand them the system DNS. */
     private fun withDns(config: String): String {
         if (Regex("(?m)^\\s*dns:").containsMatchIn(config)) return config
-        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        val dns = cm.getLinkProperties(cm.activeNetwork)?.dnsServers?.firstOrNull()?.hostAddress ?: return config
+        val dns = Stats.dns(this) ?: return config
         val block = Regex("(?m)^node:[ \\t]*$")
         return when {
             block.containsMatchIn(config) -> config.replaceFirst(block, "node:\n  dns: \"$dns\"")
@@ -108,22 +110,46 @@ class AerieService : Service() {
         }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val sampler by lazy { Stats.Sampler(this) }
+
+    // The notification carries the figures, refreshed every few seconds.
+    private val refresh = object : Runnable {
+        override fun run() {
+            sampler.followNetwork()
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(1, notification(sampler.read()))
+            handler.postDelayed(this, 5000)
+        }
+    }
+
+    private fun notification(stats: Stats?): Notification {
+        val lines = stats?.takeIf { it.overview != null }?.lines(this)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
+        b.setContentTitle("Aerie is recording cameras")
+            .setContentText(lines?.let { "${it[0]} · ↓ ${Ui.rate(stats.down)} ↑ ${Ui.rate(stats.up)}" } ?: "Starting…")
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+        if (lines != null) b.setStyle(Notification.BigTextStyle().bigText(lines.joinToString("\n")))
+        return b.build()
+    }
+
     private fun startForegroundNotification() {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Aerie node", NotificationManager.IMPORTANCE_LOW))
         }
-        val n: Notification = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this))
-            .setContentTitle("Aerie is recording cameras")
-            .setContentText("Video is kept in memory and uploaded to the cloud")
-            .setSmallIcon(android.R.drawable.presence_video_online)
-            .setOngoing(true)
-            .build()
+        val n = notification(null)
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(1, n)
         }
+        handler.removeCallbacks(refresh)
+        handler.postDelayed(refresh, 2000)
     }
 
     companion object {

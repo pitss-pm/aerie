@@ -82,9 +82,14 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 		handoff: map[string]time.Time{}, fetching: map[string]time.Time{}, stopping: map[string]chan struct{}{},
 	}
 	if cfg.Node.DNS != "" {
-		useDNS(cfg.Node.DNS)
+		SetDNS(cfg.Node.DNS)
 	}
 	pool := cfg.Pool
+	if kept, err := keptPool(cfg); err != nil {
+		log.Warn("the saved camera list cannot be read", "err", err)
+	} else if kept != nil {
+		pool = *kept
+	}
 	n.pool = &pool
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
 	if n.base.Type == "" {
@@ -512,6 +517,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	n.mu.Lock()
 	n.pool = p
 	n.mu.Unlock()
+	n.keep(p)
 	n.log.Info("pool updated", "version", p.Version, "cameras", len(p.CameraNames()))
 	select {
 	case n.poolCh <- struct{}{}:
@@ -601,13 +607,25 @@ func (n *Node) fetchPool(m mesh.Member) (*config.PoolConfig, error) {
 	return config.ParsePool(plain)
 }
 
-// useDNS points Go's resolver at server, for systems without resolv.conf.
-func useDNS(server string) {
+var (
+	dnsServer atomic.Value // string
+	dnsOnce   sync.Once
+)
+
+// SetDNS points Go's resolver at server, for systems without resolv.conf. A
+// phone calls it again when it changes networks.
+func SetDNS(server string) {
+	if server == "" {
+		return
+	}
 	if _, _, err := net.SplitHostPort(server); err != nil {
 		server = net.JoinHostPort(server, "53")
 	}
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, network, server)
-	}}
+	dnsServer.Store(server)
+	dnsOnce.Do(func() {
+		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, dnsServer.Load().(string))
+		}}
+	})
 }

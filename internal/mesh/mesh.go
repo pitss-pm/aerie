@@ -104,6 +104,13 @@ type Load struct {
 	// Pressure means the system is short of memory.
 	Pressure bool  `json:"pressure"`
 	Upload   int64 `json:"upload"` // sent to storage
+	// Received and Sent are what Aerie took from cameras and gave to storage
+	// since it started.
+	Received int64 `json:"received"`
+	Sent     int64 `json:"sent"`
+	// DiskTotal and DiskFree are the system's disk.
+	DiskTotal int64 `json:"disk_total"`
+	DiskFree  int64 `json:"disk_free"`
 	// Clients are open connections to the API and web UI, Viewers the live
 	// streams being watched.
 	Clients int64 `json:"clients"`
