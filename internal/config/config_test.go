@@ -112,3 +112,17 @@ func TestPoolHashAndNewer(t *testing.T) {
 		t.Fatalf("hash changed after a round trip: %v", err)
 	}
 }
+
+// A new node must not talk the others into its empty pool.
+func TestBlankPoolNeverWins(t *testing.T) {
+	blank, full := &PoolConfig{}, &PoolConfig{Cameras: map[string]CameraConfig{"yard": {URL: "rtsp://x/1"}}}
+	blank.ApplyDefaults()
+	full.ApplyDefaults()
+	if Newer(blank.Version, blank.Hash(), full.Version, full.Hash()) || !Newer(full.Version, full.Hash(), blank.Version, blank.Hash()) {
+		t.Error("a blank pool won the tie")
+	}
+	blank.Version = 1 // emptied on purpose
+	if !Newer(blank.Version, blank.Hash(), full.Version, full.Hash()) {
+		t.Error("a pool cannot be emptied")
+	}
+}

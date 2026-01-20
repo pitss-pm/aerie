@@ -8,7 +8,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "dev.aerie.node"
-        minSdk = 24
+        minSdk = 21
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -23,5 +23,4 @@ android {
 dependencies {
     // Built by `make android-aar` (gomobile bind) from ../mobile.
     implementation(files("libs/aerie.aar"))
-    implementation("androidx.core:core-ktx:1.15.0")
 }

@@ -236,8 +236,10 @@ mesh:
 		return true
 	})
 
-	// Every uploaded segment must play on its own from a keyframe.
+	// Every uploaded segment must play on its own from a keyframe. The first
+	// may be short: a node records until the one that should is ready.
 	for _, c := range []string{"cam0", "cam3"} {
+		checked, longest := 0, 0
 		for _, obj := range s3.Objects() {
 			if !strings.HasPrefix(obj.Key, c+"/") {
 				continue
@@ -251,10 +253,16 @@ mesh:
 			cmd.Stdin = bytes.NewReader(data)
 			out, err := cmd.Output()
 			frames := strings.Fields(string(out))
-			if err != nil || len(frames) < 10 || !strings.HasPrefix(frames[0], "1") {
+			if err != nil || len(frames) == 0 || !strings.HasPrefix(frames[0], "1") {
 				t.Errorf("%s: %d frames, first keyframe=%v, err=%v", obj.Key, len(frames), len(frames) > 0 && strings.HasPrefix(frames[0], "1"), err)
 			}
-			break
+			longest = max(longest, len(frames))
+			if checked++; checked == 3 {
+				break
+			}
+		}
+		if checked < 2 || longest < 10 {
+			t.Errorf("%s: %d segments checked, the longest has %d frames", c, checked, longest)
 		}
 	}
 

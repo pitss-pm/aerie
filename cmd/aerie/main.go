@@ -14,6 +14,7 @@ import (
 	"aerie/internal/api"
 	"aerie/internal/config"
 	"aerie/internal/node"
+	"aerie/internal/nvr"
 	"aerie/internal/source"
 )
 
@@ -52,6 +53,40 @@ func main() {
 		log.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
+	var nvrCfg *nvr.Config
+	if cfg.NVR.Config != "" {
+		b, err := os.ReadFile(cfg.NVR.Config)
+		if err == nil {
+			nvrCfg, err = nvr.Parse(b)
+		}
+		if err == nil && len(cfg.Pool.Cameras) == 0 {
+			cfg.Pool.Cameras = nvrCfg.Pool()
+			cfg.Pool.ApplyDefaults()
+			err = cfg.Validate()
+		}
+		if err == nil {
+			for name, c := range cfg.Pool.Cameras {
+				if !nvrCfg.Known(name) {
+					continue
+				}
+				if c.RetainDays == 0 {
+					c.RetainDays = nvrCfg.RetainDays(name)
+				}
+				if c.Motion.Enabled == nil {
+					c.Motion = nvrCfg.Motion(name)
+				}
+				cfg.Pool.Cameras[name] = c
+			}
+			err = cfg.Validate()
+		}
+		if err != nil {
+			log.Error("invalid nvr.config", "err", err)
+			os.Exit(1)
+		}
+	}
+	if err := cfg.LoadSettings(); err != nil {
+		log.Error("the saved settings cannot be used; going by the configuration", "err", err)
+	}
 	n, err := node.New(cfg, log)
 	if err != nil {
 		log.Error("cannot start", "err", err)
@@ -65,6 +100,9 @@ func main() {
 
 	if cfg.API.Listen != "" {
 		srv := api.New(n)
+		if nvrCfg != nil {
+			srv.EnableNVR(nvrCfg, cfg.NVR.UIDir, log)
+		}
 		go func() {
 			log.Info("api listening", "addr", cfg.API.Listen)
 			if err := srv.ListenAndServe(ctx, cfg.API.Listen); err != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"aerie/internal/config"
 )
@@ -195,5 +196,152 @@ func TestAzureKeepsSASOutOfErrors(t *testing.T) {
 	f.Close()
 	if err := put(t, s, testKey); err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("error: %v", err)
+	}
+}
+
+func TestGDriveLibrary(t *testing.T) {
+	var query, deleted string
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, _ string) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /drive/v3/files":
+			query = r.URL.Query().Get("q")
+			if r.URL.Query().Get("pageToken") == "" {
+				io.WriteString(w, `{"nextPageToken":"p2","files":[{"id":"a","size":"5","appProperties":{"Camera":"cam","Start":"2026-12-20T13:00:00Z","End":"2026-12-20T13:00:10Z"}},{"id":"foreign","size":"9"}]}`)
+			} else {
+				io.WriteString(w, `{"files":[{"id":"b","size":"6","appProperties":{"Camera":"cam","Start":"2026-12-20T12:00:00.5Z","End":"2026-12-20T12:00:10Z"}}]}`)
+			}
+		case "GET /drive/v3/files/a":
+			if r.URL.Query().Get("alt") != "media" || r.Header.Get("Authorization") != "Bearer at" {
+				t.Errorf("download request %s", r.URL)
+			}
+			io.WriteString(w, "video")
+		case "DELETE /drive/v3/files/a":
+			deleted = "a"
+			w.WriteHeader(http.StatusNoContent)
+		case "DELETE /drive/v3/files/gone":
+			w.WriteHeader(http.StatusNotFound)
+		case "GET /drive/v3/about":
+			io.WriteString(w, `{"storageQuota":{"limit":"100","usage":"40"}}`)
+		default:
+			return false
+		}
+		return true
+	})
+	var lib Library = func() Library { s := newGDrive(testCreds); s.api, s.auth.url = f.URL, f.URL+"/token"; return s }()
+	ctx := context.Background()
+	var got []Object
+	if err := lib.List(ctx, time.Time{}, func(o []Object) error { got = append(got, o...); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Ref != "a" || got[1].Ref != "b" || got[0].Size != 5 || got[0].End.Sub(got[0].Start) != 10*time.Second {
+		t.Fatalf("%+v", got)
+	}
+	if query != "mimeType = 'video/mp2t' and trashed = false" {
+		t.Fatalf("query for everything: %q", query)
+	}
+	lib.List(ctx, time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC), func([]Object) error { return nil })
+	if !strings.HasSuffix(query, " and createdTime > '2026-12-20T13:00:00Z'") {
+		t.Fatalf("query for news: %q", query)
+	}
+	body, err := lib.Open(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(body); string(b) != "video" {
+		t.Fatalf("body %q", b)
+	}
+	if err := lib.Delete(ctx, "a"); err != nil || deleted != "a" {
+		t.Fatal(err, deleted)
+	}
+	if err := lib.Delete(ctx, "gone"); err != nil {
+		t.Fatal("already deleted files are fine:", err)
+	}
+	if err := lib.Delete(ctx, ""); err == nil {
+		t.Fatal("deleted an empty id")
+	}
+	if total, used, err := lib.Quota(ctx); total != 100 || used != 40 || err != nil {
+		t.Fatal(total, used, err)
+	}
+}
+
+func TestParseKey(t *testing.T) {
+	at := time.Date(2026, 12, 20, 13, 4, 5, 678e6, time.UTC)
+	cam, start, ok := ParseKey("home/x", Key("home/x/", "front", "n_1", at, 7))
+	if !ok || cam != "front" || !start.Equal(at) {
+		t.Fatal(cam, start, ok)
+	}
+	for _, k := range []string{"front/2026/12/20/13/20261220T130405.678Z_n_7.ts", "home/x/front/photo.jpg",
+		"home/x/front/2026/12/20/13/holiday.ts", "home/x/front/2026/12/21/13/20261220T130405.678Z_n_7.ts"} {
+		if _, _, ok := ParseKey("home/x", k); ok {
+			t.Errorf("accepted %s", k)
+		}
+	}
+}
+
+func TestGDriveSettings(t *testing.T) {
+	var base, stored string
+	created, updated := 0, 0
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request, body string) bool {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /drive/v3/files":
+			if created == 0 {
+				io.WriteString(w, `{"files":[]}`)
+			} else {
+				io.WriteString(w, `{"files":[{"id":"s"}]}`)
+			}
+		case "POST /upload/drive/v3/files":
+			created++
+			if !strings.Contains(body, `"AerieKind":"settings"`) {
+				t.Errorf("metadata %s", body)
+			}
+			w.Header().Set("Location", base+"/session")
+		case "PUT /session":
+			stored = body
+			return false
+		case "PATCH /upload/drive/v3/files/s":
+			updated++
+			stored = body
+			return false
+		case "GET /drive/v3/files/s":
+			io.WriteString(w, stored)
+		default:
+			return false
+		}
+		return true
+	})
+	base = f.URL
+	s := newGDrive(testCreds)
+	s.api, s.auth.url = f.URL, f.URL+"/token"
+	ctx := context.Background()
+	if b, err := s.LoadSettings(ctx); b != nil || err != nil {
+		t.Fatal(string(b), err)
+	}
+	for _, v := range []string{"one", "two"} {
+		if err := s.SaveSettings(ctx, []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := s.LoadSettings(ctx); string(b) != v || err != nil {
+			t.Fatal(string(b), err)
+		}
+	}
+	if created != 1 || updated != 1 {
+		t.Fatalf("%d created, %d updated", created, updated)
+	}
+}
+
+func TestKeyMotion(t *testing.T) {
+	start := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	for _, node := range []string{"n", "my_m5"} {
+		k := Key("p", "yard", node, start, 7)
+		if _, ok := keyMotion(k); ok {
+			t.Errorf("%s: motion out of nowhere", k)
+		}
+		k = withMotion(k, 12)
+		if n, ok := keyMotion(k); !ok || n != 12 {
+			t.Errorf("%s: %d %v", k, n, ok)
+		}
+		if cam, at, ok := ParseKey("p", k); !ok || cam != "yard" || !at.Equal(start) {
+			t.Errorf("%s: %s %v %v", k, cam, at, ok)
+		}
 	}
 }

@@ -19,8 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -31,11 +33,18 @@ import (
 
 // Config is the whole configuration of one node.
 type Config struct {
-	Node   NodeConfig   `yaml:"node"`
-	Memory MemoryConfig `yaml:"memory"`
-	Mesh   MeshConfig   `yaml:"mesh"`
-	API    APIConfig    `yaml:"api"`
-	Pool   PoolConfig   `yaml:"pool"`
+	Node      NodeConfig      `yaml:"node"`
+	Memory    MemoryConfig    `yaml:"memory"`
+	Mesh      MeshConfig      `yaml:"mesh"`
+	API       APIConfig       `yaml:"api"`
+	NVR       NVRConfig       `yaml:"nvr"`
+	Discovery DiscoveryConfig `yaml:"discovery"`
+	Pool      PoolConfig      `yaml:"pool"`
+
+	// Saved is what came from node.settings_file, and FileStorage the
+	// storage before that was applied.
+	Saved       Settings      `yaml:"-"`
+	FileStorage StorageConfig `yaml:"-"`
 }
 
 // NodeConfig describes this device.
@@ -57,6 +66,11 @@ type NodeConfig struct {
 	// DNS is a resolver (host:port) for platforms without /etc/resolv.conf,
 	// such as Android builds without cgo.
 	DNS string `yaml:"dns"`
+	// Disks are the folders that the UI may choose for local recordings.
+	Disks []string `yaml:"disks,omitempty"`
+	// SettingsFile keeps what is changed in the UI, such as the storage to
+	// use. Without it such changes last until the node restarts.
+	SettingsFile string `yaml:"settings_file,omitempty"`
 }
 
 // DefaultNodeID replaces the hostname as default node id (set by the
@@ -80,6 +94,8 @@ type MemoryConfig struct {
 	PollInterval Duration `yaml:"poll_interval"`
 	// StrictMin makes start-up fail when the system cannot provide min.
 	StrictMin bool `yaml:"strict_min"`
+	// Chunk is how much memory a recording grows by.
+	Chunk ByteSize `yaml:"chunk,omitempty"`
 }
 
 // MeshConfig controls the decentralised camera sharing between devices.
@@ -123,6 +139,24 @@ type APIConfig struct {
 	Token string `yaml:"token"`
 }
 
+// DiscoveryConfig looks for more cameras like the configured ones.
+type DiscoveryConfig struct {
+	// Auto adds what is found and keeps looking. The UI can change it.
+	Auto     bool     `yaml:"auto"`
+	Interval Duration `yaml:"interval,omitempty"`
+	// Networks adds subnets (CIDR, /22 or smaller) to those of the cameras.
+	Networks []string `yaml:"networks,omitempty"`
+}
+
+// NVRConfig turns on the extended API and web UI.
+type NVRConfig struct {
+	// Config is an NVR config.yml. Its cameras fill the pool when the
+	// pool lists none.
+	Config string `yaml:"config"`
+	// UIDir is a built copy of the web UI.
+	UIDir string `yaml:"ui_dir"`
+}
+
 // PoolConfig is the configuration shared by all nodes of a mesh.
 type PoolConfig struct {
 	// Version orders pool edits: nodes adopt the highest version they see.
@@ -133,7 +167,7 @@ type PoolConfig struct {
 
 // StorageConfig describes where segments are uploaded.
 type StorageConfig struct {
-	// Type is s3, gdrive, onedrive, dropbox, webdav, azure, http or discard.
+	// Type is s3, gdrive, onedrive, dropbox, webdav, azure, http, disk or discard.
 	Type string `yaml:"type"`
 	// Prefix is prepended to every object key.
 	Prefix string   `yaml:"prefix"`
@@ -145,12 +179,36 @@ type StorageConfig struct {
 	Dropbox  OAuthDrive   `yaml:"dropbox,omitempty"`
 	WebDAV   WebDAVConfig `yaml:"webdav,omitempty"`
 	Azure    AzureConfig  `yaml:"azure,omitempty"`
+	Disk     DiskConfig   `yaml:"disk,omitempty"`
 	// Concurrency is the number of parallel uploads.
 	Concurrency int      `yaml:"concurrency"`
 	Timeout     Duration `yaml:"timeout"`
 	// MaxBackoff caps the delay between retries of a failed upload. Failed
 	// segments stay in memory and are retried until they are evicted.
-	MaxBackoff Duration `yaml:"max_backoff"`
+	MaxBackoff Duration        `yaml:"max_backoff"`
+	Retention  RetentionConfig `yaml:"retention,omitempty"`
+	// MinFileSize joins a camera's segments into files of at least this size.
+	// 0 uploads each segment by itself. MaxFileWait is how long to wait for
+	// that much video before uploading what there is.
+	MinFileSize ByteSize `yaml:"min_file_size,omitempty"`
+	MaxFileWait Duration `yaml:"max_file_wait,omitempty"`
+}
+
+// RetentionConfig deletes old video from storage, oldest first. Deletion is
+// permanent, so nothing happens until Enabled is set. Only storage that Aerie
+// can list supports it: s3 and gdrive.
+type RetentionConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// Days to keep video, unless the camera sets retain_days. 0 = no limit.
+	Days float64 `yaml:"days"`
+	// MaxSize caps the video kept in storage. 0 = no limit.
+	MaxSize ByteSize `yaml:"max_size"`
+	// MinFree keeps this much of the account's quota free, where the
+	// storage reports one (gdrive). 0 = not checked.
+	MinFree ByteSize `yaml:"min_free"`
+	// QuietDays is the shorter time to keep video in which no motion was
+	// seen. Video that was not checked for motion is not affected. 0 = off.
+	QuietDays float64 `yaml:"quiet_days,omitempty"`
 }
 
 // S3Config works with AWS S3 and S3 compatible services (MinIO, Cloudflare R2,
@@ -200,6 +258,68 @@ type WebDAVConfig struct {
 	Password string `yaml:"password"`
 }
 
+// DiskConfig keeps recordings in a folder of this machine. It is the one
+// storage for which Aerie writes to a disk.
+type DiskConfig struct {
+	Path string `yaml:"path"`
+	// ID, when set, must match the one in the folder. It is set by the UI, so
+	// that a disk which is not mounted is noticed instead of filling up the
+	// one below it.
+	ID string `yaml:"id,omitempty"`
+}
+
+// CanManage tells whether recordings in this storage can be listed, played
+// and deleted.
+func (s StorageConfig) CanManage() bool {
+	return s.Type == "s3" || s.Type == "gdrive" || s.Type == "disk"
+}
+
+// secrets lists the fields that are never shown.
+func (s *StorageConfig) secrets() []*string {
+	out := []*string{&s.S3.AccessKey, &s.S3.SecretKey, &s.WebDAV.Password, &s.Azure.ContainerURL}
+	for _, o := range []*OAuthDrive{&s.GDrive, &s.OneDrive, &s.Dropbox} {
+		out = append(out, &o.ClientSecret, &o.RefreshToken)
+	}
+	return out
+}
+
+// FillSecrets copies the secrets that s leaves empty from old.
+func (s *StorageConfig) FillSecrets(old StorageConfig) {
+	from := old.secrets()
+	for i, p := range s.secrets() {
+		if *p == "" {
+			*p = *from[i]
+		}
+	}
+	if len(s.HTTP.Headers) == 0 {
+		s.HTTP.Headers = old.HTTP.Headers
+	}
+}
+
+// DropSecrets empties the secrets that are the same in old.
+func (s *StorageConfig) DropSecrets(old StorageConfig) {
+	from := old.secrets()
+	for i, p := range s.secrets() {
+		if *p == *from[i] {
+			*p = ""
+		}
+	}
+	if maps.Equal(s.HTTP.Headers, old.HTTP.Headers) {
+		s.HTTP.Headers = nil
+	}
+}
+
+// ValidFiles checks min_file_size and max_file_wait.
+func ValidFiles(smallest ByteSize, wait Duration) error {
+	if smallest < 0 || smallest > 256<<20 {
+		return errors.New("min_file_size must be at most 256MiB")
+	}
+	if w := wait.D(); w < 5*time.Second || w > time.Hour {
+		return errors.New("max_file_wait must be 5s to 1h")
+	}
+	return nil
+}
+
 // AzureConfig uploads to Azure Blob Storage.
 type AzureConfig struct {
 	// ContainerURL is the container's SAS URL, with create and write rights.
@@ -223,8 +343,88 @@ type CameraConfig struct {
 	Buffer  BufferConfig  `yaml:"buffer"`
 	// Upload sends segments to storage. When false the camera is kept in
 	// memory only (live view and the hot window), and nothing leaves the node.
-	Upload    *bool           `yaml:"upload"`
-	Placement PlacementConfig `yaml:"placement"`
+	Upload *bool `yaml:"upload"`
+	// RetainDays overrides storage.retention.days. 0 = use that.
+	RetainDays float64         `yaml:"retain_days,omitempty"`
+	Motion     MotionConfig    `yaml:"motion,omitempty"`
+	Placement  PlacementConfig `yaml:"placement"`
+}
+
+// MotionConfig sets up motion detection, which needs ffmpeg. The names and
+// defaults are the standard ones.
+type MotionConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// FPS, Width and Height are what the camera is analysed at (the NVR's
+	// detect section).
+	FPS    int `yaml:"fps,omitempty"`
+	Width  int `yaml:"width,omitempty"`
+	Height int `yaml:"height,omitempty"`
+	// Threshold is how much a pixel must change, 1 to 255.
+	Threshold int `yaml:"threshold,omitempty"`
+	// ContourArea is how big a change must be, in pixels at FrameHeight.
+	ContourArea int `yaml:"contour_area,omitempty"`
+	// LightningThreshold is the share of the picture above which a change is
+	// taken for lightning or a switch to night vision.
+	LightningThreshold float64 `yaml:"lightning_threshold,omitempty"`
+	ImproveContrast    *bool   `yaml:"improve_contrast,omitempty"`
+	FrameAlpha         float64 `yaml:"frame_alpha,omitempty"`
+	FrameHeight        int     `yaml:"frame_height,omitempty"`
+	// Mask lists polygons to ignore, as "x,y,x,y,..." in fractions.
+	Mask []string `yaml:"mask,omitempty"`
+	// OffDelay is how long motion is reported after it ended.
+	OffDelay Duration `yaml:"off_delay,omitempty"`
+}
+
+// On reports whether motion is to be detected.
+func (m MotionConfig) On() bool { return m.Enabled != nil && *m.Enabled }
+
+// ApplyDefaults fills in what is not set.
+func (m *MotionConfig) ApplyDefaults() {
+	def := func(v *int, d int) {
+		if *v == 0 {
+			*v = d
+		}
+	}
+	def(&m.FPS, 5)
+	def(&m.Width, 1280)
+	def(&m.Height, 720)
+	def(&m.Threshold, 30)
+	def(&m.ContourArea, 10)
+	def(&m.FrameHeight, 100)
+	if m.LightningThreshold == 0 {
+		m.LightningThreshold = 0.8
+	}
+	if m.FrameAlpha == 0 {
+		m.FrameAlpha = 0.01
+	}
+	if m.ImproveContrast == nil {
+		on := true
+		m.ImproveContrast = &on
+	}
+	if m.OffDelay == 0 {
+		m.OffDelay = Duration(30 * time.Second)
+	}
+}
+
+func (m MotionConfig) validate() error {
+	in := func(v, lo, hi int) bool { return v >= lo && v <= hi }
+	switch {
+	case !in(m.FPS, 1, 30):
+		return errors.New("motion.fps must be 1 to 30")
+	case !in(m.Width, 16, 4096) || !in(m.Height, 16, 4096) || m.Width%2 != 0 || m.Height%2 != 0:
+		return errors.New("motion.width and height must be even and 16 to 4096")
+	case !in(m.Threshold, 1, 255):
+		return errors.New("motion.threshold must be 1 to 255")
+	case !in(m.FrameHeight, 10, m.Height):
+		return errors.New("motion.frame_height must be 10 up to the height")
+	case m.ContourArea < 0:
+		return errors.New("motion.contour_area must not be negative")
+	case m.LightningThreshold < 0.3 || m.LightningThreshold > 1:
+		return errors.New("motion.lightning_threshold must be 0.3 to 1")
+	case m.FrameAlpha <= 0 || m.FrameAlpha > 1:
+		return errors.New("motion.frame_alpha must be above 0, up to 1")
+	}
+	return nil
 }
 
 // FFmpegConfig mirrors the ffmpeg section.
@@ -433,8 +633,14 @@ func (c *Config) ApplyDefaults() {
 	if m.Reserve == 0 {
 		m.Reserve = 256 << 20
 	}
+	if m.Chunk == 0 {
+		m.Chunk = 64 << 10
+	}
 	if m.PollInterval == 0 {
 		m.PollInterval = Duration(5 * time.Second)
+	}
+	if c.Discovery.Interval == 0 {
+		c.Discovery.Interval = Duration(5 * time.Minute)
 	}
 	ms := &c.Mesh
 	if ms.Bind == "" {
@@ -471,6 +677,9 @@ func (p *PoolConfig) ApplyDefaults() {
 	}
 	if s.Concurrency == 0 {
 		s.Concurrency = 4
+	}
+	if s.MaxFileWait == 0 {
+		s.MaxFileWait = Duration(5 * time.Minute)
 	}
 	if s.Timeout == 0 {
 		s.Timeout = Duration(60 * time.Second)
@@ -515,6 +724,9 @@ func (p *PoolConfig) ApplyDefaults() {
 		}
 		if cam.Placement.Cost == 0 {
 			cam.Placement.Cost = 1
+		}
+		if cam.Motion.On() {
+			cam.Motion.ApplyDefaults()
 		}
 		p.Cameras[name] = cam
 	}
@@ -574,11 +786,31 @@ func (p *PoolConfig) Validate() error {
 		if !isHTTPURL(p.Storage.Azure.ContainerURL) {
 			errs = append(errs, errors.New("pool.storage.azure.container_url must be an http(s) URL"))
 		}
+	case "disk":
+		if !filepath.IsAbs(p.Storage.Disk.Path) {
+			errs = append(errs, errors.New("pool.storage.disk.path must be an absolute path"))
+		}
 	case "discard":
 	default:
-		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, discard", p.Storage.Type))
+		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, disk, discard", p.Storage.Type))
+	}
+	if err := ValidFiles(p.Storage.MinFileSize, p.Storage.MaxFileWait); err != nil {
+		errs = append(errs, fmt.Errorf("pool.storage: %w", err))
+	}
+	if r := p.Storage.Retention; r.Enabled && !p.Storage.CanManage() {
+		errs = append(errs, fmt.Errorf("pool.storage.retention is not supported for %s", p.Storage.Type))
+	} else if r.Days < 0 || r.QuietDays < 0 {
+		errs = append(errs, errors.New("pool.storage.retention.days and quiet_days must not be negative"))
 	}
 	for name, cam := range p.Cameras {
+		if cam.RetainDays < 0 {
+			errs = append(errs, fmt.Errorf("camera %s: retain_days must not be negative", name))
+		}
+		if cam.Motion.On() {
+			if err := cam.Motion.validate(); err != nil {
+				errs = append(errs, fmt.Errorf("camera %s: %w", name, err))
+			}
+		}
 		if !cameraName.MatchString(name) {
 			errs = append(errs, fmt.Errorf("camera name %q may only use letters, digits, _ and -", name))
 		}
@@ -642,12 +874,21 @@ func (p *PoolConfig) Marshal() ([]byte, error) { return yaml.Marshal(p) }
 // Hash is a digest of the pool, used to break ties between two edits that
 // carry the same version.
 func (p *PoolConfig) Hash() string {
+	if p.Blank() {
+		return "" // loses every tie, see Newer
+	}
 	b, err := p.Marshal()
 	if err != nil {
 		return ""
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
+}
+
+// Blank is a pool nobody filled in: that of a new node, which gets the real one
+// from the mesh. Emptying a pool on purpose raises its version, so it spreads.
+func (p *PoolConfig) Blank() bool {
+	return len(p.Cameras) == 0 && (p.Storage.Type == "" || p.Storage.Type == "discard")
 }
 
 // Newer reports whether pool (version, hash) a should replace b.

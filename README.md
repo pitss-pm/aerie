@@ -1,8 +1,8 @@
 # Aerie
 
 Aerie records network cameras **into memory** and uploads them to **cloud
-storage**. It never touches local storage: no recording directory, no
-database, no cache, no temp files. Phones, Raspberry Pis and servers on the
+storage**. Unless you choose a local disk as the storage, it keeps nothing on
+the device: no recording directory, no database, no cache, no temp files. Phones, Raspberry Pis and servers on the
 same network form a **leaderless mesh**: they share the camera pool between
 them and pick up a device's cameras when that device dies.
 
@@ -27,7 +27,12 @@ See [NOTICE](NOTICE) for license details.
 
 ## What it does
 
-- **Zero local storage.** Video goes from a camera socket (or an ffmpeg pipe)
+- **Finds more cameras.** With `discovery.auto` (or Settings > Cameras),
+  devices on the cameras' subnet that use the same RTSP software, port and
+  path, and send H.264 or H.265, are added and recorded with the same
+  settings. A password is only sent to such a device, and never in clear text.
+  Removed cameras stay removed.
+- **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)
   into RAM and from RAM to the cloud. Configuration can come from stdin, an
   HTTP(S) URL, an environment variable or a read-only mount. Logs go to
   stderr. Traced with `strace` while recording through both the native RTSP
@@ -117,12 +122,19 @@ Objects land at
 `<prefix>/<camera>/YYYY/MM/DD/HH/<UTC start>_<node>_<seq>.ts`, with the
 camera, node, start, end and keyframe flag as object metadata.
 
+## extended API and web UI
+
+Aerie can also serve the NVR API and static UI. With `nvr.config` and `nvr.ui_dir`
+set it reads an NVR `config.yml` and serves the static web UI with live view.
+[docs/FEATURES.md](docs/FEATURES.md) lists what works and what does not yet.
+
 ## API
 
 | Endpoint | |
 |---|---|
 | `GET /api/health` | liveness (no token) |
-| `GET /api/stats` | memory, buffer, uploads, mesh members, per camera state |
+| `GET /api/aerie/stats` | memory, buffer, uploads, mesh members, per camera state |
+| `GET /api/cameras/{name}/latest.jpg` | recent still (needs ffmpeg) |
 | `GET /api/cameras/{name}/live.ts` | live MPEG-TS from the newest keyframe in RAM |
 | `GET /api/cameras/{name}/segments[/{seq}]` | segments in RAM, and their bytes |
 | `GET` / `PUT /api/pool` | pool with secrets masked / replace the pool (needs `api.token`) |
@@ -148,6 +160,13 @@ Then open `android/` in Android Studio. The app needs only the node part
 of the config: the mesh secret, plus a memory floor if you want one. It gets
 the camera pool from any node already in the mesh. For Termux or
 `adb shell`, `make android` builds a static CLI.
+
+The app's screen shows the device's traffic per second, its video memory, and a
+moving wire map of the mesh with latency and hops. It needs Android 5.0 or
+later. It asks to be excused from battery optimisation, points to the maker's
+background settings, and starts again after a reboot if it was running. A phone
+has no ffmpeg, so it detects no motion and takes cameras that want it only when
+no other node can.
 
 ## Testing
 
@@ -180,10 +199,8 @@ in-memory S3:
   two nodes briefly upload the same camera, under different object keys.
 - Mesh members' clocks must agree within 60s (heartbeats outside that are
   rejected as possible replays).
-- What is **not** implemented yet: object detection, motion,
-  review/events, the web UI, MQTT/Home Assistant integration and the
-  database. All of those depend on local storage or a server process. Aerie
-  covers capture, buffering, upload and failover. Detection would run
-  downstream on the uploaded segments.
+- Features are being implemented in Go one by one; see
+  [docs/FEATURES.md](docs/FEATURES.md). Object detection, events and MQTT are
+  among those still missing.
 - The Android app scaffold and the Docker image have not been built in
   this repository's CI yet. The Go code cross-compiles for `android/arm64`.

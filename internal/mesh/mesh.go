@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"math/bits"
 	"net"
 	"sort"
 	"strconv"
@@ -24,7 +26,24 @@ import (
 	"golang.org/x/net/ipv4"
 
 	"aerie/internal/config"
+	"aerie/internal/sysload"
 )
+
+// startTTL is the time to live that unicast heartbeats leave with.
+const startTTL = 64
+
+// hopsOf is the number of routers a packet passed, -1 if unknown.
+func hopsOf(cm *ipv4.ControlMessage) int {
+	switch {
+	case cm == nil || cm.TTL == 0:
+		return -1
+	case cm.Dst != nil && cm.Dst.IsMulticast():
+		return 0 // sent with a TTL of 1, so it never crosses a router
+	case cm.TTL > startTTL:
+		return -1
+	}
+	return startTTL - cm.TTL
+}
 
 // maxClockSkew bounds how far a heartbeat's timestamp may be from ours.
 const maxClockSkew = 60 * time.Second
@@ -49,6 +68,50 @@ type Advert struct {
 	// Peers are UDP addresses of other nodes, so that nodes on networks
 	// without multicast still learn about everyone.
 	Peers []string `json:"peers,omitempty"`
+	// Links is how well this node hears the others, by their ID.
+	Links map[string]Link `json:"links,omitempty"`
+	Load  *Load           `json:"load,omitempty"`
+	// Platform is the operating system, such as android.
+	Platform string `json:"platform,omitempty"`
+	// Battery is nil on devices without one.
+	Battery *Battery `json:"battery,omitempty"`
+}
+
+// Battery of a phone or tablet.
+type Battery struct {
+	Level    int  `json:"level"` // percent
+	Charging bool `json:"charging"`
+}
+
+// Link is one direction of a connection: what a node measured about another.
+type Link struct {
+	// RTT is the smoothed round trip in milliseconds, 0 until known.
+	RTT float64 `json:"rtt"`
+	// Loss is the share of the last heartbeats that never arrived.
+	Loss float64 `json:"loss"`
+	// Hops is the number of routers in between, -1 if not known.
+	Hops int `json:"hops"`
+	// Seq is the last heartbeat heard and Held how many microseconds ago
+	// that was; the other side works out the round trip from them.
+	Seq  uint64 `json:"seq"`
+	Held int64  `json:"held"`
+}
+
+// Load is how busy a node is. Rates are in bytes per second.
+type Load struct {
+	sysload.Load
+	MemUsed int64 `json:"mem_used"` // video held in memory
+	// Pressure means the system is short of memory.
+	Pressure bool  `json:"pressure"`
+	Upload   int64 `json:"upload"` // sent to storage
+	// Clients are open connections to the API and web UI, Viewers the live
+	// streams being watched.
+	Clients int64 `json:"clients"`
+	Viewers int64 `json:"viewers"`
+	// Cameras is what arrives from each camera.
+	Cameras map[string]int64 `json:"cameras,omitempty"`
+	// Motion lists the cameras on which something moves.
+	Motion []string `json:"motion,omitempty"`
 }
 
 // Member is a node as seen from here.
@@ -57,7 +120,12 @@ type Member struct {
 	Addr      string    `json:"addr"`
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
-	Self      bool      `json:"self,omitempty"`
+
+	rtt   float64
+	hops  int    // routers in between, -1 until known
+	heard uint64 // one bit for each of the last heartbeats, newest lowest
+	span  int    // how many of those bits count
+	Self  bool   `json:"self,omitempty"`
 }
 
 // APIURL is where the member serves its API.
@@ -98,6 +166,7 @@ type Mesh struct {
 
 	mu      sync.Mutex
 	seq     uint64
+	sent    [256]time.Time // when the last heartbeats left, by sequence
 	members map[string]*Member
 	last    map[string]seqKey
 	peers   map[string]time.Time // learned unicast addresses, last heard
@@ -151,6 +220,10 @@ func (m *Mesh) Start(ctx context.Context) error {
 	}
 	m.conn = conn
 	m.pc = ipv4.NewPacketConn(conn)
+	// A known starting value lets the receiver count the routers. Systems
+	// without control messages just do not report hops.
+	m.pc.SetTTL(startTTL)
+	m.pc.SetControlMessage(ipv4.FlagTTL|ipv4.FlagDst, true)
 	if m.cfg.Multicast != "" {
 		if err := m.joinMulticast(); err != nil {
 			// Unicast still works through static and gossiped peers.
@@ -233,7 +306,10 @@ func (m *Mesh) sendHeartbeat() {
 	a := m.self()
 	m.mu.Lock()
 	m.seq++
-	a.Incarnation, a.Seq, a.Time = m.inc, m.seq, time.Now().UnixMilli()
+	now := time.Now()
+	a.Incarnation, a.Seq, a.Time = m.inc, m.seq, now.UnixMilli()
+	a.Links = m.linksLocked(now)
+	m.sent[m.seq%uint64(len(m.sent))] = now
 	targets := map[string]bool{}
 	for addr := range m.peers {
 		targets[addr] = true
@@ -266,21 +342,61 @@ func (m *Mesh) sendHeartbeat() {
 	m.mu.Unlock()
 }
 
+func (m *Mesh) linksLocked(now time.Time) map[string]Link {
+	links := map[string]Link{}
+	for id, mem := range m.members {
+		lost := mem.span - bits.OnesCount64(mem.heard)
+		links[id] = Link{RTT: math.Round(mem.rtt*1000) / 1000, Loss: float64(lost) / float64(max(mem.span, 1)),
+			Hops: mem.hops, Seq: mem.Seq, Held: now.Sub(mem.LastSeen).Microseconds()}
+	}
+	return links
+}
+
+// measure updates what we know about the link to mem from its heartbeat.
+func (m *Mesh) measure(mem *Member, a Advert, selfID string, now time.Time) {
+	if step := a.Seq - mem.Seq; mem.span == 0 || step >= 64 {
+		mem.heard, mem.span = 1, 1
+	} else {
+		mem.heard = mem.heard<<step | 1
+		mem.span = min(mem.span+int(step), 64)
+		if mem.span < 64 {
+			mem.heard &= 1<<mem.span - 1
+		}
+	}
+	// Only echoes of a recent heartbeat of this run mean anything.
+	l, ok := a.Links[selfID]
+	if !ok || l.Seq == 0 || l.Seq > m.seq || m.seq-l.Seq >= uint64(len(m.sent)) || l.Held < 0 {
+		return
+	}
+	rtt := float64((now.Sub(m.sent[l.Seq%uint64(len(m.sent))]) - time.Duration(l.Held)*time.Microsecond).Microseconds()) / 1000
+	switch {
+	case rtt < 0 || rtt > 10_000:
+	case mem.rtt == 0:
+		mem.rtt = max(rtt, 0.001)
+	default:
+		mem.rtt = mem.rtt*0.8 + rtt*0.2
+	}
+}
+
 func (m *Mesh) recvLoop(ctx context.Context) {
 	buf := make([]byte, 64<<10)
 	for {
-		n, from, err := m.conn.ReadFromUDP(buf)
+		n, cm, src, err := m.pc.ReadFrom(buf)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			continue
 		}
-		m.handle(buf[:n], from, time.Now())
+		from, ok := src.(*net.UDPAddr)
+		if !ok {
+			continue
+		}
+		m.handle(buf[:n], from, hopsOf(cm), time.Now())
 	}
 }
 
-func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
+func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, hops int, now time.Time) {
 	var env envelope
 	if json.Unmarshal(pkt, &env) != nil || !m.keys.Verify(env.Body, env.MAC) {
 		m.reject()
@@ -329,7 +445,7 @@ func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
 	}
 	changed := false
 	if !alive || mem.Incarnation != a.Incarnation {
-		mem = &Member{FirstSeen: now}
+		mem = &Member{FirstSeen: now, hops: -1}
 		m.members[a.ID] = mem
 		changed = true
 		if m.log != nil {
@@ -337,6 +453,10 @@ func (m *Mesh) handle(pkt []byte, from *net.UDPAddr, now time.Time) {
 		}
 	} else if !sameState(mem.Advert, a) {
 		changed = true
+	}
+	m.measure(mem, a, selfID, now)
+	if hops >= 0 {
+		mem.hops = hops
 	}
 	mem.Advert = a
 	mem.Addr = addr
@@ -404,6 +524,7 @@ func (m *Mesh) Members() []Member {
 	now := time.Now()
 	self := m.self()
 	m.mu.Lock()
+	self.Links = m.linksLocked(now)
 	out := []Member{{Advert: self, Self: true, FirstSeen: m.started, LastSeen: now}}
 	if m.conn != nil {
 		out[0].Addr = m.conn.LocalAddr().String()

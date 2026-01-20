@@ -57,17 +57,32 @@ func New(cfg config.MemoryConfig, usage func() int64, log *slog.Logger) *Governo
 // SetReader replaces the system memory source (tests).
 func (g *Governor) SetReader(r sysmem.Reader) { g.read = r }
 
+// SetConfig changes the limits while running.
+func (g *Governor) SetConfig(cfg config.MemoryConfig) {
+	g.mu.Lock()
+	g.cfg = cfg
+	g.mu.Unlock()
+	g.Recompute()
+}
+
+// Config returns the limits in force.
+func (g *Governor) Config() config.MemoryConfig {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.cfg
+}
+
 // CheckMin reports an error when the system cannot provide the configured
 // minimum at all.
 func (g *Governor) CheckMin() error {
-	info := g.read()
+	cfg, info := g.Config(), g.read()
 	if !info.Known {
 		return nil
 	}
-	headroom := int64(info.Available) + g.usage() - int64(g.cfg.Reserve)
-	if headroom < int64(g.cfg.Min) {
+	headroom := int64(info.Available) + g.usage() - int64(cfg.Reserve)
+	if headroom < int64(cfg.Min) {
 		return fmt.Errorf("memory.min is %s but only %s is available after the %s reserve",
-			config.FormatBytes(int64(g.cfg.Min)), config.FormatBytes(max(headroom, 0)), config.FormatBytes(int64(g.cfg.Reserve)))
+			config.FormatBytes(int64(cfg.Min)), config.FormatBytes(max(headroom, 0)), config.FormatBytes(int64(cfg.Reserve)))
 	}
 	return nil
 }
@@ -109,7 +124,7 @@ func Compute(cfg config.MemoryConfig, info sysmem.Info, used int64) (budget int6
 // Recompute refreshes the budget from the system and returns it.
 func (g *Governor) Recompute() int64 {
 	info := g.read()
-	b, pressure := Compute(g.cfg, info, g.usage())
+	b, pressure := Compute(g.Config(), info, g.usage())
 	g.mu.Lock()
 	g.last = info
 	prev := g.budget.Swap(b)
@@ -137,7 +152,7 @@ func (g *Governor) Recompute() int64 {
 
 // Run recomputes the budget until ctx ends.
 func (g *Governor) Run(ctx context.Context) {
-	t := time.NewTicker(g.cfg.PollInterval.D())
+	t := time.NewTicker(g.Config().PollInterval.D())
 	defer t.Stop()
 	for {
 		select {
@@ -155,15 +170,15 @@ func (g *Governor) Pressure() bool { return g.pressure.Load() }
 // Stats returns a snapshot.
 func (g *Governor) Stats() Stats {
 	g.mu.Lock()
-	info := g.last
+	info, cfg := g.last, g.cfg
 	g.mu.Unlock()
 	var ms runtimeMem
 	ms.read()
 	return Stats{
 		Budget:        g.Budget(),
 		Used:          g.usage(),
-		Min:           int64(g.cfg.Min),
-		Max:           int64(g.cfg.Max),
+		Min:           int64(cfg.Min),
+		Max:           int64(cfg.Max),
 		SystemTotal:   info.Total,
 		SystemAvail:   info.Available,
 		Source:        info.Source,

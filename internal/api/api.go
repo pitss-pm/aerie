@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,13 +23,17 @@ type Server struct {
 	n     *node.Node
 	token string
 	mux   *http.ServeMux
+	snaps snapshots
+	nvr   *nvrAPI
 }
 
 // New builds the API for a node.
 func New(n *node.Node) *Server {
 	s := &Server{n: n, token: n.Config().API.Token, mux: http.NewServeMux()}
+	s.mux.HandleFunc("GET /api/cameras/{name}/latest.jpg", s.auth(s.latest))
 	s.mux.HandleFunc("GET /api/health", s.health)
 	s.mux.HandleFunc("GET /api/stats", s.auth(s.stats))
+	s.mux.HandleFunc("GET /api/aerie/stats", s.auth(s.aerieStats))
 	s.mux.HandleFunc("GET /api/cameras", s.auth(s.cameras))
 	s.mux.HandleFunc("GET /api/cameras/{name}/segments", s.auth(s.segments))
 	s.mux.HandleFunc("GET /api/cameras/{name}/segments/{seq}", s.auth(s.segment))
@@ -45,7 +50,18 @@ func (s *Server) Handler() http.Handler { return s.mux }
 
 // ListenAndServe serves until ctx ends.
 func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
+	if s.nvr != nil {
+		go s.nvr.record(ctx.Done())
+	}
 	srv := &http.Server{Addr: addr, Handler: s.mux, ReadHeaderTimeout: 10 * time.Second}
+	srv.ConnState = func(_ net.Conn, c http.ConnState) {
+		switch c {
+		case http.StateNew:
+			s.n.Clients.Add(1)
+		case http.StateClosed, http.StateHijacked: // websockets go on as viewers
+			s.n.Clients.Add(-1)
+		}
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -66,7 +82,7 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 			if got == "" {
 				got = r.URL.Query().Get("token") // for players that cannot set headers
 			}
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 && !s.session(r) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
@@ -86,7 +102,16 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok", "node": s.n.Config().Node.ID})
 }
 
-func (s *Server) stats(w http.ResponseWriter, _ *http.Request) { writeJSON(w, s.n.Status()) }
+// stats is in the extended format when the NVR API is on; aerieStats never is.
+func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
+	if s.nvr != nil {
+		writeJSON(w, s.nvr.stats())
+		return
+	}
+	s.aerieStats(w, r)
+}
+
+func (s *Server) aerieStats(w http.ResponseWriter, _ *http.Request) { writeJSON(w, s.n.Status()) }
 
 func (s *Server) cameras(w http.ResponseWriter, _ *http.Request) { writeJSON(w, s.n.Status().Cameras) }
 
@@ -134,6 +159,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
 	fl, _ := w.(http.Flusher)
+	s.n.Viewers.Add(1)
+	defer s.n.Viewers.Add(-1)
 	idle := time.NewTimer(30 * time.Second)
 	defer idle.Stop()
 	for {

@@ -1,0 +1,330 @@
+package api
+
+import (
+	_ "embed"
+	"errors"
+	"net/http"
+	"time"
+
+	"aerie/internal/config"
+	"aerie/internal/node"
+	"aerie/internal/redact"
+)
+
+// Aerie's own pages, which join the web UI through menu.js.
+var (
+	//go:embed web/settings.html
+	settingsPage []byte
+	//go:embed web/mesh.html
+	meshPage []byte
+	//go:embed web/menu.js
+	menuScript []byte
+	//go:embed web/style.css
+	styleSheet []byte
+)
+
+func (a *nvrAPI) page(body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.s.token != "" && !a.s.session(r) {
+			http.Redirect(w, r, "/login", http.StatusFound)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Cache-Control", "no-store")
+		// The settings page is shown inside the UI's own.
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'")
+		w.Write(body)
+	}
+}
+
+func (a *nvrAPI) asset(body []byte, kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(body)
+	}
+}
+
+func (a *nvrAPI) overview(w http.ResponseWriter, _ *http.Request) { writeJSON(w, a.s.n.Overview()) }
+
+// storageForm is what the settings page shows and sends. Secrets are only
+// ever sent by the page; it is told in Has which ones are stored.
+type storageForm struct {
+	Type         string `json:"type"`
+	Prefix       string `json:"prefix"`
+	Path         string `json:"path,omitempty"`
+	Endpoint     string `json:"endpoint,omitempty"`
+	Region       string `json:"region,omitempty"`
+	Bucket       string `json:"bucket,omitempty"`
+	PathStyle    bool   `json:"path_style,omitempty"`
+	AccessKey    string `json:"access_key,omitempty"`
+	SecretKey    string `json:"secret_key,omitempty"`
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	FolderID     string `json:"folder_id,omitempty"`
+	DriveID      string `json:"drive_id,omitempty"`
+	Tenant       string `json:"tenant,omitempty"`
+	URL          string `json:"url,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Password     string `json:"password,omitempty"`
+	ContainerURL string `json:"container_url,omitempty"`
+
+	Has []string `json:"has,omitempty"`
+}
+
+func oauthOf(s *config.StorageConfig, kind string) *config.OAuthDrive {
+	switch kind {
+	case "gdrive":
+		return &s.GDrive
+	case "onedrive":
+		return &s.OneDrive
+	case "dropbox":
+		return &s.Dropbox
+	}
+	return nil
+}
+
+// formFor describes one kind of storage as it is configured.
+func formFor(s config.StorageConfig, kind string) storageForm {
+	f := storageForm{Type: kind, Prefix: s.Prefix}
+	has := func(name, v string) {
+		if v != "" {
+			f.Has = append(f.Has, name)
+		}
+	}
+	switch kind {
+	case "disk":
+		f.Path = s.Disk.Path
+	case "s3":
+		f.Endpoint, f.Region, f.Bucket, f.PathStyle = redact.String(s.S3.Endpoint), s.S3.Region, s.S3.Bucket, s.S3.PathStyle
+		has("access_key", s.S3.AccessKey)
+		has("secret_key", s.S3.SecretKey)
+	case "webdav":
+		f.URL, f.Username = redact.String(s.WebDAV.URL), s.WebDAV.Username
+		has("password", s.WebDAV.Password)
+	case "azure":
+		has("container_url", s.Azure.ContainerURL)
+	}
+	if o := oauthOf(&s, kind); o != nil {
+		f.ClientID, f.FolderID, f.DriveID, f.Tenant = o.ClientID, o.FolderID, o.DriveID, o.Tenant
+		has("client_secret", o.ClientSecret)
+		has("refresh_token", o.RefreshToken)
+	}
+	return f
+}
+
+// apply lays the form over s, leaving the other kinds as they are.
+func (f storageForm) apply(s config.StorageConfig) config.StorageConfig {
+	s.Type, s.Prefix = f.Type, f.Prefix
+	switch f.Type {
+	case "disk":
+		s.Disk = config.DiskConfig{Path: f.Path}
+	case "s3":
+		s.S3.Endpoint, s.S3.Region, s.S3.Bucket, s.S3.PathStyle = f.Endpoint, f.Region, f.Bucket, f.PathStyle
+		s.S3.AccessKey, s.S3.SecretKey = f.AccessKey, f.SecretKey
+	case "webdav":
+		s.WebDAV = config.WebDAVConfig{URL: f.URL, Username: f.Username, Password: f.Password}
+	case "azure":
+		s.Azure.ContainerURL = f.ContainerURL
+	}
+	if o := oauthOf(&s, f.Type); o != nil {
+		*o = config.OAuthDrive{ClientID: f.ClientID, ClientSecret: f.ClientSecret, RefreshToken: f.RefreshToken,
+			FolderID: f.FolderID, DriveID: f.DriveID, Tenant: f.Tenant}
+	}
+	return s
+}
+
+type memoryForm struct {
+	Min     int64   `json:"min"`
+	Max     int64   `json:"max"`
+	Percent float64 `json:"percent"`
+	Chunk   int64   `json:"chunk"`
+}
+
+type recordingForm struct {
+	Segment   float64 `json:"segment"`    // seconds
+	HotWindow float64 `json:"hot_window"` // seconds
+}
+
+type filesForm struct {
+	MinSize int64   `json:"min_size"`
+	MaxWait float64 `json:"max_wait"` // seconds
+}
+
+type cameraForm struct {
+	Name       string  `json:"name"`
+	HotWindow  float64 `json:"hot_window"` // seconds
+	MaxPending int64   `json:"max_pending"`
+}
+
+type cameraUse struct {
+	cameraForm
+	Here    bool  `json:"here"`
+	Memory  int64 `json:"memory"`
+	Pending int64 `json:"pending"`
+}
+
+func (a *nvrAPI) putFiles(w http.ResponseWriter, r *http.Request) {
+	var f filesForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if !(f.MaxWait >= 0 && f.MaxWait <= 86400) {
+		fail(w, http.StatusBadRequest, "Invalid length.")
+		return
+	}
+	a.settingResult(w, a.s.n.SetFiles(config.FileSetting{MinSize: config.ByteSize(f.MinSize), MaxWait: config.Duration(f.MaxWait * float64(time.Second))}))
+}
+
+func (a *nvrAPI) putCameras(w http.ResponseWriter, r *http.Request) {
+	var f []cameraForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	set := map[string]config.CameraSetting{}
+	for _, c := range f {
+		if !(c.HotWindow >= 0 && c.HotWindow <= 604800) || c.MaxPending < 0 {
+			fail(w, http.StatusBadRequest, "Invalid value.")
+			return
+		}
+		set[c.Name] = config.CameraSetting{HotWindow: config.Duration(c.HotWindow * float64(time.Second)), MaxPending: config.ByteSize(c.MaxPending)}
+	}
+	a.settingResult(w, a.s.n.SetCameras(set))
+}
+
+func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
+	n := a.s.n
+	pool, m, st := n.Pool(), n.Memory(), n.Status()
+	kinds := []storageForm{}
+	for _, k := range []string{"gdrive", "onedrive", "dropbox", "s3", "webdav", "azure", "disk", "discard"} {
+		kinds = append(kinds, formFor(pool.Storage, k))
+	}
+	rec := recordingForm{}
+	mixed := false
+	for i, name := range pool.CameraNames() {
+		c := pool.Cameras[name]
+		r := recordingForm{c.Segment.Duration.D().Seconds(), c.Buffer.HotWindow.D().Seconds()}
+		if i == 0 {
+			rec = r
+		}
+		mixed = mixed || r != rec
+	}
+	cameras := []cameraUse{}
+	for _, c := range st.Cameras {
+		pc, ok := pool.Cameras[c.Name]
+		if !ok {
+			continue
+		}
+		u := cameraUse{cameraForm: cameraForm{c.Name, pc.Buffer.HotWindow.D().Seconds(), int64(pc.Buffer.MaxPending)}, Here: c.Here}
+		if c.Buffer != nil {
+			u.Memory, u.Pending = c.Buffer.MemoryBytes, c.Buffer.PendingBytes
+		}
+		cameras = append(cameras, u)
+	}
+	rate := int64(0)
+	for _, c := range n.Overview().Cameras {
+		rate += c.Rate
+	}
+	writeJSON(w, map[string]any{
+		"storage": pool.Storage.Type, "kinds": kinds, "disks": n.Disks(),
+		"memory":    memoryForm{int64(m.Min), int64(m.Max), m.MaxPercent, int64(m.Chunk)},
+		"recording": rec, "recording_mixed": mixed, "cameras": cameras,
+		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
+		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
+		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
+	})
+}
+
+func (a *nvrAPI) settingResult(w http.ResponseWriter, err error) {
+	var bad node.BadSetting
+	switch {
+	case err == nil:
+		writeJSON(w, map[string]any{"success": true})
+	case errors.As(err, &bad):
+		fail(w, http.StatusBadRequest, redact.String(bad.Error()))
+	case errors.Is(err, node.ErrNotSaved):
+		a.log.Error("settings cannot be saved", "err", err)
+		fail(w, http.StatusInternalServerError, "This is in use now, but could not be saved and will be lost at the next restart.")
+	default:
+		fail(w, http.StatusInternalServerError, redact.String(err.Error()))
+	}
+}
+
+// secured: these settings decide where video goes, so they need a sign in.
+func (a *nvrAPI) secured(w http.ResponseWriter) bool {
+	if a.s.token == "" {
+		fail(w, http.StatusForbidden, "Set api.token to change settings here.")
+		return false
+	}
+	return true
+}
+
+func (a *nvrAPI) putStorage(w http.ResponseWriter, r *http.Request) {
+	var f storageForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if f.Type == "http" {
+		fail(w, http.StatusBadRequest, "HTTP storage can only be set in the configuration file.")
+		return
+	}
+	a.settingResult(w, a.s.n.SetStorage(r.Context(), f.apply(a.s.n.Pool().Storage)))
+}
+
+func (a *nvrAPI) putMemory(w http.ResponseWriter, r *http.Request) {
+	var f memoryForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if f.Min < 0 || f.Max < 0 || f.Chunk < 0 {
+		fail(w, http.StatusBadRequest, "Sizes must not be negative.")
+		return
+	}
+	a.settingResult(w, a.s.n.SetMemory(config.MemorySettings{Min: config.ByteSize(f.Min), Max: config.ByteSize(f.Max),
+		MaxPercent: f.Percent, Chunk: config.ByteSize(f.Chunk)}))
+}
+
+func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
+	var f recordingForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if !(f.Segment >= 0 && f.Segment <= 3600) || !(f.HotWindow >= 0 && f.HotWindow <= 604800) {
+		fail(w, http.StatusBadRequest, "Invalid length.")
+		return
+	}
+	length := func(s float64) config.Duration { return config.Duration(s * float64(time.Second)) }
+	a.settingResult(w, a.s.n.SetRecording(config.RecordingSetting{Segment: length(f.Segment), HotWindow: length(f.HotWindow)}))
+}
+
+func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, a.s.n.Discovery())
+}
+
+func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Action string `json:"action"` // scan, auto, add or remove
+		On     bool   `json:"on"`
+		Camera string `json:"camera"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	var err error
+	switch f.Action {
+	case "scan":
+		a.s.n.ScanCameras()
+	case "auto":
+		err = a.s.n.SetAutoDiscovery(f.On)
+	case "add":
+		err = a.s.n.AddCamera(f.Camera)
+	case "remove":
+		err = a.s.n.RemoveCamera(f.Camera)
+	default:
+		fail(w, http.StatusBadRequest, "Unknown action.")
+		return
+	}
+	a.settingResult(w, err)
+}

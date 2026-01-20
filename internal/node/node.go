@@ -8,21 +8,27 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"aerie/internal/archive"
 	"aerie/internal/buffer"
 	"aerie/internal/config"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
+	"aerie/internal/motion"
 	"aerie/internal/placement"
+	"aerie/internal/sysload"
 	"aerie/internal/upload"
 )
 
@@ -33,6 +39,10 @@ type Node struct {
 	gov       *memory.Governor
 	store     *buffer.Store
 	up        *upload.Uploader
+	arc       *archive.Archive
+	motion    *motion.Tracker
+	sys       *sysload.Sampler
+	rates     rates
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
 	apiPort   int
@@ -51,13 +61,23 @@ type Node struct {
 		level    int
 		charging bool
 	}
-	runCtx context.Context
+	runCtx  context.Context
+	started time.Time
+
+	saveMu sync.Mutex // serialises edits made in the UI
+	saved  config.Settings
+	disco  discovery
+	base   config.StorageConfig // of the configuration file
+
+	// Clients and Viewers are kept by the API.
+	Clients, Viewers atomic.Int64
 }
 
 // New builds a node from its configuration.
 func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n := &Node{
-		cfg: cfg, log: log, poolCh: make(chan struct{}, 1),
+		started: time.Now(),
+		cfg:     cfg, log: log, poolCh: make(chan struct{}, 1),
 		running: map[string]*camRunner{}, assignment: map[string]string{},
 		handoff: map[string]time.Time{}, fetching: map[string]time.Time{}, stopping: map[string]chan struct{}{},
 	}
@@ -66,6 +86,11 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	pool := cfg.Pool
 	n.pool = &pool
+	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	if n.base.Type == "" {
+		n.base = pool.Storage
+	}
+	buffer.SetChunkSize(int(cfg.Memory.Chunk))
 	n.store = buffer.NewStore(func() int64 { return n.gov.Budget() }, log)
 	n.gov = memory.New(cfg.Memory, n.store.Used, log)
 	if err := n.gov.CheckMin(); err != nil {
@@ -81,6 +106,13 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	n.up = up
 	n.store.OnSegmentClosed(up.Enqueue)
+	n.sys = sysload.New()
+	n.motion = motion.NewTracker(log)
+	up.OnMotion(n.motion.Lag, n.motion.Count)
+	n.arc = archive.New(n.store.Get, log)
+	n.arc.OnMotion(n.motion.Count)
+	n.arc.SetLibrary(up.Library())
+	up.OnUploaded(n.arc.Add)
 	_, err = exec.LookPath(cfg.Node.FFmpegPath)
 	n.hasFFmpeg = err == nil
 	if _, port, err := net.SplitHostPort(cfg.API.Listen); err == nil {
@@ -99,6 +131,9 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.up.Run(upCtx)
 	go n.gov.Run(ctx)
 	go n.store.Run(ctx)
+	go n.sys.Run(ctx)
+	go n.measure(ctx)
+	go n.discoverLoop(ctx)
 
 	var meshChanged <-chan struct{}
 	if n.mesh != nil {
@@ -111,6 +146,8 @@ func (n *Node) Run(ctx context.Context) error {
 	n.mu.Lock()
 	n.runCtx = ctx
 	n.mu.Unlock()
+
+	go n.arc.Run(ctx, n.retention) // reads the mesh, so only once that runs
 
 	n.log.Info("node started", "node", n.cfg.Node.ID, "memory_budget", config.FormatBytes(n.gov.Budget()),
 		"storage", n.up.Stats().Sink, "cameras_in_pool", len(n.Pool().CameraNames()), "ffmpeg", n.hasFFmpeg)
@@ -165,6 +202,57 @@ func (n *Node) shutdown(upCtx context.Context) error {
 	return nil
 }
 
+// Motion tells what moves on the cameras of this node.
+func (n *Node) Motion() *motion.Tracker { return n.motion }
+
+// Archive is the index of recordings.
+func (n *Node) Archive() *archive.Archive { return n.arc }
+
+func (n *Node) retention() archive.Policy {
+	pool := n.Pool()
+	p := archive.Policy{RetentionConfig: pool.Storage.Retention, CameraDays: map[string]float64{}, Leader: true}
+	for name, c := range pool.Cameras {
+		p.CameraDays[name] = c.RetainDays
+	}
+	if n.mesh != nil {
+		p.Shared = true
+		if n.mesh.Settling() {
+			p.Leader = false
+		}
+		for _, m := range n.mesh.Members() { // sorted by id
+			p.Leader = p.Leader && m.Self
+			break
+		}
+	}
+	return p
+}
+
+// assignCameras places the pool. Nodes without ffmpeg cannot detect motion, so
+// they only take cameras that want it while no other node can.
+func assignCameras(pool *config.PoolConfig, nodes []placement.Node) map[string]string {
+	full := []placement.Node{}
+	for _, nd := range nodes {
+		if nd.HasFFmpeg && !nd.Draining {
+			full = append(full, nd)
+		}
+	}
+	specs := cameraSpecs(pool)
+	if len(full) == 0 || len(full) == len(nodes) {
+		return placement.Assign(specs, nodes)
+	}
+	var moving, rest []placement.Camera
+	for _, c := range specs {
+		if pool.Cameras[c.Name].Motion.On() {
+			moving = append(moving, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	out := placement.Assign(rest, nodes)
+	maps.Copy(out, placement.Assign(moving, full))
+	return out
+}
+
 // cameraSpecs turns the pool into placement input.
 func cameraSpecs(pool *config.PoolConfig) []placement.Camera {
 	var out []placement.Camera
@@ -194,9 +282,12 @@ func (n *Node) reconcile() {
 		var nodes []placement.Node
 		for _, m := range n.mesh.Eligible() {
 			members[m.ID] = m
+			if m.PoolHash == "" {
+				continue // it has yet to fetch the cameras
+			}
 			nodes = append(nodes, memberNode(m))
 		}
-		assign = placement.Assign(cameraSpecs(pool), nodes)
+		assign = assignCameras(pool, nodes)
 	}
 
 	n.mu.Lock()
@@ -278,6 +369,18 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	if cam.Motion.On() {
+		if n.hasFFmpeg {
+			r.motion, r.detector = n.motion, motion.NewDetector(cam.Motion)
+		} else {
+			n.log.Warn("no ffmpeg on this node, so no motion detection", "camera", name)
+		}
+		for _, m := range cam.Motion.Mask {
+			if !motion.ValidMask(m, cam.Motion.Width, cam.Motion.Height) {
+				n.log.Warn("motion mask ignored: it is not a polygon inside the picture", "camera", name, "mask", m)
+			}
+		}
+	}
 	r.start(n.runCtx)
 	n.running[name] = r
 	n.log.Info("camera assigned to this node", "camera", name, "source", cam.EffectiveSource())
@@ -331,13 +434,18 @@ func (n *Node) advert() mesh.Advert {
 	bat := n.battery
 	n.mu.Unlock()
 	sort.Strings(active)
+	var battery *mesh.Battery
+	if bat.known {
+		battery = &mesh.Battery{Level: bat.level, Charging: bat.charging}
+	}
 	budget := n.gov.Budget()
 	return mesh.Advert{
 		ID: n.cfg.Node.ID, APIPort: n.apiPort, APIAddr: n.cfg.Mesh.AdvertiseAPI,
 		Weight: n.weight(budget), Labels: n.cfg.Node.Labels, MaxCameras: n.cfg.Node.MaxCameras,
 		FFmpeg: n.hasFFmpeg, MemBudget: budget, Active: active,
 		Draining:    bat.known && !bat.charging && bat.level < n.cfg.Mesh.BatteryLowPercent,
-		PoolVersion: pool.Version, PoolHash: pool.Hash(),
+		PoolVersion: pool.Version, PoolHash: pool.Hash(), Load: n.load(),
+		Platform: runtime.GOOS, Battery: battery,
 	}
 }
 
@@ -390,6 +498,15 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	if !reflect.DeepEqual(p.Storage, n.Pool().Storage) {
 		if err := n.up.SetStorage(p.Storage); err != nil {
 			return err
+		}
+		// A new retention policy alone does not change what is stored.
+		was, now := n.Pool().Storage, p.Storage
+		was.Retention, now.Retention = config.RetentionConfig{}, config.RetentionConfig{}
+		was.MinFileSize, was.MaxFileWait = now.MinFileSize, now.MaxFileWait
+		if reflect.DeepEqual(was, now) {
+			n.arc.KeepLibrary(n.up.Library())
+		} else {
+			n.arc.SetLibrary(n.up.Library())
 		}
 	}
 	n.mu.Lock()

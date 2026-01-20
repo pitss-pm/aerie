@@ -3,7 +3,8 @@
 # Values may reference environment variables as {AERIE_NAME}, as in the NVR's
 # {AERIE_*} substitution, so secrets can stay out of this file.
 #
-# Aerie never writes to local storage. This file can come from a read-only
+# Aerie writes to local storage only if you set node.settings_file or choose
+# the disk storage. This file can come from a read-only
 # mount, stdin (-config -), an http(s) URL, or the AERIE_CONFIG variable.
 
 # --- This device -------------------------------------------------------------
@@ -14,6 +15,8 @@ node:
   max_cameras: 0           # 0 = no cap
   ffmpeg_path: ffmpeg      # only needed for cameras with source: ffmpeg
   shutdown_timeout: 20s    # time to upload what is buffered when stopping
+  # settings_file: /state/settings.yml  # keeps what is changed in the web UI
+  # disks: [/disks/big]                 # folders the web UI may record to
 
 # --- How much RAM the video buffer may use ------------------------------------
 # budget = clamp((available + buffered - reserve) * max_percent / 100, min, max)
@@ -38,6 +41,14 @@ mesh:
   join_grace: 3s                  # a new node takes cameras after this
   handoff_timeout: 15s            # old owner keeps streaming at most this long
   battery_low_percent: 15         # phones below this, unplugged, shed cameras
+
+# --- Finding more cameras -----------------------------------------------------
+# Looks for devices like your cameras (same RTSP software, port and path) and
+# records them. Settings > Cameras in the web UI does the same.
+discovery:
+  auto: false
+  interval: 5m
+  networks: []                    # extra subnets, /22 or smaller
 
 # --- HTTP API (status, live view from memory, pool edits, mesh pool sync) ----
 api:
@@ -65,6 +76,11 @@ pool:
     concurrency: 4
     timeout: 60s
     max_backoff: 60s
+    retention:                    # s3 and gdrive; permanent, so off by default
+      enabled: false
+      days: 30
+      max_size: 0
+      min_free: 0
   cameras:
     front_door:
       url: rtsp://viewer:{AERIE_CAM_PASSWORD}@192.168.1.20:554/stream1

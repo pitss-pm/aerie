@@ -10,6 +10,7 @@ import (
 
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/motion"
 	"aerie/internal/redact"
 	"aerie/internal/source"
 	"aerie/internal/tsseg"
@@ -28,6 +29,10 @@ type camRunner struct {
 	log    *slog.Logger
 	ffmpeg string
 
+	// Both nil when motion is not detected.
+	motion   *motion.Tracker
+	detector *motion.Detector
+
 	cancel context.CancelFunc
 	done   chan struct{}
 
@@ -37,6 +42,7 @@ type camRunner struct {
 	restarts  int
 	since     time.Time
 	kind      string
+	fps       float64
 }
 
 // CameraRuntime is reported by the API.
@@ -45,6 +51,7 @@ type CameraRuntime struct {
 	Source    string    `json:"source"`
 	Since     time.Time `json:"since"`
 	Restarts  int       `json:"restarts"`
+	FPS       float64   `json:"fps"`
 	LastError string    `json:"last_error,omitempty"`
 }
 
@@ -63,7 +70,13 @@ func (r *camRunner) setState(s string, err error) {
 func (r *camRunner) runtime() CameraRuntime {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return CameraRuntime{State: r.state, Source: r.kind, Since: r.since, Restarts: r.restarts, LastError: r.lastError}
+	return CameraRuntime{State: r.state, Source: r.kind, Since: r.since, Restarts: r.restarts, FPS: r.fps, LastError: r.lastError}
+}
+
+func (r *camRunner) setFPS(v float64) {
+	r.mu.Lock()
+	r.fps = v
+	r.mu.Unlock()
 }
 
 func (r *camRunner) streaming() bool {
@@ -128,11 +141,20 @@ func (r *camRunner) loop(ctx context.Context) {
 		go func() {
 			t := time.NewTicker(time.Second)
 			defer t.Stop()
-			for {
+			defer r.setFPS(0)
+			const window = 5 // seconds that fps is averaged over
+			var counts [window + 1]int64
+			for i := range counts {
+				counts[i] = seg.Frames()
+			}
+			for n := 1; ; n++ {
 				select {
 				case <-sctx.Done():
 					return
 				case <-t.C:
+					copy(counts[:], counts[1:])
+					counts[window] = seg.Frames()
+					r.setFPS(float64(counts[window]-counts[0]) / float64(min(n, window)))
 					if time.Since(time.Unix(0, ww.last.Load())) > stallTimeout {
 						r.log.Warn("camera stalled; reconnecting", "camera", r.name)
 						cancel()
@@ -142,12 +164,20 @@ func (r *camRunner) loop(ctx context.Context) {
 			}
 		}()
 		started := time.Now()
+		analysed := make(chan struct{})
+		go func() {
+			defer close(analysed)
+			if r.motion != nil {
+				r.motion.Run(sctx, r.cfg.Motion, r.detector, r.ring, r.ffmpeg, started)
+			}
+		}()
 		err = src.Run(sctx, ww)
 		cancel()
 		// Close the partial segment so it is uploaded, and start the next
 		// connection on a fresh keyframe.
 		r.ring.Close(time.Now())
 		seg.Reset()
+		<-analysed
 		if ctx.Err() != nil {
 			break
 		}

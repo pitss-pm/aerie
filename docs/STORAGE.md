@@ -80,6 +80,79 @@ storage:
     container_url: "{AERIE_AZURE_SAS_URL}"   # container SAS with create + write
 ```
 
+## A disk of this machine
+
+```yaml
+storage:
+  type: disk
+  disk: { path: /disks/big/aerie }
+```
+
+The only storage for which Aerie writes to a disk. It stops at 1 GB of free
+space and tries again later, as with any failed upload. It cannot be used in a
+mesh, since the other nodes could not reach it.
+
+## Choosing the storage in the web UI
+
+Settings > Storage changes the backend, after testing it. Settings > Memory
+sets the memory limits, the chunk size, and how recordings are cut. Both need
+`api.token`. Set `node.settings_file` to keep the choices: they win over the
+configuration file, and the file has mode 0600. Secrets that are the same as in
+the configuration are left out of it, so renewing a token there still works.
+
+Disks are offered from the folders in `node.disks`. Choosing one puts an ID in
+it (`_aerie/disk-id`). If another disk shows up at that path, because the right
+one is not mounted, nothing is written to it.
+
+Recordings stay where they are when the storage changes. History shows those of
+the storage in use.
+
+## File size
+
+```yaml
+storage:
+  min_file_size: 8MiB   # 0 (default): each segment is its own file
+  max_file_wait: 5m     # upload what there is after this long (5s to 1h)
+```
+
+A camera's segments are joined into one file once they reach `min_file_size`,
+which leaves fewer files in storage. Live view and motion detection are not
+delayed, but video that waits is only in memory, so a crash loses it, and
+playback from storage starts later for it. Settings > Storage has both values.
+At most 256 MiB.
+
+## Playback and deleting old video
+
+Aerie can list, play and delete recordings on `s3`, `gdrive` and `disk`. The
+other backends only store them.
+
+The index of recordings is kept in memory and rebuilt from the storage's
+listing at start. Big archives take a while: Google Drive lists 1,000 files per
+request, and a camera makes about 8,600 a day with 10 second segments.
+
+Nothing is deleted unless you turn it on, because **deletion is permanent** and
+skips the bin, which would still use up the quota:
+
+```yaml
+storage:
+  retention:
+    enabled: true
+    days: 30          # 0 = no age limit; a camera's retain_days overrides it
+    max_size: 500GiB  # 0 = no limit
+    min_free: 20GiB   # gdrive: keep this much of the account free
+    quiet_days: 7     # optional: video without motion goes sooner
+```
+
+With the web UI on, Settings > Storage has the same settings and a preview of what they would delete. What is saved there replaces
+this configuration. It is stored beside the recordings (`aerie-settings.json`
+on Google Drive, `_aerie/settings.json` elsewhere), so it survives a restart and
+applies to the whole mesh. If it cannot be read, nothing is deleted.
+
+The oldest video goes first. `max_size` and `min_free` never touch the last
+hour. With `nvr.config`, cameras without `retain_days` take the NVR's
+`record.retain.days`. In a mesh, one node does the deleting. Only files that
+Aerie itself wrote are ever considered.
+
 ## Mesh note
 
 The pool, including these credentials, is shared with mesh peers (encrypted

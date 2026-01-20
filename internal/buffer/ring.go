@@ -95,6 +95,16 @@ func (r *Ring) Cut(t time.Time, keyframe bool) {
 	r.Trim(t)
 }
 
+// Mark notes that what is written next can be played from there on its own,
+// so that live view need not start at the beginning of a long segment.
+func (r *Ring) Mark(t time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.open != nil {
+		r.open.mark, r.open.markAt = r.open.size, t
+	}
+}
+
 // Write appends stream bytes to the open segment.
 func (r *Ring) Write(p []byte) (int, error) {
 	r.mu.Lock()
@@ -333,20 +343,28 @@ type Cursor struct {
 	Off int64
 }
 
-// LiveStart returns a cursor at the newest segment that starts with a
-// keyframe, so a player can decode from the first byte.
+// LiveStart returns a cursor at the newest place a player can decode from.
 func (r *Ring) LiveStart() (Cursor, bool) {
+	c, _, ok := r.LiveStartAt()
+	return c, ok
+}
+
+// LiveStartAt also tells when the video at the cursor was recorded.
+func (r *Ring) LiveStartAt() (Cursor, time.Time, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := len(r.segs) - 1; i >= 0; i-- {
-		if r.segs[i].Keyframe {
-			return Cursor{Seq: r.segs[i].Seq}, true
+		if s := r.segs[i]; s.mark > 0 {
+			return Cursor{Seq: s.Seq, Off: s.mark}, s.markAt, true
+		} else if s.Keyframe {
+			return Cursor{Seq: s.Seq}, s.Start, true
 		}
 	}
 	if len(r.segs) > 0 {
-		return Cursor{Seq: r.segs[len(r.segs)-1].Seq}, true
+		s := r.segs[len(r.segs)-1]
+		return Cursor{Seq: s.Seq}, s.Start, true
 	}
-	return Cursor{}, false
+	return Cursor{}, time.Time{}, false
 }
 
 // Read returns the bytes after c. When there is nothing new it returns a
