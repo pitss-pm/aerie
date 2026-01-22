@@ -4,12 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
-import android.net.TrafficStats
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -18,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import mobile.Mobile
-import org.json.JSONObject
 
 /** What this device and the mesh are doing, live. */
 class MainActivity : Activity() {
@@ -30,9 +27,8 @@ class MainActivity : Activity() {
     private lateinit var memory: MemoryView
     private lateinit var keep: LinearLayout
     private lateinit var config: EditText
-    private var lastAt = 0L
-    private var lastIn = 0L
-    private var lastOut = 0L
+    private val sampler by lazy { Stats.Sampler(this) }
+    private lateinit var details: TextView
 
     private val tick = object : Runnable {
         override fun run() {
@@ -68,6 +64,7 @@ class MainActivity : Activity() {
         speed = SpeedView(this)
         mesh = MeshView(this)
         memory = MemoryView(this)
+        details = text("", 13f, Ui.TEXT).apply { setLineSpacing(d(4).toFloat(), 1f) }
         keep = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         config = EditText(this).apply {
             setText(prefs.getString(AerieService.EXTRA_CONFIG, DEFAULT_CONFIG))
@@ -85,6 +82,7 @@ class MainActivity : Activity() {
             put(speed)
             put(mesh)
             put(memory)
+            put(details)
             put(keep)
             put(settings)
             put(config)
@@ -94,7 +92,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        lastAt = 0
+        join()
         drawKeepRunning()
         handler.post(tick)
     }
@@ -104,12 +102,23 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    /**
+     * Joins the mesh without being asked, once there is a key to join with.
+     * Only pressing Stop keeps it off.
+     */
+    private fun join() {
+        val prefs = getSharedPreferences(AerieService.PREFS, MODE_PRIVATE)
+        if (Mobile.running() || prefs.getBoolean(STOPPED, false) || config.text.toString().contains(NO_SECRET)) return
+        start()
+    }
+
     private fun start() {
-        getSharedPreferences(AerieService.PREFS, MODE_PRIVATE).edit().putString(AerieService.EXTRA_CONFIG, config.text.toString()).apply()
+        getSharedPreferences(AerieService.PREFS, MODE_PRIVATE).edit().putString(AerieService.EXTRA_CONFIG, config.text.toString()).putBoolean(STOPPED, false).apply()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         AerieService.start(this)
         // Recording only goes on if the system lets it: ask once, up front.
-        if (!KeepRunning.batteryExempt(this)) {
+        if (!KeepRunning.batteryExempt(this) && !asked) {
+            asked = true
             AlertDialog.Builder(this)
                 .setTitle("Keep recording in the background?")
                 .setMessage("Android stops apps to save battery, which would stop recording. Allow Aerie to ignore battery optimisation. Keep the phone charging.")
@@ -120,7 +129,7 @@ class MainActivity : Activity() {
     }
 
     private fun stop() {
-        getSharedPreferences(AerieService.PREFS, MODE_PRIVATE).edit().putBoolean(AerieService.WANTED, false).apply()
+        getSharedPreferences(AerieService.PREFS, MODE_PRIVATE).edit().putBoolean(AerieService.WANTED, false).putBoolean(STOPPED, true).apply()
         stopService(Intent(this, AerieService::class.java))
     }
 
@@ -139,32 +148,23 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         toggle.setBackgroundDrawable(GradientDrawable().apply { setColor(if (running) Ui.CARD else Ui.ACCENT); cornerRadius = d(8).toFloat() })
 
-        // The whole phone's traffic, per second.
-        val now = SystemClock.elapsedRealtime()
-        val rx = TrafficStats.getTotalRxBytes()
-        val tx = TrafficStats.getTotalTxBytes()
-        if (lastAt > 0 && now > lastAt && rx >= lastIn && tx >= lastOut) {
-            speed.add((rx - lastIn) * 1000.0 / (now - lastAt), (tx - lastOut) * 1000.0 / (now - lastAt))
-        }
-        lastAt = now
-        lastIn = rx
-        lastOut = tx
-
-        val o = if (running) runCatching { JSONObject(Mobile.overview()) }.getOrNull() else null
-        mesh.set(o)
-        val nodes = o?.optJSONArray("nodes")
-        var me: JSONObject? = null
-        for (i in 0 until (nodes?.length() ?: 0)) nodes!!.getJSONObject(i).let { if (it.optBoolean("self")) me = it }
-        val load = me?.optJSONObject("load")
-        memory.set(load?.optDouble("mem_used", 0.0) ?: 0.0, me?.optDouble("mem_budget", 0.0) ?: 0.0, load?.optBoolean("pressure") ?: false)
+        val stats = sampler.read()
+        speed.add(stats.down, stats.up)
+        mesh.set(stats.overview)
+        memory.set(stats.memUsed, stats.memBudget, stats.pressure)
+        details.text = if (stats.overview == null) "" else stats.lines(this).joinToString("\n")
         state.text = when {
             !running -> "Stopped"
-            nodes == null || nodes.length() < 2 -> "Running alone · looking for the mesh"
-            else -> "In a mesh of ${nodes.length()} devices"
+            stats.devices < 2 -> "Running alone · looking for the mesh"
+            else -> "In a mesh of ${stats.devices} devices"
         }
     }
 
     companion object {
+        private const val STOPPED = "stopped"
+        private const val NO_SECRET = "change-me-to-the-shared-mesh-secret"
+        private var asked = false
+
         val DEFAULT_CONFIG = """
             node:
               labels: [phone]

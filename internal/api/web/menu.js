@@ -105,7 +105,7 @@
       p.title = title; p.setAttribute("aria-label", title); p.hidden = !value; p.style.display = value ? "flex" : "none"; p.style.color = bad ? "#eb6263" : "inherit";
     };
   };
-  const set = { storage: part("storage", "/settings#storage"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
+  const set = { storage: part("storage", "/settings#storage"), mem: part("cpu", "/settings#memory"), space: part("disk", "/aerie/mesh"), total: part("net", "/aerie/mesh"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
   bar.firstChild.addEventListener("click", e => { if (location.pathname === "/settings") { e.preventDefault(); show("storage"); } });
 
   function place() {
@@ -132,6 +132,11 @@
     const share = s.total ? ` ${size(s.used)} of ${size(s.total)}` : s.bytes ? " " + size(s.bytes) : "";
     set.storage(s.error ? `${s.name}: uploads failing` : tight ? `${s.name}${s.total ? ` ${(s.used / s.total * 100).toFixed(0)}%` : share}` : `${s.name}${share} ↑ ${rate(l.upload || 0)}`,
       s.error || `Recordings go to ${s.name}${s.detail ? " (" + s.detail + ")" : ""}. ${s.recordings.toLocaleString()} recordings, ${s.queued} waiting to be sent`, !!s.error);
+    set.mem(me.mem_budget ? `${tight ? "" : "Mem "}${size(l.mem_used || 0)}/${size(me.mem_budget)}` : "",
+      `Video held in memory: ${size(l.mem_used || 0)} of ${size(me.mem_budget)}${l.pressure ? ". The system is short of memory" : ""}`, l.pressure);
+    set.space(l.disk_total ? `${tight ? "" : "Disk "}${size(l.disk_free)} free` : "",
+      `System disk: ${size(l.disk_free)} free of ${size(l.disk_total)}`, l.disk_free < l.disk_total * 0.05);
+    set.total(`${tight ? "Σ" : "Total "}↓${size(l.received || 0)} ↑${size(l.sent || 0)}`, `Since Aerie started: ${size(l.received || 0)} received from cameras, ${size(l.sent || 0)} sent to storage`);
     const cpu = l.cpu >= 0 ? l.cpu : l.own;
     set.cpu(cpu >= 0 ? `${tight ? "" : "CPU "}${cpu.toFixed(0)}%` : "", l.cpu >= 0 ? `The whole machine uses ${l.cpu.toFixed(0)}% of its processor, Aerie ${Math.max(l.own, 0).toFixed(1)}%` : "Processor use by Aerie");
     const known = l.net_in >= 0, cams = Object.values(l.cameras || {}).reduce((a, b) => a + b, 0);

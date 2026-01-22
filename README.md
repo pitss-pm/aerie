@@ -168,6 +168,13 @@ background settings, and starts again after a reboot if it was running. A phone
 has no ffmpeg, so it detects no motion and takes cameras that want it only when
 no other node can.
 
+The app joins the mesh by itself once it has the mesh secret, and keeps the
+mesh's cameras and storage login on the phone, encrypted with that secret, so
+it can carry on when every other node is gone. Lose the phone and the storage
+login should be revoked. Cameras are searched for on whatever networks the
+phone is on, including its hotspot. On mobile data this uploads everything the
+cameras record.
+
 ## Testing
 
 ```bash

@@ -24,7 +24,7 @@ import (
 )
 
 // maxHosts bounds what one scan asks, a /22.
-const maxHosts = 1024
+const maxHosts = 4096
 
 // Known is a configured camera.
 type Known struct {
@@ -257,8 +257,23 @@ func Scan(ctx context.Context, known []Known, candidates []string) []Found {
 	for f := range prints {
 		slices.SortFunc(prints[f], func(a, b Known) int { return strings.Compare(a.Name, b.Name) })
 	}
+	// Cameras that do not answer, as after moving to another network, cannot
+	// say what they are. Those without a password are looked for by their path.
+	answered := map[string]bool{}
+	for _, l := range prints {
+		for _, k := range l {
+			answered[k.Name] = true
+		}
+	}
+	var silent []Known
+	for _, k := range known {
+		if u, ok := parse(k.URL); ok && u.User == nil && !answered[k.Name] {
+			silent = append(silent, k)
+		}
+	}
+	slices.SortFunc(silent, func(a, b Known) int { return strings.Compare(a.Name, b.Name) })
 	var out []Found
-	if len(prints) == 0 {
+	if len(prints) == 0 && len(silent) == 0 {
 		return out
 	}
 	parallel(ctx, candidates, func(a string) {
@@ -271,7 +286,14 @@ func Scan(ctx context.Context, known []Known, candidates []string) []Found {
 		}
 		var problem error
 		tried := map[string]bool{}
-		for _, k := range prints[f] {
+		alike := slices.Clone(prints[f])
+		_, port, _ := net.SplitHostPort(a)
+		for _, k := range silent {
+			if _, p, _ := net.SplitHostPort(Address(k.URL)); p == port {
+				alike = append(alike, k)
+			}
+		}
+		for _, k := range alike {
 			target, ok := WithAddress(k.URL, a)
 			if !ok || tried[target] {
 				continue
@@ -294,7 +316,7 @@ func Scan(ctx context.Context, known []Known, candidates []string) []Found {
 				msg = problem.Error()
 			}
 			mu.Lock()
-			out = append(out, Found{Address: a, Like: prints[f][0].Name, MAC: MAC(a), Problem: msg})
+			out = append(out, Found{Address: a, Like: alike[0].Name, MAC: MAC(a), Problem: msg})
 			mu.Unlock()
 		}
 	})
@@ -318,4 +340,26 @@ func parallel[T any](ctx context.Context, items []T, f func(T)) {
 		}()
 	}
 	wg.Wait()
+}
+
+// virtual interfaces have no cameras behind them.
+var virtual = []string{"lo", "docker", "br-", "veth", "virbr", "tun", "tap", "wg", "utun", "tailscale", "rmnet", "ccmni", "dummy", "awdl", "llw", "bridge"}
+
+// LocalNetworks lists the private networks this machine is on, such as that of
+// a phone's hotspot. Some systems (Android) do not allow asking.
+func LocalNetworks() []string {
+	var out []string
+	ifaces, _ := net.Interfaces()
+	for _, i := range ifaces {
+		if i.Flags&net.FlagUp == 0 || slices.ContainsFunc(virtual, func(p string) bool { return strings.HasPrefix(i.Name, p) }) {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr().Is4() && p.Addr().IsPrivate() {
+				out = append(out, netip.PrefixFrom(p.Addr(), max(p.Bits(), 22)).Masked().String())
+			}
+		}
+	}
+	return out
 }

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -56,7 +57,9 @@ func (w logWriter) Write(p []byte) (int, error) {
 
 // Start runs a node. deviceID is used as node.id when the configuration
 // does not set one (Android hostnames are all "localhost").
-func Start(configYAML, deviceID string, logger Logger) error {
+// stateDir, when not empty, keeps the mesh's cameras and storage for the next
+// start, so that the phone can record when the other nodes are gone.
+func Start(configYAML, deviceID, stateDir string, logger Logger) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if current != nil {
@@ -67,11 +70,21 @@ func Start(configYAML, deviceID string, logger Logger) error {
 	if err != nil {
 		return err
 	}
+	if stateDir != "" {
+		cfg.Node.PoolFile = filepath.Join(stateDir, "pool.bin")
+		cfg.Node.SettingsFile = filepath.Join(stateDir, "settings.yml")
+	}
+	// Cameras that join this phone's network get new addresses: keep looking.
+	cfg.Discovery.Auto = true
+	loadErr := cfg.LoadSettings()
 	var log *slog.Logger
 	if logger != nil {
 		log = slog.New(slog.NewTextHandler(logWriter{logger}, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	} else {
 		log = slog.New(slog.DiscardHandler)
+	}
+	if loadErr != nil {
+		log.Warn("saved settings cannot be used", "err", loadErr)
 	}
 	n, err := node.New(cfg, log)
 	if err != nil {
@@ -135,6 +148,20 @@ func Overview() string {
 	b, _ := json.Marshal(inst.n.Overview())
 	return string(b)
 }
+
+// SetNetworks names the networks the phone is on, as "address/bits" separated
+// by commas, so that cameras can be searched for on them.
+func SetNetworks(cidrs string) {
+	mu.Lock()
+	inst := current
+	mu.Unlock()
+	if inst != nil && cidrs != "" {
+		inst.n.SetNetworks(strings.Split(cidrs, ","))
+	}
+}
+
+// SetDNS follows the phone to another network's name server.
+func SetDNS(server string) { node.SetDNS(server) }
 
 // SetBattery reports the battery so a phone about to die hands its cameras
 // to its peers. Call it from a battery broadcast receiver.

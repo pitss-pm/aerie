@@ -71,6 +71,9 @@ type NodeConfig struct {
 	// SettingsFile keeps what is changed in the UI, such as the storage to
 	// use. Without it such changes last until the node restarts.
 	SettingsFile string `yaml:"settings_file,omitempty"`
+	// PoolFile keeps the mesh's cameras and storage, encrypted with the mesh
+	// secret, so that this node can carry on alone after a restart.
+	PoolFile string `yaml:"pool_file,omitempty"`
 }
 
 // DefaultNodeID replaces the hostname as default node id (set by the
