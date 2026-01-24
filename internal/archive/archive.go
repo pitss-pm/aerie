@@ -129,6 +129,14 @@ func motionOf(n int, analysed bool) int32 {
 	return int32(min(n, 1<<30))
 }
 
+// Generation changes whenever the storage is switched, so caches keyed by it
+// never mix recordings from two storages. Call before use, or anywhere.
+func (a *Archive) Generation() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.gen
+}
+
 // SetLibrary switches storage (nil when it cannot be read) and starts over.
 func (a *Archive) SetLibrary(l upload.Library) {
 	a.mu.Lock()

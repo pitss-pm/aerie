@@ -1,0 +1,186 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A long recording is cut into short fragments that still cover all of it.
+func TestHLSSegments(t *testing.T) {
+	base := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
+	ps := []piece{{start: base, total: 60 * time.Second, in: 0, out: 60 * time.Second}}
+	segs, longest := hlsSegments(ps)
+	if len(segs) != 10 || longest != 6*time.Second {
+		t.Fatalf("%d segments, longest %v", len(segs), longest)
+	}
+	for i, s := range segs {
+		if s.start != base.UnixMilli() || s.total != 60000 || s.in != int64(i)*6000 || s.out != int64(i+1)*6000 || s.base != int64(i)*6000 {
+			t.Fatalf("segment %d: %+v", i, s)
+		}
+	}
+
+	// Two recordings with a gap: each is cut on its own, and the timeline
+	// position carries on across the gap.
+	segs, _ = hlsSegments([]piece{
+		{start: base, total: 12 * time.Second, in: 0, out: 12 * time.Second, base: 0},
+		{start: base.Add(20 * time.Second), total: 5 * time.Second, in: 0, out: 5 * time.Second, base: 12 * time.Second},
+	})
+	if len(segs) != 3 || segs[2].base != 12_000 || segs[2].out-segs[2].in != 5000 {
+		t.Fatalf("segments across a gap: %+v", segs)
+	}
+
+	// A range that starts inside a recording is cut from there.
+	segs, _ = hlsSegments([]piece{{start: base, total: 20 * time.Second, in: 2 * time.Second, out: 7 * time.Second, base: -2 * time.Second}})
+	if len(segs) != 1 || segs[0].in != 2000 || segs[0].out != 7000 || segs[0].base != -2000 {
+		t.Fatalf("partial recording: %+v", segs)
+	}
+
+	// A span too long for the most segments gets longer ones.
+	total := time.Duration(maxSegments) * 10 * time.Second
+	segs, longest = hlsSegments([]piece{{start: base, total: total, in: 0, out: total}})
+	if len(segs) != maxSegments || longest != 10*time.Second {
+		t.Fatalf("%d segments, longest %v", len(segs), longest)
+	}
+}
+
+func testCache(limit int64, size func(string) int64) *clipCache[string] {
+	return newClipCache(limit, size)
+}
+
+// The cache drops the least recently used recording when it is full, and
+// loads it again next time.
+func TestClipCacheEvicts(t *testing.T) {
+	c := testCache(15, func(s string) int64 { return int64(len(s)) })
+	loads := map[string]int{}
+	get := func(k string) string {
+		v, err := c.get(context.Background(), clipKey{cam: k}, func(context.Context) (string, error) {
+			loads[k]++
+			return k + "-value", nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	get("a")
+	time.Sleep(time.Millisecond) // so the order of use is clear
+	get("b")
+	time.Sleep(time.Millisecond)
+	get("c") // 3 * 7 bytes: the oldest, a, goes
+	if loads["a"] != 1 {
+		t.Fatalf("loads %v", loads)
+	}
+	get("a")
+	if loads["a"] != 2 {
+		t.Fatalf("a was kept: %v", loads)
+	}
+	// A recording larger than the whole cache is handed out but not kept.
+	big := "0123456789012345678901234567890"
+	if v, _ := c.get(context.Background(), clipKey{cam: "big"}, func(context.Context) (string, error) { return big, nil }); v != big {
+		t.Fatal(v)
+	}
+	if c.bytes > 15 {
+		t.Fatalf("an oversized recording was kept: %d bytes", c.bytes)
+	}
+}
+
+// Requests for the same recording share one load.
+func TestClipCacheSharesLoad(t *testing.T) {
+	c := testCache(1<<20, func(s string) int64 { return int64(len(s)) })
+	var mu sync.Mutex
+	loads := 0
+	load := func(context.Context) (string, error) {
+		mu.Lock()
+		loads++
+		mu.Unlock()
+		time.Sleep(30 * time.Millisecond)
+		return "video", nil
+	}
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if v, err := c.get(context.Background(), clipKey{cam: "a"}, load); err != nil || v != "video" {
+				t.Errorf("%q %v", v, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if loads != 1 {
+		t.Fatalf("%d loads", loads)
+	}
+}
+
+// When the request that was loading a recording goes away, the others try
+// again with their own context instead of inheriting its failure.
+func TestClipCacheRetriesAfterAbortedLoad(t *testing.T) {
+	c := testCache(1<<20, func(s string) int64 { return int64(len(s)) })
+	key := clipKey{cam: "a"}
+	started, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	calls := 0
+	ctx1, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.get(ctx1, key, func(ctx context.Context) (string, error) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				close(started)
+				<-release
+				cancel() // the viewer moved on
+				return "", ctx.Err()
+			}
+			return "ok", nil
+		})
+	}()
+	<-started
+	// A second viewer asks for the same recording while it is loading. It
+	// either waits for it or starts its own load, so let the first finish.
+	type result struct {
+		v   string
+		err error
+	}
+	second := make(chan result, 1)
+	go func() {
+		v, err := c.get(context.Background(), key, func(context.Context) (string, error) {
+			mu.Lock()
+			calls++
+			mu.Unlock()
+			return "ok", nil
+		})
+		second <- result{v, err}
+	}()
+	close(release)
+	<-done
+	if got := <-second; got.err != nil || got.v != "ok" {
+		t.Fatalf("%q %v", got.v, got.err)
+	}
+	if mu.Lock(); calls != 2 {
+		t.Fatalf("%d calls", calls)
+	}
+	mu.Unlock()
+
+	// A real error is shared, not retried.
+	calls = 0
+	boom := errors.New("storage failed")
+	for range 2 {
+		if _, err := c.get(context.Background(), clipKey{cam: "b"}, func(context.Context) (string, error) {
+			calls++
+			return "", boom
+		}); !errors.Is(err, boom) {
+			t.Fatalf("err %v", err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("%d calls", calls) // one per request: failures are not cached
+	}
+}

@@ -44,6 +44,7 @@ type nvrAPI struct {
 	ffmpeg  string
 
 	transcodes chan struct{}
+	clips      *clipCache[*live.Clip] // parsed recordings shared by the segments cut from them
 
 	confMu sync.Mutex
 	seen   string // the pool that cur was made for
@@ -57,7 +58,8 @@ type nvrAPI struct {
 // EnableNVR adds the extended API, and the web UI if uiDir is set.
 // Call it before serving.
 func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
-	a := &nvrAPI{s: s, base: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes)}
+	a := &nvrAPI{s: s, base: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
+		clips: newClipCache[*live.Clip](clipCacheLimit, (*live.Clip).Size)}
 	a.ffmpeg, _ = exec.LookPath(s.n.Config().Node.FFmpegPath)
 	s.nvr = a
 	s.mux.HandleFunc("POST /api/login", a.login)
