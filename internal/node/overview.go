@@ -85,8 +85,19 @@ func (n *Node) load() *mesh.Load {
 	if n.cfg.Node.PoolFile != "" {
 		folder = filepath.Dir(n.cfg.Node.PoolFile)
 	}
-	l := &mesh.Load{Load: n.sys.Load(), Sent: n.up.Stats().Bytes, MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
-		Clients: n.Clients.Load(), Viewers: n.Viewers.Load()}
+	up := n.up.Detail()
+	l := &mesh.Load{Load: n.sys.Load(), Sent: up.Bytes, MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
+		Clients: n.Clients.Load(), Viewers: n.Viewers.Load(),
+		UploadQueues: up.Cameras, UploadActive: up.InProgress, UploadLog: recent(up.Log, 10)}
+	rings := n.store.Rings()
+	if len(rings) > 0 {
+		l.Buffers = make(map[string]mesh.Buffer, len(rings))
+		for _, r := range rings {
+			st := r.Status()
+			l.Buffers[st.Camera] = mesh.Buffer{Segments: st.Segments, Bytes: st.MemoryBytes,
+				Pending: st.PendingBytes, PendingSegments: st.PendingCount}
+		}
+	}
 	n.rates.mu.Lock()
 	defer n.rates.mu.Unlock()
 	l.Cameras, l.Upload, l.Received = maps.Clone(n.rates.cameras), n.rates.upload, n.rates.received
@@ -102,6 +113,14 @@ func (n *Node) load() *mesh.Load {
 	return l
 }
 
+// recent keeps at most n of the newest entries.
+func recent[T any](list []T, n int) []T {
+	if len(list) > n {
+		return list[:n]
+	}
+	return list
+}
+
 // Overview is the whole system as seen from this node, for the mesh page and
 // the status bar. It holds no addresses of cameras and no credentials.
 type Overview struct {
@@ -112,6 +131,7 @@ type Overview struct {
 	Nodes       []OverviewNode   `json:"nodes"`
 	Cameras     []OverviewCamera `json:"cameras"`
 	Storage     OverviewStorage  `json:"storage"`
+	Uploads     upload.Activity  `json:"uploads"`
 	PoolVersion int64            `json:"pool_version"`
 	Discovery   OverviewSearch   `json:"discovery"`
 }
@@ -158,6 +178,11 @@ type OverviewCamera struct {
 	Error  string  `json:"error,omitempty"`
 	Upload bool    `json:"upload"`
 	On     bool    `json:"on"`
+	// What this camera holds in memory and still has to upload here.
+	MemoryBytes     int64         `json:"memory_bytes"`
+	PendingBytes    int64         `json:"pending_bytes"`
+	PendingSegments int           `json:"pending_segments"`
+	Queue           *upload.Queue `json:"queue,omitempty"`
 }
 
 // OverviewStorage is where recordings go.
@@ -183,7 +208,12 @@ var storageNames = map[string]string{"gdrive": "Google Drive", "onedrive": "OneD
 func (n *Node) Overview() Overview {
 	pool := n.Pool()
 	st := n.Status()
-	o := Overview{Node: n.cfg.Node.ID, Mesh: n.mesh != nil, PoolVersion: pool.Version, Nodes: []OverviewNode{}, Cameras: []OverviewCamera{}}
+	activity := n.up.Activity()
+	byCamera := map[string]upload.Queue{}
+	for _, q := range activity.Cameras {
+		byCamera[q.Camera] = q
+	}
+	o := Overview{Node: n.cfg.Node.ID, Mesh: n.mesh != nil, PoolVersion: pool.Version, Nodes: []OverviewNode{}, Cameras: []OverviewCamera{}, Uploads: activity}
 	var members []mesh.Member
 	if n.mesh != nil {
 		o.Settling, o.Timeout = n.mesh.Settling(), n.cfg.Mesh.FailureTimeout.D().Seconds()
@@ -218,6 +248,12 @@ func (n *Node) Overview() Overview {
 		pc, ok := pool.Cameras[c.Name]
 		oc := OverviewCamera{Name: c.Name, Owner: c.Owner, Active: active[c.Name], Rate: rate[c.Name],
 			Motion: moving[c.Name], On: ok && pc.IsEnabled(), Upload: pc.UploadEnabled()}
+		if c.Buffer != nil {
+			oc.MemoryBytes, oc.PendingBytes, oc.PendingSegments = c.Buffer.MemoryBytes, c.Buffer.PendingBytes, c.Buffer.PendingCount
+		}
+		if q, found := byCamera[c.Name]; found {
+			oc.Queue = &q
+		}
 		if c.Runtime != nil {
 			oc.FPS = c.Runtime.FPS
 			if c.Runtime.State != "streaming" {

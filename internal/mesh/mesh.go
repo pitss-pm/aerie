@@ -27,6 +27,7 @@ import (
 
 	"aerie/internal/config"
 	"aerie/internal/sysload"
+	"aerie/internal/upload"
 )
 
 // startTTL is the time to live that unicast heartbeats leave with.
@@ -119,6 +120,22 @@ type Load struct {
 	Cameras map[string]int64 `json:"cameras,omitempty"`
 	// Motion lists the cameras on which something moves.
 	Motion []string `json:"motion,omitempty"`
+	// Buffers is what each camera holds in memory.
+	Buffers map[string]Buffer `json:"buffers,omitempty"`
+	// UploadQueues is what each camera still has to upload.
+	UploadQueues []upload.Queue `json:"upload_queues,omitempty"`
+	// UploadActive lists the uploads being sent right now.
+	UploadActive []upload.Active `json:"upload_active,omitempty"`
+	// UploadLog holds the latest attempts, shortened to fit a heartbeat.
+	UploadLog []upload.Event `json:"upload_log,omitempty"`
+}
+
+// Buffer is a camera's memory use, as shared with the mesh.
+type Buffer struct {
+	Segments        int   `json:"segments"`
+	Bytes           int64 `json:"bytes"`
+	Pending         int64 `json:"pending"`
+	PendingSegments int   `json:"pending_segments"`
 }
 
 // Member is a node as seen from here.
