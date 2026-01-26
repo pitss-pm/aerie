@@ -70,3 +70,70 @@ func TestClock(t *testing.T) {
 		}
 	}
 }
+
+// Samples keep the rate they were taken at: changing motion.fps does not make
+// old, fully analysed video look unchecked (or the other way round).
+func TestCountAcrossFPSChange(t *testing.T) {
+	tr := NewTracker(slog.New(slog.DiscardHandler))
+	c := &track{fps: 1, running: true}
+	tr.cams["yard"] = c
+	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for i := range 10 { // 10 seconds at one picture a second, nothing moved
+		tr.add("yard", start.Add(time.Duration(i)*time.Second), 0, 0)
+	}
+	if _, ok := tr.Count("yard", start, start.Add(10*time.Second)); !ok {
+		t.Fatal("fully analysed video was called unchecked")
+	}
+	c.fps = 5 // the setting changes
+	if _, ok := tr.Count("yard", start, start.Add(10*time.Second)); !ok {
+		t.Fatal("old samples were judged by the new rate")
+	}
+	for i := range 10 { // and the new samples are at five a second
+		tr.add("yard", start.Add(10*time.Second+time.Duration(i)*200*time.Millisecond), 1, 0)
+	}
+	if n, ok := tr.Count("yard", start.Add(10*time.Second), start.Add(12*time.Second)); !ok || n != 10 {
+		t.Fatalf("%d %v", n, ok)
+	}
+}
+
+// A subscriber that falls behind still gets the latest state, not a stale one.
+func TestEventsKeepTheLatest(t *testing.T) {
+	tr := NewTracker(slog.New(slog.DiscardHandler))
+	events, cancel := tr.Subscribe()
+	defer cancel()
+	tr.cams["yard"] = &track{fps: 2, running: true}
+	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	for i := range 200 { // 100 on and off pairs, never read meanwhile
+		n := 0
+		if i%2 == 0 {
+			n = 1
+		}
+		tr.add("yard", start.Add(time.Duration(i)*time.Second), n, 0)
+	}
+	var last Event
+	for {
+		select {
+		case e := <-events:
+			last = e
+			continue
+		default:
+		}
+		break
+	}
+	if last.Active || tr.Active("yard") {
+		t.Fatalf("last event %+v, active %v", last, tr.Active("yard"))
+	}
+}
+
+// The rate is measured over the window that has samples, not a fixed one.
+func TestFPS(t *testing.T) {
+	tr := NewTracker(slog.New(slog.DiscardHandler))
+	tr.cams["yard"] = &track{fps: 5, running: true}
+	now := time.Now()
+	for i := range 11 { // two seconds at five a second
+		tr.add("yard", now.Add(-2*time.Second+time.Duration(i)*200*time.Millisecond), 0, 0)
+	}
+	if got := tr.FPS("yard"); got < 4.5 || got > 5.5 {
+		t.Fatalf("fps %v", got)
+	}
+}
