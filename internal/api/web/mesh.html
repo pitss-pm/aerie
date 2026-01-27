@@ -40,6 +40,9 @@ table { width:100%; border-collapse:collapse; font-size:14px; } th { text-align:
     <div id="nodes"></div>
     <section id="links-box"><h2>Links</h2><div class="scroll"><table id="links"></table></div></section>
     <section><h2>Cameras</h2><div class="scroll"><table id="cameras"></table></div></section>
+    <section id="queues-box"><h2>Queues by camera</h2><p class="dim">What each camera holds in memory and has left to upload on its device.</p><div class="scroll"><table id="queues"></table></div></section>
+    <section id="uploading-box"><h2>Uploads in progress</h2><div class="scroll"><table id="uploading"></table></div></section>
+    <section id="log-box"><h2>Upload log</h2><div class="scroll"><table id="upload-log"></table></div></section>
     <p id="alone" class="dim" hidden>This device works alone. To share the cameras, run Aerie on another computer or Android phone on this network, and give both <code>mesh: {enabled: true, secret: …}</code> with the same secret. If one fails, the others take over its cameras.</p>
   </div>
 </main>
@@ -203,6 +206,8 @@ function card(o, n) {
   row("Video in memory", `${size(l.mem_used || 0)} of ${size(n.mem_budget)}`, meter(Math.min(100, (l.mem_used || 0) / Math.max(n.mem_budget, 1) * 100), l.pressure));
   row("Memory pressure", el("span", { className: l.pressure ? "error" : "ok", textContent: l.pressure ? "⚠ Short of memory" : "✓ None" }));
   row("Data since start", `↓ ${size(l.received || 0)} from cameras, ↑ ${size(l.sent || 0)} to storage`);
+  const qs = l.upload_queues || [], act = l.upload_active || [], queued = qs.reduce((a, q) => a + q.ready_bytes + q.staged_bytes, 0);
+  if (queued || act.length) row("Upload queue", `${size(queued)} waiting${act.length ? `, ${count(act.length, "file")} sending` : ""}`);
   if (l.disk_total) row("Disk space", `${size(l.disk_free)} free of ${size(l.disk_total)}`);
   if (l.disk_read >= 0) row("Disk", `${rate(l.disk_read)} read, ${rate(l.disk_write)} written`);
   row(n.self ? "Running for" : "Seen for", time(n.up));
@@ -228,8 +233,29 @@ function draw(o) {
   const links = o.nodes.flatMap(n => Object.entries(n.links || {}).map(([id, l]) => [n.id, id, ms(l.rtt), hopText(l.hops), l.loss > .1 ? { text: `⚠ ${(l.loss * 100).toFixed(0)}%`, cls: "warn" } : `${(l.loss * 100).toFixed(0)}%`]));
   $("links-box").hidden = !links.length;
   table("links", ["Measured by", "About", "Latency", "Hops", "Heartbeats lost"], links);
-  table("cameras", ["Camera", "Recorded by", "Video", "Motion", "State"], o.cameras.map(c => [c.name, c.active || c.owner || "–", c.active ? rate(c.rate) : "–", c.motion ? "Now" : "–",
-    !c.on ? "Off" : c.active ? (c.owner && c.owner !== c.active ? { text: "Moving to " + c.owner, cls: "warn" } : { text: "✓ Recording", cls: "ok" }) : { text: "✕ " + (c.error || "Not connected"), cls: "error" }]));
+  table("cameras", ["Camera", "Recorded by", "Video", "In memory", "Upload queue", "Motion", "State"], o.cameras.map(c => { const q = c.queue || {}; return [c.name, c.active || c.owner || "–", c.active ? rate(c.rate) : "–",
+    c.memory_bytes ? size(c.memory_bytes) + (c.pending_bytes ? ` (${size(c.pending_bytes)} to upload)` : "") : "–",
+    q.ready_files || q.inflight_files || q.staged_files ? `${count(q.ready_files || 0, "file")} ready, ${count(q.inflight_files || 0, "sending")}, ${count(q.staged_files || 0, "staged")}${q.failures ? `, ${count(q.failures, "failure")}` : ""}` : "–",
+    c.motion ? "Now" : "–",
+    !c.on ? "Off" : c.active ? (c.owner && c.owner !== c.active ? { text: "Moving to " + c.owner, cls: "warn" } : { text: "✓ Recording", cls: "ok" }) : { text: "✕ " + (c.error || "Not connected"), cls: "error" }]; }));
+  const u = o.uploads || {}, sending = u.in_progress || [], log = u.log || [];
+  const queues = [];
+  for (const n of o.nodes) {
+    const l = n.load || {}, bufs = l.buffers || {}, qs = new Map((l.upload_queues || []).map(q => [q.camera, q]));
+    for (const cam of [...new Set([...Object.keys(bufs), ...qs.keys()])].sort()) {
+      const b = bufs[cam] || {}, q = qs.get(cam) || {};
+      queues.push([n.id, cam, b.bytes ? size(b.bytes) : "–", b.pending ? `${size(b.pending)}${b.pending_segments ? ` (${count(b.pending_segments, "recording")})` : ""}` : "–",
+        q.ready_bytes ? size(q.ready_bytes) : "–", q.inflight_files ? count(q.inflight_files, "file") : "–",
+        q.uploaded_bytes ? size(q.uploaded_bytes) : "–", q.failures ? { text: count(q.failures, "failure"), cls: "warn" } : "–"]);
+    }
+  }
+  $("queues-box").hidden = !queues.length;
+  table("queues", ["Device", "Camera", "In memory", "Waiting to upload", "Ready to send", "Sending", "Uploaded", "Failures"], queues);
+  $("uploading-box").hidden = !sending.length;
+  table("uploading", ["Camera", "File", "Sent", "Started", "Attempt"], sending.map(a => [a.camera, cut(a.key.split("/").pop(), 34, 6), `${size(a.sent)} of ${size(a.size)}`, time((Date.now() - Date.parse(a.started)) / 1000) + " ago", String(a.attempts)]));
+  $("log-box").hidden = !log.length;
+  table("upload-log", ["When", "Camera", "File", "Result", "Size", "Took"], log.map(e => [new Date(e.time).toLocaleTimeString(), e.camera, cut(e.key.split("/").pop(), 30, 6),
+    e.ok ? { text: "✓ Sent", cls: "ok" } : { text: "✕ " + (e.error || "Failed"), cls: "error" }, size(e.size), e.duration.toFixed(2) + " s"]));
   $("alone").hidden = o.mesh;
 }
 addEventListener("aerie-overview", e => {
