@@ -27,7 +27,28 @@ type Settings struct {
 	Cameras map[string]CameraSetting `yaml:"cameras,omitempty"`
 	// Discovery is what finding cameras has led to.
 	Discovery *DiscoverySettings `yaml:"discovery,omitempty"`
+	// Extras switches off optional work, to save CPU.
+	Extras *ExtraSetting `yaml:"extras,omitempty"`
 }
+
+// ExtraSetting switches off optional work. A missing value is on.
+type ExtraSetting struct {
+	// Motion analyses the video for motion, which needs ffmpeg.
+	Motion *bool `yaml:"motion,omitempty"`
+	// Detection follows what motion finds.
+	Detection *bool `yaml:"detection,omitempty"`
+	// Events keeps what detection found as events.
+	Events *bool `yaml:"events,omitempty"`
+}
+
+// MotionOn tells whether motion analysis runs.
+func (e ExtraSetting) MotionOn() bool { return e.Motion == nil || *e.Motion }
+
+// DetectionOn tells whether detections are followed.
+func (e ExtraSetting) DetectionOn() bool { return e.Detection == nil || *e.Detection }
+
+// EventsOn tells whether detections are kept as events.
+func (e ExtraSetting) EventsOn() bool { return e.Events == nil || *e.Events }
 
 // DiscoverySettings hold addresses only: how to sign in comes from the camera
 // that a new one is like, so no password is stored twice.

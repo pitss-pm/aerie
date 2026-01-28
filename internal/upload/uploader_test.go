@@ -175,3 +175,39 @@ func TestKeyEnd(t *testing.T) {
 		}
 	}
 }
+
+// Flush sends a batch that would otherwise wait for its file to fill, as
+// happens before memory limits are made smaller.
+func TestFlushSendsWaitingVideo(t *testing.T) {
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		got.Add(1)
+	}))
+	defer srv.Close()
+	cfg := config.StorageConfig{Type: "http", HTTP: config.HTTPSink{URL: srv.URL + "/{key}", Method: "PUT"},
+		Concurrency: 1, Timeout: config.Duration(5 * time.Second), MaxBackoff: config.Duration(50 * time.Millisecond),
+		MinFileSize: 1 << 20, MaxFileWait: config.Duration(time.Hour)}
+	u, err := New("n1", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.Run(ctx)
+	ring.Cut(time.Now(), true)
+	ring.Write([]byte("video-bytes"))
+	ring.Close(time.Now())
+	time.Sleep(200 * time.Millisecond)
+	if got.Load() != 0 {
+		t.Fatal("uploaded without a flush")
+	}
+	fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer fcancel()
+	if !u.Flush(fctx) || got.Load() != 1 {
+		t.Fatalf("flush: %d uploads", got.Load())
+	}
+}

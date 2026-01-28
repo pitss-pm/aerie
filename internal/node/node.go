@@ -24,11 +24,13 @@ import (
 	"aerie/internal/archive"
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/event"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
 	"aerie/internal/placement"
 	"aerie/internal/sysload"
+	"aerie/internal/track"
 	"aerie/internal/upload"
 )
 
@@ -41,6 +43,7 @@ type Node struct {
 	up        *upload.Uploader
 	arc       *archive.Archive
 	motion    *motion.Tracker
+	events    *event.Store
 	sys       *sysload.Sampler
 	rates     rates
 	mesh      *mesh.Mesh
@@ -69,6 +72,11 @@ type Node struct {
 	disco  discovery
 	base   config.StorageConfig // of the configuration file
 
+	trackMu  sync.Mutex
+	trackers map[string]*track.Tracker
+	extrasMu sync.Mutex
+	extras   config.ExtraSetting
+
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
 }
@@ -92,6 +100,9 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	}
 	n.pool = &pool
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	if cfg.Saved.Extras != nil {
+		n.extras = *cfg.Saved.Extras
+	}
 	if n.base.Type == "" {
 		n.base = pool.Storage
 	}
@@ -112,7 +123,10 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.up = up
 	n.store.OnSegmentClosed(up.Enqueue)
 	n.sys = sysload.New()
+	n.events = event.New(500, 24*time.Hour)
+	n.trackers = map[string]*track.Tracker{}
 	n.motion = motion.NewTracker(log)
+	n.motion.OnFrame(n.detected)
 	up.OnMotion(n.motion.Lag, n.motion.Count)
 	n.arc = archive.New(n.store.Get, log)
 	n.arc.OnMotion(n.motion.Count)
@@ -374,7 +388,7 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
-	if cam.Motion.On() {
+	if cam.Motion.On() && n.MotionOn() {
 		if n.hasFFmpeg {
 			r.motion, r.detector = n.motion, motion.NewDetector(cam.Motion)
 		} else {

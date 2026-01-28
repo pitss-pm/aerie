@@ -79,8 +79,16 @@ func TestNVR(t *testing.T) {
 	if strings.Contains(body, "pw@") || !json.Valid([]byte(body)) {
 		t.Fatal("bad /api/config")
 	}
-	if r := do("DELETE", "/api/events/x", "", c); r.StatusCode != 501 {
-		t.Fatalf("unported call: %d", r.StatusCode)
+	if r := do("DELETE", "/api/events/x", "", c); r.StatusCode != 404 {
+		t.Fatalf("unknown event: %d", r.StatusCode)
+	}
+	for _, p := range []string{"/api/events", "/api/events/summary"} {
+		if r := do("GET", p, "", c); r.StatusCode != 200 {
+			t.Fatalf("%s: %d %s", p, r.StatusCode, text(r))
+		}
+	}
+	if r := do("GET", "/api/events/nope", "", c); r.StatusCode != 404 {
+		t.Fatalf("unknown event: %d", r.StatusCode)
 	}
 	if r := do("GET", "/aerie/storage", "", nil); r.StatusCode != 302 {
 		t.Fatalf("settings page without a session: %d", r.StatusCode)
