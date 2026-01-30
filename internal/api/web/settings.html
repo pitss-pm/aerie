@@ -51,7 +51,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
 <main>
   <a class="back" href="/">← Back to cameras</a>
   <h1>Settings</h1>
-  <nav><a href="?tab=cameras">Cameras</a><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a></nav>
+  <nav><a href="?tab=cameras">Cameras</a><a href="?tab=storage">Storage</a><a href="?tab=memory">Memory</a><a href="?tab=features">Features</a></nav>
   <div class="panel">
   <p id="loading" class="dim" role="status">Loading…</p>
   <div id="together" class="effect" aria-live="polite" hidden></div>
@@ -109,6 +109,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
       <div class="row"><label for="mem-min">Always allow<span class="dim">Video may always use this much.</span><span class="dim why">If the system is short of memory, Aerie still takes this, and reports memory pressure.</span></label><span class="field"><input id="mem-min" type="number" min="16" step="1"> MB</span></div>
       <div class="row"><label for="mem-max">Never more than<span class="dim">The most video may use. Empty for no limit.</span><span class="dim why">It decides how far back instant playback reaches, and how long an outage of the storage is survived. It cannot go past the container&rsquo;s limit.</span></label><span class="field"><input id="mem-max" type="number" min="32" step="1"> MB</span></div>
       <div class="row"><label for="mem-percent">Share of free memory<span class="dim">Between the two limits above, take at most this share of the memory that is free.</span><span class="dim why">Higher keeps more video but leaves less for other programs on the server.</span></label><span class="field"><input id="mem-percent" type="number" min="1" max="95" step="1"> %</span></div>
+      <p class="dim">Lowering these uploads what is waiting in memory first, so no video is lost to the smaller buffer.</p>
       <div class="row"><label for="mem-chunk">Chunk size<span class="dim">Memory is set aside in steps of this size as video arrives.</span><span class="dim why">Each camera can waste up to one step. Larger steps mean slightly less work, smaller ones waste less; it makes little difference below 4 MB.</span></label><select id="mem-chunk"></select></div>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
@@ -130,7 +131,7 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
     <section>
       <h2>Memory for each camera</h2>
       <p class="dim">Keep is how long this camera&rsquo;s uploaded video stays for instant playback; it replaces the value above. Limit is the most that is held while storage cannot be reached: beyond it the oldest is lost, so set it only to stop one camera from crowding out the others. At least 1 MB and twice the smallest file.</p>
-      <div class="scroll"><table><thead><tr><th>Camera</th><th>In use now</th><th>Keep (seconds)</th><th>Limit (MB)</th></tr></thead><tbody id="camera-rows"></tbody></table></div>
+      <div class="scroll"><table><thead><tr><th>Camera</th><th>In use now</th><th>Waiting to upload</th><th>Keep (seconds)</th><th>Limit (MB)</th></tr></thead><tbody id="camera-rows"></tbody></table></div>
       <p class="dim">A camera whose values change reconnects.</p>
       <p class="message" role="status"></p>
       <button class="main">Save</button>
@@ -147,6 +148,18 @@ nav { display:flex; gap:8px; margin-bottom:12px; } nav a { padding:6px 12px; bor
     </section>
     <section id="found-box" hidden><h2>Found, not added</h2><div id="found"></div></section>
     <section id="added-box" hidden><h2>Added by searching</h2><p class="dim">Removing one keeps its recordings, and it is not added again.</p><div id="added"></div></section>
+  </form>
+
+  <form id="features" data-tab="features" hidden novalidate>
+    <section>
+      <h2>Work that can be switched off</h2>
+      <p class="dim">Off saves processor time and keeps the device cooler. Recording and uploads carry on.</p>
+      <div class="row"><label for="feat-motion">Analyse video for motion<span class="dim">Finds what moves, to trigger detection and show it in the live view and timeline.</span><span class="dim why">Runs ffmpeg on every camera and is the heaviest of these. Without it there are no events.</span></label><input id="feat-motion" type="checkbox"></div>
+      <div class="row"><label for="feat-detection">Follow what moves<span class="dim">Matches motion from picture to picture and gives each object a track.</span><span class="dim why">Cheap by itself. A detection model, when one is set up, is the costly part.</span></label><input id="feat-detection" type="checkbox"></div>
+      <div class="row"><label for="feat-events">Keep events<span class="dim">Saves each tracked object with its score, box and picture, for the events API and UI.</span><span class="dim why">Off still records video; only the event list and its pictures are dropped.</span></label><input id="feat-events" type="checkbox"></div>
+      <p class="message" role="status"></p>
+      <button class="main">Save</button>
+    </section>
   </form>
 
   </div>
@@ -240,7 +253,7 @@ function fill({ settings: s, storage, cameras }) {
   effect();
 }
 
-const tab = ["cameras", "memory"].find(t => t === new URLSearchParams(location.search).get("tab")) || "storage";
+const tab = ["cameras", "memory", "features"].find(t => t === new URLSearchParams(location.search).get("tab")) || "storage";
 if (top !== self) document.body.classList.add("embedded");
 document.querySelector(`nav a[href$="${tab}"]`).setAttribute("aria-current", "page");
 for (const a of document.querySelectorAll("nav a")) if (top !== self) a.target = "_self";
@@ -314,7 +327,8 @@ function drawSettings(s) {
   if (FIELDS[s.storage]) drawFields();
   const m = s.memory, y = s.system;
   $("mem-used").style.width = Math.min(100, y.used / Math.max(y.budget, 1) * 100) + "%";
-  $("mem-usage").textContent = `${Math.round(y.used / MB)} MB of ${Math.round(y.budget / MB)} MB in use` + (y.total ? ` · ${(y.total / 1024 / MB).toFixed(1)} GB in the system, ${(y.available / 1024 / MB).toFixed(1)} GB free` : "");
+  const waiting = (s.cameras || []).reduce((n, c) => n + (c.pending || 0), 0);
+  $("mem-usage").textContent = `${Math.round(y.used / MB)} MB of ${Math.round(y.budget / MB)} MB in use` + (waiting ? ` · ${size(waiting)} waiting to upload` : "") + (y.total ? ` · ${(y.total / 1024 / MB).toFixed(1)} GB in the system, ${(y.available / 1024 / MB).toFixed(1)} GB free` : "");
   $("mem-min").value = Math.round(m.min / MB); $("mem-max").value = m.max ? Math.round(m.max / MB) : ""; $("mem-percent").value = m.percent;
   const sizes = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
   if (!sizes.includes(m.chunk / 1024)) sizes.push(m.chunk / 1024);
@@ -325,8 +339,10 @@ function drawSettings(s) {
   $("min-size").value = s.files.min_size ? Math.round(s.files.min_size / MB) : ""; $("max-wait").value = Math.round(s.files.max_wait);
   filesEffect();
   drawCameras(s);
+  const x = s.extras || {};
+  $("feat-motion").checked = x.motion !== false; $("feat-detection").checked = x.detection !== false; $("feat-events").checked = x.events !== false;
   $("loading").hidden = true;
-  for (const id of ["backend", "files", "memory", "recording", "percamera"]) $(id).hidden = $(id).dataset.tab !== tab;
+  for (const id of ["backend", "files", "memory", "recording", "percamera", "features"]) $(id).hidden = $(id).dataset.tab !== tab;
 }
 
 function filesEffect() {
@@ -351,13 +367,19 @@ function drawCameras(s) {
     const cell = (...kids) => { const td = document.createElement("td"); td.append(...kids); tr.append(td); };
     const input = (cls, label, value, min) => Object.assign(document.createElement("input"), { type: "number", min, step: 1, value, className: cls, ariaLabel: `${label} for ${c.name}` });
     cell(c.name);
-    cell(c.here ? size(c.memory) + (c.pending ? `, ${size(c.pending)} waiting` : "") : s.mesh ? "On another device" : "Reconnecting");
+    cell(c.here ? size(c.memory) : s.mesh ? "On another device" : "Reconnecting");
+    cell(c.here ? (c.pending ? `${size(c.pending)} in ${c.pending_segments || 1} recordings` : "Nothing") : "–");
     cell(input("keep", "Seconds to keep", Math.round(c.hot_window), 5));
     cell(input("limit", "Limit in MB", c.max_pending ? Math.round(c.max_pending / MB) : "", 8));
     tr.dataset.name = c.name;
     return tr;
   }));
 }
+$("features").addEventListener("submit", e => {
+  e.preventDefault();
+  send(e.target, "extras", { motion: $("feat-motion").checked, detection: $("feat-detection").checked, events: $("feat-events").checked },
+    "Saved." + ($("feat-motion").checked ? "" : " Cameras reconnect without motion analysis."));
+});
 $("percamera").addEventListener("submit", e => {
   e.preventDefault();
   const changed = [...$("camera-rows").rows].map(r => ({ name: r.dataset.name, hot_window: +r.querySelector(".keep").value, max_pending: Math.round(+r.querySelector(".limit").value) * MB }))

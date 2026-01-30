@@ -53,6 +53,17 @@ type Tracker struct {
 	mu   sync.Mutex
 	cams map[string]*track
 	subs map[chan Event]bool
+
+	onFrame func(camera string, at time.Time, frame []byte, w, h int, boxes []Box)
+}
+
+// OnFrame sets a function called with every analysed picture and the boxes
+// motion found in it, before they are counted. The frame is only valid during
+// the call. Call it before the camera runs.
+func (t *Tracker) OnFrame(f func(camera string, at time.Time, frame []byte, w, h int, boxes []Box)) {
+	t.mu.Lock()
+	t.onFrame = f
+	t.mu.Unlock()
 }
 
 // NewTracker returns an empty tracker.
@@ -299,7 +310,15 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 		if _, err = io.ReadFull(out, frame); err != nil {
 			break
 		}
-		t.add(camera, clock.tick(time.Now()), len(d.Detect(frame[:luma])), cfg.OffDelay.D())
+		at := clock.tick(time.Now())
+		boxes := d.Detect(frame[:luma])
+		t.add(camera, at, len(boxes), cfg.OffDelay.D())
+		t.mu.Lock()
+		hook := t.onFrame
+		t.mu.Unlock()
+		if hook != nil {
+			hook(camera, at, frame, cfg.Width, cfg.Height, boxes)
+		}
 	}
 	cancel()
 	cmd.Wait()

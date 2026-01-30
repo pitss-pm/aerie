@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata" // the UI asks for summaries in the viewer's time zone
 
 	"aerie/internal/archive"
+	"aerie/internal/event"
 	"aerie/internal/live"
 )
 
@@ -101,6 +102,7 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 	}
 	zone := queryZone(r)
 	days := []*day{}
+	byHour := map[string]*hour{}
 	a.s.n.Archive().Each(cam, func(rec archive.Recording) {
 		t := rec.Start.In(zone)
 		d, h := t.Format("2006-01-02"), t.Format("15")
@@ -112,10 +114,23 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 			cur.Hours = append(cur.Hours, &hour{Hour: h})
 		}
 		last := cur.Hours[len(cur.Hours)-1]
+		byHour[d+"|"+h] = last
 		last.length += rec.End.Sub(rec.Start)
 		last.Motion += rec.Motion
 		last.Duration = int(last.length.Round(time.Second).Seconds())
 	})
+	// Events are what the UI marks on the timeline, per hour and day.
+	for _, e := range a.s.n.Events().List(event.Filter{}) {
+		t := time.UnixMilli(int64(e.StartTime * 1000)).In(zone)
+		if h := byHour[t.Format("2006-01-02")+"|"+t.Format("15")]; h != nil {
+			h.Events++
+		}
+	}
+	for _, d := range days {
+		for _, h := range d.Hours {
+			d.Events += h.Events
+		}
+	}
 	slices.Reverse(days) // newest first
 	for _, d := range days {
 		slices.Reverse(d.Hours)
@@ -148,10 +163,15 @@ func (a *nvrAPI) motionActivity(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		for _, rec := range a.s.n.Archive().Range(cam, from, to) {
-			if rec.Motion == 0 || !rec.Start.After(from) || !rec.End.Before(to) {
+			// A recording that only crosses the edge still draws inside it.
+			if rec.Motion == 0 || rec.End.Before(from) || rec.Start.After(to) {
 				continue
 			}
-			t := rec.Start.Unix() / scale * scale
+			start := rec.Start
+			if start.Before(from) {
+				start = from
+			}
+			t := start.Unix() / scale * scale
 			first, last = min(first, t), max(last, t)
 			b := most[t]
 			if b == nil {
@@ -505,6 +525,12 @@ func (a *nvrAPI) clip(w http.ResponseWriter, r *http.Request, cam, rest string) 
 		fail(w, http.StatusBadRequest, "Invalid time range.")
 		return
 	}
+	a.writeClip(w, r, cam, from, to, true)
+}
+
+// writeClip sends the recordings between from and to as one MP4, as an
+// attachment or inline.
+func (a *nvrAPI) writeClip(w http.ResponseWriter, r *http.Request, cam string, from, to time.Time, attachment bool) {
 	ps := a.pieces(cam, from, to)
 	if len(ps) == 0 {
 		fail(w, http.StatusNotFound, "No recordings found.")
@@ -526,7 +552,9 @@ func (a *nvrAPI) clip(w http.ResponseWriter, r *http.Request, cam, rest string) 
 		}
 		if i == 0 {
 			w.Header().Set("Content-Type", "video/mp4")
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.mp4"`, cam, from.UTC().Format("20060102T150405Z")))
+			if attachment {
+				w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.mp4"`, cam, from.UTC().Format("20060102T150405Z")))
+			}
 			w.Write(clip.Init)
 		}
 		if _, err := w.Write(part); err != nil {

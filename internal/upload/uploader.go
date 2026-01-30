@@ -618,6 +618,21 @@ func (u *Uploader) FailingSince() time.Time {
 }
 
 // Drain waits until nothing is queued or in flight, or ctx ends.
+// Flush sends everything waiting now, without the settle delay that motion
+// analysis needs, and reports whether it all went before ctx ended. It is used
+// before memory is made smaller, so video is not evicted unuploaded.
+func (u *Uploader) Flush(ctx context.Context) bool {
+	u.mu.Lock()
+	for i := range u.queue {
+		u.queue[i].notBefore = time.Time{}
+	}
+	for ring, b := range u.batches {
+		u.pushLocked(ring, b, b.segs[0].Priority())
+	}
+	u.mu.Unlock()
+	return u.Drain(ctx)
+}
+
 func (u *Uploader) Drain(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {

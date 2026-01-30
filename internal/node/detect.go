@@ -1,0 +1,145 @@
+package node
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/jpeg"
+	"time"
+
+	"aerie/internal/config"
+	"aerie/internal/detect"
+	"aerie/internal/event"
+	"aerie/internal/motion"
+	"aerie/internal/track"
+)
+
+// trackerFor returns the tracker of a camera, making it the first time.
+func (n *Node) trackerFor(camera string) *track.Tracker {
+	n.trackMu.Lock()
+	defer n.trackMu.Unlock()
+	tr := n.trackers[camera]
+	if tr == nil {
+		tr = track.New(track.DefaultConfig())
+		n.trackers[camera] = tr
+	}
+	return tr
+}
+
+// Extras returns the optional work that is switched on.
+func (n *Node) Extras() config.ExtraSetting {
+	n.extrasMu.Lock()
+	defer n.extrasMu.Unlock()
+	return n.extras
+}
+
+// MotionOn, DetectionOn and EventsOn tell whether that part runs here.
+func (n *Node) MotionOn() bool    { return n.Extras().MotionOn() }
+func (n *Node) DetectionOn() bool { return n.Extras().DetectionOn() }
+func (n *Node) EventsOn() bool    { return n.Extras().EventsOn() }
+
+// SetExtras switches optional work on or off and keeps it. Motion runs in the
+// camera's process, so cameras reconnect when it changes.
+func (n *Node) SetExtras(e config.ExtraSetting) error {
+	n.extrasMu.Lock()
+	was := n.extras
+	n.extras = e
+	n.extrasMu.Unlock()
+	s := n.saved
+	s.Extras = &e
+	if err := n.save(s); err != nil {
+		return err
+	}
+	if was.MotionOn() != e.MotionOn() {
+		n.restartCameras("motion detection was switched " + map[bool]string{true: "on", false: "off"}[e.MotionOn()])
+	}
+	return nil
+}
+
+// restartCameras stops every camera and lets reconcile start them again with
+// the current settings.
+func (n *Node) restartCameras(why string) {
+	n.mu.Lock()
+	for name, r := range n.running {
+		n.stopLocked(name, r, why)
+	}
+	n.mu.Unlock()
+	n.reconcile()
+}
+
+// Events returns what was detected and kept.
+func (n *Node) Events() *event.Store { return n.events }
+
+// detected follows the motion boxes of one analysed picture: it matches them
+// to tracks and keeps the tracks as events. It runs in the camera's motion
+// loop, so it does no work that can wait.
+func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, boxes []motion.Box) {
+	if !n.DetectionOn() || !n.EventsOn() {
+		return
+	}
+	pool := n.Pool()
+	cam, ok := pool.Cameras[camera]
+	if !ok || !cam.Detection.On() || !cam.Detection.EventsOn() {
+		return
+	}
+	n.events.SetLimits(cam.Detection.Keep, cam.Detection.Retain.D())
+
+	m := &detect.MotionModel{W: w, H: h, Threshold: cam.Detection.Threshold}
+	for _, b := range boxes {
+		m.Boxes = append(m.Boxes, detect.Box{X1: b.X1, Y1: b.Y1, X2: b.X2, Y2: b.Y2})
+	}
+	keep := map[string]bool{}
+	for _, l := range cam.Detection.Labels {
+		keep[l] = true
+	}
+	r := &detect.Runner{Model: m, Threshold: cam.Detection.Threshold, IoU: 0.45, MinArea: cam.Detection.MinArea, Keep: keep}
+	dets, err := r.Detect(context.Background(), detect.Frame{W: w, H: h, Y: frame[:w*h]})
+	if err != nil {
+		return
+	}
+	for _, change := range n.trackerFor(camera).Update(at, dets) {
+		switch change.Type {
+		case track.Started:
+			e := n.events.Start(camera, change.Track)
+			n.events.SetPicture(e.ID, picture(frame, w, h, change.Track.Box, 1), nil)
+		case track.Updated:
+			n.events.Update(change.Track)
+		case track.Ended:
+			e, ok := n.events.End(change.Track)
+			if !ok {
+				continue
+			}
+			box := change.Track.Box
+			n.events.SetPicture(e.ID, picture(frame, w, h, box, 1), picture(frame, w, h, box, 2))
+			start, end := change.Track.Start, change.Track.Updated
+			has := false
+			for _, rec := range n.arc.Range(camera, start, end) {
+				has = has || rec.End.After(start)
+			}
+			n.events.SetClip(e.ID, has, start, end)
+		}
+	}
+}
+
+// picture cuts a box out of the luma plane as a JPEG, grown by grow times its
+// size around it. It returns nil for an empty box.
+func picture(frame []byte, w, h int, b detect.Box, grow int) []byte {
+	if grow > 1 {
+		cx, cy := (b.X1+b.X2)/2, (b.Y1+b.Y2)/2
+		dx, dy := (b.X2-b.X1)*grow/2, (b.Y2-b.Y1)*grow/2
+		b = detect.Box{X1: cx - dx, Y1: cy - dy, X2: cx + dx, Y2: cy + dy}
+	}
+	b = b.Clamp(w, h)
+	if b.Empty() || len(frame) < w*h {
+		return nil
+	}
+	img := &image.Gray{Pix: make([]byte, 0, b.Area()), Stride: b.X2 - b.X1, Rect: image.Rect(0, 0, b.X2-b.X1, b.Y2-b.Y1)}
+	for y := b.Y1; y < b.Y2; y++ {
+		img.Pix = append(img.Pix, frame[y*w+b.X1:y*w+b.X2]...)
+	}
+	var buf bytes.Buffer
+	if jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}) != nil {
+		return nil
+	}
+	return buf.Bytes()
+}

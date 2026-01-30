@@ -69,11 +69,19 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("PUT /api/aerie/retention", s.auth(a.putRetention))
 	s.mux.HandleFunc("POST /api/aerie/retention/preview", s.auth(a.previewRetention))
 	s.mux.HandleFunc("GET /api/aerie/overview", s.auth(a.overview))
+	s.mux.HandleFunc("GET /api/events", s.auth(a.listEvents))
+	s.mux.HandleFunc("GET /api/events/summary", s.auth(a.eventSummary))
+	s.mux.HandleFunc("GET /api/events/{id}", s.auth(a.getEvent))
+	s.mux.HandleFunc("GET /api/events/{id}/thumbnail.jpg", s.auth(a.eventThumbnail))
+	s.mux.HandleFunc("GET /api/events/{id}/snapshot.jpg", s.auth(a.eventSnapshot))
+	s.mux.HandleFunc("GET /api/events/{id}/clip.mp4", s.auth(a.eventClip))
+	s.mux.HandleFunc("DELETE /api/events/{id}", s.auth(a.deleteEvent))
 	s.mux.HandleFunc("GET /api/aerie/settings", s.auth(a.getSettings))
 	s.mux.HandleFunc("PUT /api/aerie/settings/storage", s.auth(a.putStorage))
 	s.mux.HandleFunc("PUT /api/aerie/settings/memory", s.auth(a.putMemory))
 	s.mux.HandleFunc("PUT /api/aerie/settings/recording", s.auth(a.putRecording))
 	s.mux.HandleFunc("PUT /api/aerie/settings/files", s.auth(a.putFiles))
+	s.mux.HandleFunc("PUT /api/aerie/settings/extras", s.auth(a.putExtras))
 	s.mux.HandleFunc("GET /api/aerie/discovery", s.auth(a.getDiscovery))
 	s.mux.HandleFunc("POST /api/aerie/discovery", s.auth(a.postDiscovery))
 	s.mux.HandleFunc("PUT /api/aerie/settings/cameras", s.auth(a.putCameras))
@@ -215,7 +223,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 
 // emptyLists and emptyObjects answer queries about things Aerie does not
 // produce yet (tracked objects, reviews, exports): truthfully, there are none.
-var emptyLists = map[string]bool{"events": true, "events/explore": true, "events/search": true, "events/summary": true,
+var emptyLists = map[string]bool{"events/explore": true, "events/search": true,
 	"event_ids": true, "timeline": true, "review": true, "review_ids": true,
 	"exports": true, "sub_labels": true, "recognized_license_plates": true}
 
@@ -390,6 +398,8 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 	}
 	moves, unsubscribe := a.s.n.Motion().Subscribe()
 	defer unsubscribe()
+	found, unsubscribeEvents := a.s.n.Events().Subscribe()
+	defer unsubscribeEvents()
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -403,6 +413,18 @@ func (a *nvrAPI) events(w http.ResponseWriter, r *http.Request) {
 					state = "ON"
 				}
 				if a.conf().Known(e.Camera) && send(e.Camera+"/motion", state) != nil {
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case m := <-found:
+				if send("events", m) != nil {
 					return
 				}
 			}
