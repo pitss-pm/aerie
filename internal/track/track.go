@@ -138,7 +138,7 @@ func (t *Tracker) Update(at time.Time, dets []detect.Detection) []Change {
 		for i := range tr.kf {
 			p[i] = tr.kf[i].predict(dt)
 		}
-		tr.Estimate = detect.Box{int(math.Round(p[0])), int(math.Round(p[1])), int(math.Round(p[2])), int(math.Round(p[3]))}
+		tr.Estimate = detect.Box{X1: int(math.Round(p[0])), Y1: int(math.Round(p[1])), X2: int(math.Round(p[2])), Y2: int(math.Round(p[3]))}
 	}
 
 	// All plausible pairs, closest first.
