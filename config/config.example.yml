@@ -94,6 +94,14 @@ pool:
         priority: 10              # evicted last, uploaded first
       placement:
         cost: 2                   # a heavier stream counts double
+      detection:                  # follows what motion finds; no model needed
+        enabled: true             # false saves CPU
+        events: true              # keep each tracked object as an event
+        threshold: 0.2            # least share of the picture a box must cover
+        min_area: 0               # or the smallest box, in pixels
+        # labels: [person]        # only these; empty keeps all
+        keep: 500                 # events held in memory
+        retain: 24h               # ...and how long
 
     driveway:
       # standard style inputs are accepted too.
