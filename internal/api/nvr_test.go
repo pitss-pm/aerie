@@ -101,6 +101,22 @@ func TestNVR(t *testing.T) {
 			t.Fatalf("%s from a plain form: %d", m.path, r.StatusCode)
 		}
 	}
+	// Detection and events can be switched off to save CPU, and the page sees it.
+	req := httptest.NewRequest("PUT", "/api/aerie/settings/extras", strings.NewReader(`{"motion":true,"detection":false,"events":true}`))
+	req.AddCookie(c)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("put extras: %d %s", w.Code, w.Body.String())
+	}
+	if n.DetectionOn() || !n.MotionOn() || !n.EventsOn() {
+		t.Fatalf("extras: motion %v detection %v events %v", n.MotionOn(), n.DetectionOn(), n.EventsOn())
+	}
+	if body := text(do("GET", "/api/aerie/settings", "", c)); !strings.Contains(body, `"detection": false`) || !strings.Contains(body, `"motion": true`) {
+		t.Fatalf("settings do not show extras: %s", body)
+	}
+
 	for range 12 {
 		r = do("POST", "/api/login", `{"user":"admin","password":"wrong"}`, nil)
 	}
