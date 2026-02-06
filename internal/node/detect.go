@@ -84,7 +84,8 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	}
 	n.events.SetLimits(cam.Detection.Keep, cam.Detection.Retain.D())
 
-	m := &detect.MotionModel{W: w, H: h, Threshold: cam.Detection.Threshold}
+	// Motion boxes are objects as they are: the threshold is for a model's scores.
+	m := &detect.MotionModel{W: w, H: h, Threshold: 0.001}
 	for _, b := range boxes {
 		m.Boxes = append(m.Boxes, detect.Box{X1: b.X1, Y1: b.Y1, X2: b.X2, Y2: b.Y2})
 	}
@@ -92,7 +93,7 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	for _, l := range cam.Detection.Labels {
 		keep[l] = true
 	}
-	r := &detect.Runner{Model: m, Threshold: cam.Detection.Threshold, IoU: 0.45, MinArea: cam.Detection.MinArea, Keep: keep}
+	r := &detect.Runner{Model: m, IoU: 0.45, MinArea: cam.Detection.MinArea, Keep: keep}
 	dets, err := r.Detect(context.Background(), detect.Frame{W: w, H: h, Y: frame[:w*h]})
 	if err != nil {
 		return
