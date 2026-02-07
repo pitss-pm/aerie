@@ -161,9 +161,11 @@ type cameraForm struct {
 
 type cameraUse struct {
 	cameraForm
-	Here    bool  `json:"here"`
-	Memory  int64 `json:"memory"`
-	Pending int64 `json:"pending"`
+	Here            bool  `json:"here"`
+	Memory          int64 `json:"memory"`
+	Pending         int64 `json:"pending"`
+	Segments        int   `json:"segments"`
+	PendingSegments int   `json:"pending_segments"`
 }
 
 func (a *nvrAPI) putFiles(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +193,7 @@ func (a *nvrAPI) putCameras(w http.ResponseWriter, r *http.Request) {
 		}
 		set[c.Name] = config.CameraSetting{HotWindow: config.Duration(c.HotWindow * float64(time.Second)), MaxPending: config.ByteSize(c.MaxPending)}
 	}
-	a.settingResult(w, a.s.n.SetCameras(set))
+	a.settingResult(w, a.s.n.SetCameras(r.Context(), set))
 }
 
 func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
@@ -220,6 +222,7 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		u := cameraUse{cameraForm: cameraForm{c.Name, pc.Buffer.HotWindow.D().Seconds(), int64(pc.Buffer.MaxPending)}, Here: c.Here}
 		if c.Buffer != nil {
 			u.Memory, u.Pending = c.Buffer.MemoryBytes, c.Buffer.PendingBytes
+			u.Segments, u.PendingSegments = c.Buffer.Segments, c.Buffer.PendingCount
 		}
 		cameras = append(cameras, u)
 	}
@@ -234,6 +237,7 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
+		"extras": map[string]bool{"motion": n.MotionOn(), "detection": n.DetectionOn(), "events": n.EventsOn()},
 	})
 }
 
@@ -282,7 +286,7 @@ func (a *nvrAPI) putMemory(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Sizes must not be negative.")
 		return
 	}
-	a.settingResult(w, a.s.n.SetMemory(config.MemorySettings{Min: config.ByteSize(f.Min), Max: config.ByteSize(f.Max),
+	a.settingResult(w, a.s.n.SetMemory(r.Context(), config.MemorySettings{Min: config.ByteSize(f.Min), Max: config.ByteSize(f.Max),
 		MaxPercent: f.Percent, Chunk: config.ByteSize(f.Chunk)}))
 }
 
@@ -297,6 +301,19 @@ func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
 	}
 	length := func(s float64) config.Duration { return config.Duration(s * float64(time.Second)) }
 	a.settingResult(w, a.s.n.SetRecording(config.RecordingSetting{Segment: length(f.Segment), HotWindow: length(f.HotWindow)}))
+}
+
+// putExtras switches optional work off or on, to save CPU.
+func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Motion    *bool `json:"motion"`
+		Detection *bool `json:"detection"`
+		Events    *bool `json:"events"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Motion: f.Motion, Detection: f.Detection, Events: f.Events}))
 }
 
 func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {

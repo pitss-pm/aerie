@@ -29,6 +29,7 @@ const (
 type sample struct {
 	at    int64 // Unix milliseconds
 	boxes int
+	fps   int // how many pictures a second were analysed then
 }
 
 type track struct {
@@ -52,6 +53,17 @@ type Tracker struct {
 	mu   sync.Mutex
 	cams map[string]*track
 	subs map[chan Event]bool
+
+	onFrame func(camera string, at time.Time, frame []byte, w, h int, boxes []Box)
+}
+
+// OnFrame sets a function called with every analysed picture and the boxes
+// motion found in it, before they are counted. The frame is only valid during
+// the call. Call it before the camera runs.
+func (t *Tracker) OnFrame(f func(camera string, at time.Time, frame []byte, w, h int, boxes []Box)) {
+	t.mu.Lock()
+	t.onFrame = f
+	t.mu.Unlock()
 }
 
 // NewTracker returns an empty tracker.
@@ -90,7 +102,15 @@ func (t *Tracker) FPS(camera string) float64 {
 	if c == nil || !c.running {
 		return 0
 	}
-	return float64(len(c.between(time.Now().Add(-window), time.Now()))) / window.Seconds()
+	now := time.Now()
+	l := c.between(now.Add(-window), now)
+	if len(l) < 2 || now.Sub(time.UnixMilli(l[len(l)-1].at)) > 5*time.Second {
+		return 0 // too few, or nothing lately
+	}
+	// The rate is what the pictures themselves show, so a just started camera
+	// is not judged over the empty past and a lagging camera clock still counts.
+	span := float64(l[len(l)-1].at-l[0].at) / 1000
+	return float64(len(l)-1) / max(span, 1e-3)
 }
 
 // Lag is how long to wait after a recording ends before asking for its Count.
@@ -120,11 +140,16 @@ func (t *Tracker) Count(camera string, from, to time.Time) (motion int, analysed
 		return 0, false
 	}
 	l := c.between(from, to)
+	covered := 0.0
 	for _, s := range l {
 		motion += s.boxes
+		if s.fps > 0 {
+			covered += 1 / float64(s.fps) // how much of the range this picture stands for
+		}
 	}
-	enough := 0.8 * float64(c.fps) * to.Sub(from).Seconds()
-	return motion, motion > 0 || len(l) > 0 && float64(len(l)) >= enough
+	// Enough was looked at when the pictures cover most of the range, whatever
+	// rate they were taken at: the rate can change while samples stay.
+	return motion, motion > 0 || covered >= 0.8*to.Sub(from).Seconds()
 }
 
 func (t *Tracker) add(camera string, at time.Time, boxes int, offDelay time.Duration) {
@@ -135,7 +160,7 @@ func (t *Tracker) add(camera string, at time.Time, boxes int, offDelay time.Dura
 	if n := len(c.samples); n > 0 {
 		ms = max(ms, c.samples[n-1].at) // the clock may be set back
 	}
-	c.samples = append(c.samples, sample{ms, boxes})
+	c.samples = append(c.samples, sample{ms, boxes, c.fps})
 	old := ms - remember.Milliseconds()
 	if i := sort.Search(len(c.samples), func(i int) bool { return c.samples[i].at >= old }); i > 1000 {
 		c.samples = append([]sample(nil), c.samples[i:]...)
@@ -153,10 +178,21 @@ func (t *Tracker) setLocked(camera string, c *track, active bool) {
 		return
 	}
 	c.active = active
+	e := Event{camera, active}
 	for ch := range t.subs {
 		select {
-		case ch <- Event{camera, active}:
+		case ch <- e:
 		default:
+			// The subscriber is behind: give it the newest state rather than
+			// losing it. An old one is dropped, so the last state always arrives.
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- e:
+			default:
+			}
 		}
 	}
 }
@@ -199,6 +235,11 @@ func (t *Tracker) Run(ctx context.Context, cfg config.MotionConfig, d *Detector,
 		}
 		began := time.Now()
 		err := t.decode(ctx, cfg, d, live.NewReaderAt(ctx, ring, cur), start, ffmpeg, camera)
+		// Nothing is analysed until the retry starts, so motion ends now
+		// instead of staying on through the backoff.
+		t.mu.Lock()
+		t.setLocked(camera, c, false)
+		t.mu.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
@@ -269,7 +310,15 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 		if _, err = io.ReadFull(out, frame); err != nil {
 			break
 		}
-		t.add(camera, clock.tick(time.Now()), len(d.Detect(frame[:luma])), cfg.OffDelay.D())
+		at := clock.tick(time.Now())
+		boxes := d.Detect(frame[:luma])
+		t.add(camera, at, len(boxes), cfg.OffDelay.D())
+		t.mu.Lock()
+		hook := t.onFrame
+		t.mu.Unlock()
+		if hook != nil {
+			hook(camera, at, frame, cfg.Width, cfg.Height, boxes)
+		}
 	}
 	cancel()
 	cmd.Wait()

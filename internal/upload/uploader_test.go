@@ -175,3 +175,107 @@ func TestKeyEnd(t *testing.T) {
 		}
 	}
 }
+
+// waitFor polls cond until it holds or a few seconds pass.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// Activity shows an upload while it is sent, then the log and the camera's
+// totals once it finishes.
+func TestActivityShowsUploadsAndLog(t *testing.T) {
+	release := make(chan struct{})
+	var mu sync.Mutex
+	block := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		wait := block
+		block = false
+		mu.Unlock()
+		if wait {
+			<-release
+		}
+	}))
+	defer srv.Close()
+	cfg := config.StorageConfig{Type: "http", HTTP: config.HTTPSink{URL: srv.URL + "/{key}", Method: "PUT"},
+		Concurrency: 1, Timeout: config.Duration(5 * time.Second), MaxBackoff: config.Duration(50 * time.Millisecond)}
+	u, err := New("n1", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.Run(ctx)
+	ring.Cut(time.Now(), true)
+	ring.Write([]byte("video-bytes"))
+	ring.Close(time.Now())
+
+	waitFor(t, "the upload in progress", func() bool {
+		a := u.Activity()
+		return len(a.InProgress) == 1 && a.InProgress[0].Camera == "cam" && a.InProgress[0].Size == int64(len("video-bytes"))
+	})
+	if a := u.Activity(); len(a.Cameras) != 1 || a.Cameras[0].InFlightFiles != 1 || a.Cameras[0].Camera != "cam" {
+		t.Fatalf("queue while sending: %+v", a.Cameras)
+	}
+	close(release)
+	waitFor(t, "the upload log", func() bool {
+		a := u.Activity()
+		return len(a.Log) == 1 && a.Log[0].OK && a.Log[0].Camera == "cam"
+	})
+	a := u.Activity()
+	if len(a.Log) != 1 || a.Log[0].Size != int64(len("video-bytes")) || a.Log[0].Sent != int64(len("video-bytes")) || a.Log[0].Attempt < 1 {
+		t.Fatalf("log: %+v", a.Log)
+	}
+	if len(a.Cameras) != 1 || a.Cameras[0].Uploaded != 1 || a.Cameras[0].UploadedBytes != int64(len("video-bytes")) || !a.Cameras[0].LastUpload.After(time.Time{}) {
+		t.Fatalf("camera totals: %+v", a.Cameras)
+	}
+	if len(a.InProgress) != 0 {
+		t.Fatalf("still in progress: %+v", a.InProgress)
+	}
+}
+
+// Flush sends a batch that would otherwise wait for its file to fill, as
+// happens before memory limits are made smaller.
+func TestFlushSendsWaitingVideo(t *testing.T) {
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		got.Add(1)
+	}))
+	defer srv.Close()
+	cfg := config.StorageConfig{Type: "http", HTTP: config.HTTPSink{URL: srv.URL + "/{key}", Method: "PUT"},
+		Concurrency: 1, Timeout: config.Duration(5 * time.Second), MaxBackoff: config.Duration(50 * time.Millisecond),
+		MinFileSize: 1 << 20, MaxFileWait: config.Duration(time.Hour)}
+	u, err := New("n1", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.Run(ctx)
+	ring.Cut(time.Now(), true)
+	ring.Write([]byte("video-bytes"))
+	ring.Close(time.Now())
+	time.Sleep(200 * time.Millisecond)
+	if got.Load() != 0 {
+		t.Fatal("uploaded without a flush")
+	}
+	fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer fcancel()
+	if !u.Flush(fctx) || got.Load() != 1 {
+		t.Fatalf("flush: %d uploads", got.Load())
+	}
+}

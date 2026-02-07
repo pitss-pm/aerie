@@ -103,8 +103,20 @@ func (n *Node) SetStorage(ctx context.Context, st config.StorageConfig) error {
 	return n.save(s)
 }
 
-// SetMemory changes how much memory video may use.
-func (n *Node) SetMemory(m config.MemorySettings) error {
+// flushBeforeChange sends what is in memory to storage before a change that
+// leaves less room, so video is not evicted before it was uploaded. It gives
+// up after a while: the change is the user's, the upload is best effort.
+func (n *Node) flushBeforeChange(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if !n.up.Flush(ctx) {
+		n.log.Warn("some video could not be uploaded before the memory change")
+	}
+}
+
+// SetMemory changes how much memory video may use. What is waiting is
+// uploaded first when the new limits are smaller.
+func (n *Node) SetMemory(ctx context.Context, m config.MemorySettings) error {
 	const mib = 1 << 20
 	switch {
 	case m.Min < 16*mib:
@@ -118,6 +130,11 @@ func (n *Node) SetMemory(m config.MemorySettings) error {
 	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
+	// A smaller limit evicts video, so send what is waiting first.
+	if old := n.gov.Config(); m.Min < old.Min || m.MaxPercent < old.MaxPercent || m.Chunk < old.Chunk ||
+		m.Max > 0 && (old.Max == 0 || m.Max < old.Max) {
+		n.flushBeforeChange(ctx)
+	}
 	c := n.gov.Config()
 	c.Min, c.Max, c.MaxPercent, c.Chunk = m.Min, m.Max, m.MaxPercent, m.Chunk
 	n.gov.SetConfig(c)
@@ -189,15 +206,21 @@ func (n *Node) SetFiles(f config.FileSetting) error {
 	return n.save(s)
 }
 
-// SetCameras sets the memory of single cameras. Those that change reconnect.
-func (n *Node) SetCameras(set map[string]config.CameraSetting) error {
+// SetCameras sets the memory of single cameras. Those that change reconnect,
+// and when a camera is left less room what is waiting is uploaded first.
+func (n *Node) SetCameras(ctx context.Context, set map[string]config.CameraSetting) error {
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
 	cur := n.Pool()
 	smallest := max(2*cur.Storage.MinFileSize, 1<<20)
 	for name, c := range set {
-		if _, ok := cur.Cameras[name]; !ok {
+		cam, ok := cur.Cameras[name]
+		if !ok {
 			return bad("There is no camera %q.", name)
+		}
+		if c.MaxPending > 0 && cam.Buffer.MaxPending > 0 && c.MaxPending < cam.Buffer.MaxPending ||
+			c.HotWindow > 0 && cam.Buffer.HotWindow > 0 && c.HotWindow < cam.Buffer.HotWindow {
+			n.flushBeforeChange(ctx)
 		}
 		if d := c.HotWindow.D(); d < time.Second || d > 7*24*time.Hour {
 			return bad("%s: video must stay in memory for 1 second to 7 days.", name)

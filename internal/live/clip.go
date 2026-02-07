@@ -17,6 +17,17 @@ type Clip struct {
 	frames []frame
 }
 
+// Size estimates the memory this clip holds, for bounding caches.
+func (c *Clip) Size() int64 {
+	n := int64(len(c.Init) + len(c.Codec) + 96*len(c.frames))
+	for _, f := range c.frames {
+		if f.sample != nil {
+			n += int64(len(f.sample.Payload))
+		}
+	}
+	return n
+}
+
 // ParseClip reads a whole MPEG-TS recording.
 func ParseClip(ts []byte) (*Clip, error) {
 	r := &mpegts.Reader{R: bytes.NewReader(ts)}

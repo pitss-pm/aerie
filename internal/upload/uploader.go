@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,15 @@ import (
 	"aerie/internal/config"
 	"aerie/internal/redact"
 )
+
+// maxLog is how many upload attempts are kept for the upload log.
+const maxLog = 100
+
+// logSnapshot is how many of them the API shows.
+const logSnapshot = 50
+
+// maxError bounds an error message, so that a heartbeat stays small.
+const maxError = 300
 
 // Uploader sends closed segments to the sink. Segments that fail stay in
 // memory and are retried with exponential backoff; if memory runs out first
@@ -32,6 +42,12 @@ type Uploader struct {
 	wake     chan struct{}
 	inflight int
 	idle     *sync.Cond
+
+	// active uploads, the upload log and per-camera totals.
+	active map[uint64]*activeUpload
+	nextID uint64
+	events []Event
+	cams   map[string]*cameraStats
 
 	onUploaded func(Object)
 	settle     func(string) time.Duration
@@ -55,6 +71,93 @@ type Stats struct {
 	Failures   int64     `json:"failures"`
 	LastError  string    `json:"last_error,omitempty"`
 	LastUpload time.Time `json:"last_upload,omitzero"`
+}
+
+// Queue is one camera's share of the upload work: what is staged into files,
+// what waits in the ready queue, what is in flight, and what has been sent.
+type Queue struct {
+	Camera         string    `json:"camera"`
+	StagedFiles    int       `json:"staged_files"`
+	StagedSegments int       `json:"staged_segments"`
+	StagedBytes    int64     `json:"staged_bytes"`
+	ReadyFiles     int       `json:"ready_files"`
+	ReadySegments  int       `json:"ready_segments"`
+	ReadyBytes     int64     `json:"ready_bytes"`
+	InFlightFiles  int       `json:"inflight_files"`
+	InFlightBytes  int64     `json:"inflight_bytes"`
+	Uploaded       int64     `json:"uploaded"`
+	UploadedBytes  int64     `json:"uploaded_bytes"`
+	Failures       int64     `json:"failures"`
+	LastUpload     time.Time `json:"last_upload,omitzero"`
+	LastError      string    `json:"last_error,omitempty"`
+}
+
+// Active is one upload that is being sent right now.
+type Active struct {
+	ID       uint64    `json:"id"`
+	Camera   string    `json:"camera"`
+	Key      string    `json:"key"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Size     int64     `json:"size"`
+	Sent     int64     `json:"sent"`
+	Attempts int       `json:"attempts"`
+	Started  time.Time `json:"started"`
+}
+
+// Event is one finished upload attempt, for the upload log.
+type Event struct {
+	Time     time.Time `json:"time"`
+	Camera   string    `json:"camera"`
+	Key      string    `json:"key"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Size     int64     `json:"size"`
+	Sent     int64     `json:"sent"`
+	Attempt  int       `json:"attempt"`
+	OK       bool      `json:"ok"`
+	Duration float64   `json:"duration"` // seconds
+	Error    string    `json:"error,omitempty"`
+}
+
+// Activity is what the uploader is doing now and what it just did.
+type Activity struct {
+	Cameras    []Queue  `json:"cameras"`
+	InProgress []Active `json:"in_progress"`
+	Log        []Event  `json:"log"`
+}
+
+// Detail is a full snapshot of the uploader.
+type Detail struct {
+	Stats
+	Activity
+}
+
+type cameraStats struct {
+	uploaded int64
+	bytes    int64
+	failures int64
+	lastOK   time.Time
+	lastErr  string
+}
+
+type activeUpload struct {
+	Active
+	sent atomic.Int64
+}
+
+// progressReader counts the bytes a sink has read from the buffer.
+type progressReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.n.Add(int64(n))
+	}
+	return n, err
 }
 
 // batch collects a camera's recordings until they make a file of the smallest
@@ -112,7 +215,8 @@ func New(node string, cfg config.StorageConfig, log *slog.Logger) (*Uploader, er
 	if err != nil {
 		return nil, err
 	}
-	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1), batches: map[*buffer.Ring]*batch{}}
+	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1), batches: map[*buffer.Ring]*batch{},
+		active: map[uint64]*activeUpload{}, cams: map[string]*cameraStats{}}
 	u.idle = sync.NewCond(&u.mu)
 	return u, nil
 }
@@ -340,13 +444,20 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	if it.analysed {
 		meta["Motion"] = strconv.Itoa(it.motion)
 	}
+	started := time.Now()
+	id, sent := u.beginUpload(Active{Camera: info.Camera, Key: key, Start: info.Start, End: info.End,
+		Size: info.Size, Attempts: info.Attempts, Started: started})
+	reader := io.Reader(io.MultiReader(readers...))
+	if sent != nil {
+		reader = &progressReader{r: reader, n: sent}
+	}
 	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D()+time.Duration(info.Size/(256<<10))*time.Second) // more for large files
 	var ref string
 	var err error
 	if lib, ok := sink.(Library); ok {
-		ref, err = lib.PutRef(pctx, key, io.MultiReader(readers...), info.Size, meta)
+		ref, err = lib.PutRef(pctx, key, reader, info.Size, meta)
 	} else {
-		err = sink.Put(pctx, key, io.MultiReader(readers...), info.Size, meta)
+		err = sink.Put(pctx, key, reader, info.Size, meta)
 	}
 	cancel()
 	if err == nil {
@@ -360,6 +471,7 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 		u.bytes.Add(info.Size)
 		u.lastOK.Store(time.Now().UnixNano())
 		u.failing.Store(0)
+		u.finishUpload(id, u.event(it, info, true, sent.Load(), time.Since(started), ""))
 		return
 	}
 	end(false)
@@ -367,6 +479,7 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	u.failing.CompareAndSwap(0, time.Now().UnixNano())
 	msg := redact.String(err.Error())
 	u.lastError.Store(&msg)
+	u.finishUpload(id, u.event(it, info, false, sent.Load(), time.Since(started), msg))
 	backoff := time.Second << min(info.Attempts, 10)
 	if mb := cfg.MaxBackoff.D(); backoff > mb {
 		backoff = mb
@@ -378,6 +491,124 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	u.requeue(it, time.Now().Add(backoff))
 }
 
+// beginUpload records an upload as in progress.
+func (u *Uploader) beginUpload(a Active) (uint64, *atomic.Int64) {
+	u.mu.Lock()
+	u.nextID++
+	a.ID = u.nextID
+	au := &activeUpload{Active: a}
+	u.active[a.ID] = au
+	u.mu.Unlock()
+	return a.ID, &au.sent
+}
+
+// event describes a finished attempt.
+func (u *Uploader) event(it *item, info buffer.Info, ok bool, sent int64, d time.Duration, msg string) Event {
+	ev := Event{Time: time.Now(), Camera: info.Camera, Key: it.key, Start: info.Start, End: info.End,
+		Size: info.Size, Sent: sent, Attempt: info.Attempts, OK: ok, Duration: d.Seconds()}
+	if len(msg) > maxError {
+		msg = msg[:maxError] + "…"
+	}
+	ev.Error = msg
+	return ev
+}
+
+// finishUpload removes an active upload and adds it to the log.
+func (u *Uploader) finishUpload(id uint64, ev Event) {
+	u.mu.Lock()
+	delete(u.active, id)
+	u.events = append(u.events, ev)
+	if len(u.events) > maxLog {
+		u.events = u.events[len(u.events)-maxLog:]
+	}
+	c := u.cams[ev.Camera]
+	if c == nil {
+		c = &cameraStats{}
+		u.cams[ev.Camera] = c
+	}
+	if ev.OK {
+		c.uploaded++
+		c.bytes += ev.Size
+		c.lastOK = ev.Time
+		c.lastErr = ""
+	} else {
+		c.failures++
+		c.lastErr = ev.Error
+	}
+	u.mu.Unlock()
+}
+
+// activityLocked builds a snapshot; u.mu must be held.
+func (u *Uploader) activityLocked() Activity {
+	byCam := map[string]*Queue{}
+	get := func(camera string) *Queue {
+		q := byCam[camera]
+		if q == nil {
+			q = &Queue{Camera: camera}
+			byCam[camera] = q
+		}
+		return q
+	}
+	for _, b := range u.batches {
+		if len(b.segs) == 0 {
+			continue
+		}
+		q := get(b.segs[0].Camera)
+		q.StagedFiles++
+		q.StagedSegments += len(b.segs)
+		q.StagedBytes += b.size
+	}
+	for _, it := range u.queue {
+		q := get(it.seg.Camera)
+		q.ReadyFiles++
+		q.ReadySegments += 1 + len(it.more)
+		q.ReadyBytes += it.seg.Size()
+		for _, s := range it.more {
+			q.ReadyBytes += s.Size()
+		}
+	}
+	for _, a := range u.active {
+		q := get(a.Camera)
+		q.InFlightFiles++
+		q.InFlightBytes += a.Size
+	}
+	for camera, c := range u.cams {
+		q := get(camera)
+		q.Uploaded, q.UploadedBytes, q.Failures = c.uploaded, c.bytes, c.failures
+		q.LastUpload, q.LastError = c.lastOK, c.lastErr
+	}
+	act := Activity{Cameras: make([]Queue, 0, len(byCam)), InProgress: make([]Active, 0, len(u.active)),
+		Log: make([]Event, 0, min(len(u.events), logSnapshot))}
+	for _, q := range byCam {
+		act.Cameras = append(act.Cameras, *q)
+	}
+	sort.Slice(act.Cameras, func(i, j int) bool { return act.Cameras[i].Camera < act.Cameras[j].Camera })
+	for _, a := range u.active {
+		x := a.Active
+		x.Sent = a.sent.Load()
+		act.InProgress = append(act.InProgress, x)
+	}
+	sort.Slice(act.InProgress, func(i, j int) bool { return act.InProgress[i].Started.Before(act.InProgress[j].Started) })
+	for i := len(u.events) - 1; i >= 0 && len(act.Log) < logSnapshot; i-- {
+		act.Log = append(act.Log, u.events[i])
+	}
+	return act
+}
+
+// Activity returns the per-camera queues, active uploads and recent attempts.
+func (u *Uploader) Activity() Activity {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.activityLocked()
+}
+
+// Detail returns the counters together with the current activity.
+func (u *Uploader) Detail() Detail {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return Detail{Stats: u.statsLocked(), Activity: u.activityLocked()}
+}
+
 // FailingSince is zero unless the latest upload failed.
 func (u *Uploader) FailingSince() time.Time {
 	if t := u.failing.Load(); t > 0 {
@@ -387,6 +618,21 @@ func (u *Uploader) FailingSince() time.Time {
 }
 
 // Drain waits until nothing is queued or in flight, or ctx ends.
+// Flush sends everything waiting now, without the settle delay that motion
+// analysis needs, and reports whether it all went before ctx ended. It is used
+// before memory is made smaller, so video is not evicted unuploaded.
+func (u *Uploader) Flush(ctx context.Context) bool {
+	u.mu.Lock()
+	for i := range u.queue {
+		u.queue[i].notBefore = time.Time{}
+	}
+	for ring, b := range u.batches {
+		u.pushLocked(ring, b, b.segs[0].Priority())
+	}
+	u.mu.Unlock()
+	return u.Drain(ctx)
+}
+
 func (u *Uploader) Drain(ctx context.Context) bool {
 	done := make(chan struct{})
 	go func() {
@@ -417,11 +663,16 @@ func (u *Uploader) Drain(ctx context.Context) bool {
 // Stats returns a snapshot.
 func (u *Uploader) Stats() Stats {
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.statsLocked()
+}
+
+// statsLocked builds the counters; u.mu must be held.
+func (u *Uploader) statsLocked() Stats {
 	st := Stats{Sink: u.sink.Name(), Queued: u.queue.Len(), InFlight: u.inflight}
 	for _, b := range u.batches {
 		st.Queued += len(b.segs)
 	}
-	u.mu.Unlock()
 	st.Uploaded = u.uploaded.Load()
 	st.Bytes = u.bytes.Load()
 	st.Failures = u.failures.Load()

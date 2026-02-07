@@ -350,6 +350,7 @@ type CameraConfig struct {
 	// RetainDays overrides storage.retention.days. 0 = use that.
 	RetainDays float64         `yaml:"retain_days,omitempty"`
 	Motion     MotionConfig    `yaml:"motion,omitempty"`
+	Detection  DetectionConfig `yaml:"detection,omitempty"`
 	Placement  PlacementConfig `yaml:"placement"`
 }
 
@@ -407,6 +408,57 @@ func (m *MotionConfig) ApplyDefaults() {
 	if m.OffDelay == 0 {
 		m.OffDelay = Duration(30 * time.Second)
 	}
+}
+
+// DetectionConfig follows what motion finds and keeps it as events. Without a
+// model the motion boxes are the objects, so it costs almost nothing; a model
+// is the costly part.
+type DetectionConfig struct {
+	Enabled *bool `yaml:"enabled,omitempty"`
+	// Events keeps what was found as events in memory, for the API and the UI.
+	Events *bool `yaml:"events,omitempty"`
+	// Threshold is the least score a detection needs.
+	Threshold float64 `yaml:"threshold,omitempty"`
+	// Labels keeps only these labels; empty keeps all of them.
+	Labels []string `yaml:"labels,omitempty"`
+	// MinArea is the smallest box kept, in pixels of the analysed picture.
+	MinArea int `yaml:"min_area,omitempty"`
+	// Keep is how many events are held, and Retain how long.
+	Keep   int      `yaml:"keep,omitempty"`
+	Retain Duration `yaml:"retain,omitempty"`
+}
+
+// On tells whether objects are looked for. It is on unless switched off.
+func (d DetectionConfig) On() bool { return d.Enabled == nil || *d.Enabled }
+
+// EventsOn tells whether what was found is kept as events.
+func (d DetectionConfig) EventsOn() bool { return d.Events == nil || *d.Events }
+
+// ApplyDefaults fills unset values.
+func (d *DetectionConfig) ApplyDefaults() {
+	if d.Threshold == 0 {
+		d.Threshold = 0.2
+	}
+	if d.Keep == 0 {
+		d.Keep = 500
+	}
+	if d.Retain == 0 {
+		d.Retain = Duration(24 * time.Hour)
+	}
+}
+
+func (d DetectionConfig) validate() error {
+	switch {
+	case d.Threshold < 0 || d.Threshold > 1:
+		return errors.New("detection.threshold must be 0 to 1")
+	case d.MinArea < 0:
+		return errors.New("detection.min_area must not be negative")
+	case d.Keep < 0:
+		return errors.New("detection.keep must not be negative")
+	case d.Retain < 0:
+		return errors.New("detection.retain must not be negative")
+	}
+	return nil
 }
 
 func (m MotionConfig) validate() error {
@@ -731,6 +783,7 @@ func (p *PoolConfig) ApplyDefaults() {
 		if cam.Motion.On() {
 			cam.Motion.ApplyDefaults()
 		}
+		cam.Detection.ApplyDefaults()
 		p.Cameras[name] = cam
 	}
 }
@@ -808,6 +861,9 @@ func (p *PoolConfig) Validate() error {
 	for name, cam := range p.Cameras {
 		if cam.RetainDays < 0 {
 			errs = append(errs, fmt.Errorf("camera %s: retain_days must not be negative", name))
+		}
+		if err := cam.Detection.validate(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 		if cam.Motion.On() {
 			if err := cam.Motion.validate(); err != nil {
