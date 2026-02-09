@@ -72,10 +72,10 @@ func ParseClip(ts []byte) (*Clip, error) {
 	return c, err
 }
 
-// Part renders the stretch [in, out) of the recording, which lasted total, to
-// play at base on the playlist's timeline. Frames are stretched to fill total
-// exactly, so consecutive recordings join without gaps or overlaps.
-func (c *Clip) Part(total, in, out, base time.Duration) ([]byte, error) {
+// timeline returns where each frame begins and ends on the [0, total]
+// timeline of the recording, in clock ticks. Frames are stretched to fill
+// total exactly, so consecutive recordings join without gaps or overlaps.
+func (c *Clip) timeline(total time.Duration) (begin, end []int64, at func(int64) int64) {
 	tick := func(d time.Duration) int64 { return int64(d) * clock / int64(time.Second) }
 	n := len(c.frames)
 	raw := make([]int64, n)
@@ -93,23 +93,53 @@ func (c *Clip) Part(total, in, out, base time.Duration) ([]byte, error) {
 		raw[i] = d
 		sum += d
 	}
-	from, to, length := tick(in), min(tick(out), tick(total)), tick(total)
+	length := tick(total)
 	// Positions are computed from the running sum so rounding never adds up.
-	at := func(s int64) int64 { return s * length / sum }
+	at = func(s int64) int64 { return s * length / max(sum, 1) }
+	begin, end = make([]int64, n), make([]int64, n)
+	var run int64
+	for i := range raw {
+		begin[i] = at(run)
+		run += raw[i]
+		end[i] = at(run)
+	}
+	return begin, end, at
+}
+
+// Keyframes returns where the recording's keyframes begin, on the [0, total]
+// timeline. A player can only start decoding at one of them.
+func (c *Clip) Keyframes(total time.Duration) []time.Duration {
+	begin, _, _ := c.timeline(total)
+	var out []time.Duration
+	for i, f := range c.frames {
+		if !f.sample.IsNonSyncSample {
+			out = append(out, time.Duration(begin[i])*time.Second/clock)
+		}
+	}
+	return out
+}
+
+// Part renders the stretch [in, out) of the recording, which lasted total, to
+// play at base on the playlist's timeline.
+func (c *Clip) Part(total, in, out, base time.Duration) ([]byte, error) {
+	tick := func(d time.Duration) int64 { return int64(d) * clock / int64(time.Second) }
+	from, to := tick(in), min(tick(out), tick(total))
+	begin, end, _ := c.timeline(total)
 
 	track := &fmp4.PartTrack{ID: 1, BaseTime: uint64(tick(base))}
-	var run int64
 	for i, f := range c.frames {
-		begin, end := at(run), min(at(run+raw[i]), to)
-		run += raw[i]
-		if begin >= to {
+		b, e := begin[i], min(end[i], to)
+		if b >= to {
 			break
 		}
-		if !f.sample.IsNonSyncSample && begin <= from {
+		// The cut is given in milliseconds, so it can be a few ticks before
+		// the keyframe it names: allow that, or the frames before it would be
+		// kept with no time and pile up on one timestamp.
+		if !f.sample.IsNonSyncSample && b <= from+clock/100 {
 			track.Samples = track.Samples[:0] // decoding can start here
 		}
 		// Frames before the cut are needed to decode it, but flash past.
-		d := max(end-max(begin, from), 1)
+		d := max(e-max(b, from), 1)
 		s := *f.sample
 		s.Duration = uint32(d)
 		track.Samples = append(track.Samples, &s)

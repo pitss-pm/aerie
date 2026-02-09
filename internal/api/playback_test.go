@@ -12,7 +12,7 @@ import (
 func TestHLSSegments(t *testing.T) {
 	base := time.Date(2026, 12, 20, 13, 0, 0, 0, time.UTC)
 	ps := []piece{{start: base, total: 60 * time.Second, in: 0, out: 60 * time.Second}}
-	segs, longest := hlsSegments(ps)
+	segs, longest := fixedSegments(ps, segmentTarget)
 	if len(segs) != 10 || longest != 6*time.Second {
 		t.Fatalf("%d segments, longest %v", len(segs), longest)
 	}
@@ -24,23 +24,23 @@ func TestHLSSegments(t *testing.T) {
 
 	// Two recordings with a gap: each is cut on its own, and the timeline
 	// position carries on across the gap.
-	segs, _ = hlsSegments([]piece{
+	segs, _ = fixedSegments([]piece{
 		{start: base, total: 12 * time.Second, in: 0, out: 12 * time.Second, base: 0},
 		{start: base.Add(20 * time.Second), total: 5 * time.Second, in: 0, out: 5 * time.Second, base: 12 * time.Second},
-	})
+	}, segmentTarget)
 	if len(segs) != 3 || segs[2].base != 12_000 || segs[2].out-segs[2].in != 5000 {
 		t.Fatalf("segments across a gap: %+v", segs)
 	}
 
 	// A range that starts inside a recording is cut from there.
-	segs, _ = hlsSegments([]piece{{start: base, total: 20 * time.Second, in: 2 * time.Second, out: 7 * time.Second, base: -2 * time.Second}})
+	segs, _ = fixedSegments([]piece{{start: base, total: 20 * time.Second, in: 2 * time.Second, out: 7 * time.Second, base: -2 * time.Second}}, segmentTarget)
 	if len(segs) != 1 || segs[0].in != 2000 || segs[0].out != 7000 || segs[0].base != -2000 {
 		t.Fatalf("partial recording: %+v", segs)
 	}
 
 	// A span too long for the most segments gets longer ones.
 	total := time.Duration(maxSegments) * 10 * time.Second
-	segs, longest = hlsSegments([]piece{{start: base, total: total, in: 0, out: total}})
+	segs, longest = fixedSegments([]piece{{start: base, total: total, in: 0, out: total}}, hlsTarget(total))
 	if len(segs) != maxSegments || longest != 10*time.Second {
 		t.Fatalf("%d segments, longest %v", len(segs), longest)
 	}
@@ -182,5 +182,35 @@ func TestClipCacheRetriesAfterAbortedLoad(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("%d calls", calls) // one per request: failures are not cached
+	}
+}
+
+// Fragments start at keyframes, so a decoder can start on each and the
+// playlist has no gap or overlap.
+func TestAlignPiece(t *testing.T) {
+	p := piece{start: time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC), total: 20 * time.Second, in: 0, out: 20 * time.Second, base: 0}
+	kfs := []time.Duration{1 * time.Second, 2500 * time.Millisecond, 4 * time.Second, 7 * time.Second, 9 * time.Second, 13 * time.Second, 18 * time.Second}
+	segs := alignPiece(p, kfs, 6*time.Second)
+	want := [][2]int64{{0, 4000}, {4000, 9000}, {9000, 13000}, {13000, 18000}, {18000, 20000}}
+	if len(segs) != len(want) {
+		t.Fatalf("%d segments: %+v", len(segs), segs)
+	}
+	for i, w := range want {
+		if segs[i].in != w[0] || segs[i].out != w[1] {
+			t.Fatalf("segment %d: %+v, want %v", i, segs[i], w)
+		}
+		if i > 0 && segs[i].base != segs[i-1].base+segs[i-1].out-segs[i-1].in {
+			t.Fatalf("timeline jumps at %d: %+v", i, segs)
+		}
+	}
+	// A keyframe far away is better than a fragment that starts mid picture.
+	segs = alignPiece(piece{in: 0, out: 20 * time.Second}, []time.Duration{30 * time.Second}, 6*time.Second)
+	if len(segs) != 1 || segs[0].in != 0 || segs[0].out != 20000 {
+		t.Fatalf("sparse keyframes: %+v", segs)
+	}
+	// A range that starts inside the recording keeps its base.
+	segs = alignPiece(piece{in: 2 * time.Second, out: 8 * time.Second, base: 10 * time.Second}, []time.Duration{3 * time.Second, 6 * time.Second}, 6*time.Second)
+	if len(segs) != 2 || segs[0].base != 10000 || segs[1].base != 14000 {
+		t.Fatalf("offset range: %+v", segs)
 	}
 }

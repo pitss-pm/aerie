@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -254,19 +255,88 @@ type hlsSegment struct {
 	start, total, in, out, base int64
 }
 
-// hlsSegments cuts pieces into segments of about segmentTarget, longer when
-// the whole span would otherwise need more than maxSegments of them. It also
-// returns the longest one, for EXT-X-TARGETDURATION.
-func hlsSegments(ps []piece) (segs []hlsSegment, longest time.Duration) {
+// hlsSegments cuts the pieces into fragments of about segmentTarget, each
+// starting at a keyframe: a player can only start decoding at one, and
+// fragments that all start at keyframes join without gaps or overlaps. It
+// also returns the longest one, for EXT-X-TARGETDURATION.
+func (a *nvrAPI) hlsSegments(ctx context.Context, cam string, ps []piece) (segs []hlsSegment, longest time.Duration) {
 	var total time.Duration
 	for _, p := range ps {
 		total += p.out - p.in
 	}
-	seg := segmentTarget
-	if d := (total + maxSegments - 1) / maxSegments; d > seg {
-		seg = d
+	target := hlsTarget(total)
+	for _, p := range ps {
+		var kfs []time.Duration
+		if clip, err := a.load(ctx, cam, p.start, p.size); err == nil {
+			kfs = clip.Keyframes(p.total)
+		}
+		var part []hlsSegment
+		if len(kfs) > 0 {
+			part = alignPiece(p, kfs, target)
+		} else {
+			part, _ = fixedSegments([]piece{p}, target) // unreadable: cut on time
+		}
+		segs = append(segs, part...)
+		for _, s := range part {
+			longest = max(longest, time.Duration(s.out-s.in)*time.Millisecond)
+		}
 	}
-	segMs := max(seg.Milliseconds(), int64(1))
+	return segs, longest
+}
+
+// hlsTarget is the fragment length: segmentTarget, longer when the span would
+// need more than maxSegments fragments.
+func hlsTarget(total time.Duration) time.Duration {
+	if d := (total + maxSegments - 1) / maxSegments; d > segmentTarget {
+		return d
+	}
+	return segmentTarget
+}
+
+// alignPiece cuts one piece at the keyframes in it, near each target length.
+// A fragment longer than the target is better than one that starts where a
+// decoder cannot: without a keyframe nearby the fragment simply lasts longer.
+func alignPiece(p piece, kfs []time.Duration, target time.Duration) []hlsSegment {
+	inMs, outMs := p.in.Milliseconds(), p.out.Milliseconds()
+	cuts := []int64{inMs}
+	for cur := inMs; cur < outMs; {
+		want := min(cur+target.Milliseconds(), outMs)
+		next := outMs
+		for _, k := range kfs {
+			km := k.Milliseconds()
+			if km > cur && km <= want {
+				next = km
+			} else if km > want {
+				break
+			}
+		}
+		if next == outMs && want < outMs {
+			for _, k := range kfs {
+				if km := k.Milliseconds(); km > want && km < outMs {
+					next = km
+					break
+				}
+			}
+		}
+		if next <= cur {
+			break
+		}
+		cuts = append(cuts, next)
+		cur = next
+	}
+	var out []hlsSegment
+	for i := 0; i+1 < len(cuts); i++ {
+		out = append(out, hlsSegment{p.start.UnixMilli(), p.total.Milliseconds(), cuts[i], cuts[i+1],
+			p.base.Milliseconds() + cuts[i] - inMs})
+	}
+	return out
+}
+
+// fixedSegments cuts pieces into segments of about segmentTarget, longer when
+// the whole span would otherwise need more than maxSegments of them. It is
+// used when a recording cannot be read to find its keyframes.
+func fixedSegments(ps []piece, target time.Duration) (segs []hlsSegment, longest time.Duration) {
+	segMs := max(target.Milliseconds(), int64(1))
 	for _, p := range ps {
 		inMs, outMs := p.in.Milliseconds(), p.out.Milliseconds()
 		for off := inMs; off < outMs; off += segMs {
@@ -308,13 +378,19 @@ func (a *nvrAPI) vod(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "No recordings found.")
 		return
 	}
-	segs, longest := hlsSegments(ps)
+	segs, longest := a.hlsSegments(r.Context(), cam, ps)
+	// A player that signed in with ?token= cannot send it on the fragments,
+	// so it goes in every URI.
+	auth := ""
+	if tok := r.URL.Query().Get("token"); tok != "" {
+		auth = "?token=" + url.QueryEscape(tok)
+	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", int(math.Ceil(longest.Seconds())))
-	fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"/vod/%s/media/%d.mp4\"\n", cam, ps[0].start.UnixMilli())
+	fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"/vod/%s/media/%d.mp4%s\"\n", cam, ps[0].start.UnixMilli(), auth)
 	for _, s := range segs {
-		fmt.Fprintf(&b, "#EXTINF:%.3f,\n/vod/%s/media/%d_%d_%d_%d_%d.m4s\n", float64(s.out-s.in)/1000, cam,
-			s.start, s.total, s.in, s.out, s.base)
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n/vod/%s/media/%d_%d_%d_%d_%d.m4s%s\n", float64(s.out-s.in)/1000, cam,
+			s.start, s.total, s.in, s.out, s.base, auth)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
