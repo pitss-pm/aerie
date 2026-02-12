@@ -385,17 +385,31 @@ func (a *nvrAPI) vod(w http.ResponseWriter, r *http.Request) {
 	if tok := r.URL.Query().Get("token"); tok != "" {
 		auth = "?token=" + url.QueryEscape(tok)
 	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(playlistText(cam, segs, longest, auth))
+}
+
+// playlistText writes an HLS playlist. Each recording gets its own init
+// segment, after a discontinuity: two recordings can differ in codec
+// parameters, and a decoder given the first one for both fails.
+func playlistText(cam string, segs []hlsSegment, longest time.Duration, auth string) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", int(math.Ceil(longest.Seconds())))
-	fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"/vod/%s/media/%d.mp4%s\"\n", cam, ps[0].start.UnixMilli(), auth)
+	last := int64(-1)
 	for _, s := range segs {
+		if s.start != last {
+			if last >= 0 {
+				b.WriteString("#EXT-X-DISCONTINUITY\n")
+			}
+			fmt.Fprintf(&b, "#EXT-X-MAP:URI=\"/vod/%s/media/%d.mp4%s\"\n", cam, s.start, auth)
+			last = s.start
+		}
 		fmt.Fprintf(&b, "#EXTINF:%.3f,\n/vod/%s/media/%d_%d_%d_%d_%d.m4s%s\n", float64(s.out-s.in)/1000, cam,
 			s.start, s.total, s.in, s.out, s.base, auth)
 	}
 	b.WriteString("#EXT-X-ENDLIST\n")
-	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Write(b.Bytes())
+	return b.Bytes()
 }
 
 // media serves {start}.mp4, the header, and the segments a playlist lists.

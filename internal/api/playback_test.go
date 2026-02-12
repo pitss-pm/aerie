@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -212,5 +213,34 @@ func TestAlignPiece(t *testing.T) {
 	segs = alignPiece(piece{in: 2 * time.Second, out: 8 * time.Second, base: 10 * time.Second}, []time.Duration{3 * time.Second, 6 * time.Second}, 6*time.Second)
 	if len(segs) != 2 || segs[0].base != 10000 || segs[1].base != 14000 {
 		t.Fatalf("offset range: %+v", segs)
+	}
+}
+
+// Each recording in a playlist gets its own init segment after a
+// discontinuity, and a token goes in every URI.
+func TestPlaylistText(t *testing.T) {
+	segs := []hlsSegment{
+		{start: 1000, total: 20000, in: 0, out: 6000, base: 0},
+		{start: 1000, total: 20000, in: 6000, out: 12000, base: 6000},
+		{start: 21000, total: 10000, in: 0, out: 4000, base: 12000},
+	}
+	pl := string(playlistText("yard", segs, 6*time.Second, "?token=abc"))
+	for _, want := range []string{
+		"#EXT-X-TARGETDURATION:6",
+		"#EXT-X-MAP:URI=\"/vod/yard/media/1000.mp4?token=abc\"",
+		"#EXT-X-MAP:URI=\"/vod/yard/media/21000.mp4?token=abc\"",
+		"#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"/vod/yard/media/21000.mp4",
+		"/vod/yard/media/1000_20000_6000_12000_6000.m4s?token=abc",
+		"#EXT-X-ENDLIST",
+	} {
+		if !strings.Contains(pl, want) {
+			t.Errorf("missing %q in\n%s", want, pl)
+		}
+	}
+	if n := strings.Count(pl, "#EXT-X-MAP"); n != 2 {
+		t.Errorf("%d init segments", n)
+	}
+	if n := strings.Count(pl, "#EXT-X-DISCONTINUITY"); n != 1 {
+		t.Errorf("%d discontinuities", n)
 	}
 }
