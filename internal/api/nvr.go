@@ -69,6 +69,8 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("PUT /api/aerie/retention", s.auth(a.putRetention))
 	s.mux.HandleFunc("POST /api/aerie/retention/preview", s.auth(a.previewRetention))
 	s.mux.HandleFunc("GET /api/aerie/overview", s.auth(a.overview))
+	s.mux.HandleFunc("GET /api/preview/{camera}/start/{start}/end/{end}", s.auth(a.previews))
+	s.mux.HandleFunc("GET /api/preview/{name}/thumbnail.webp", s.auth(a.previewAt))
 	s.mux.HandleFunc("GET /api/events", s.auth(a.listEvents))
 	s.mux.HandleFunc("GET /api/events/summary", s.auth(a.eventSummary))
 	s.mux.HandleFunc("GET /api/events/{id}", s.auth(a.getEvent))
