@@ -1,5 +1,7 @@
 # Aerie
 
+<img src="internal/api/web/logo.svg" alt="Aerie" width="110">
+
 Aerie records network cameras **into memory** and uploads them to **cloud
 storage**. Unless you choose a local disk as the storage, it keeps nothing on
 the device: no recording directory, no database, no cache, no temp files. Phones, Raspberry Pis and servers on the

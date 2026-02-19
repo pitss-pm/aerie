@@ -53,6 +53,9 @@ func TestNVR(t *testing.T) {
 	if r := do("GET", "/login", "", nil); text(r) != "sign in" {
 		t.Fatal("no login page")
 	}
+	if r := do("GET", "/aerie/logo.svg", "", nil); r.StatusCode != 200 || r.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(text(r), "<svg") {
+		t.Fatalf("logo: %d %s", r.StatusCode, r.Header.Get("Content-Type"))
+	}
 	for _, p := range []string{"/api/config", "/api/stats", "/api/yard/latest.jpg", "/api/aerie/retention", "/ws", "/live/mse/api/ws?src=yard", "/live/jsmpeg/yard"} {
 		if r := do("GET", p, "", nil); r.StatusCode != 401 {
 			t.Errorf("%s without a session: %d", p, r.StatusCode)

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Aerie">
+  <title>Aerie</title>
+  <rect width="128" height="128" rx="28" fill="#0b1f1c"/>
+  <circle cx="64" cy="54" r="21" fill="none" stroke="#7ee0c3" stroke-width="8"/>
+  <circle cx="64" cy="54" r="7" fill="#7ee0c3"/>
+  <path d="M27 72c7 21 67 21 74 0" fill="none" stroke="#f2f7f5" stroke-width="8" stroke-linecap="round"/>
+  <path d="M34 85c11 15 49 15 60 0" fill="none" stroke="#7ee0c3" stroke-width="6" stroke-linecap="round" opacity=".65"/>
+</svg>

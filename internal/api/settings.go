@@ -21,6 +21,8 @@ var (
 	menuScript []byte
 	//go:embed web/style.css
 	styleSheet []byte
+	//go:embed web/logo.svg
+	logoAsset []byte
 )
 
 func (a *nvrAPI) page(body []byte) http.HandlerFunc {
