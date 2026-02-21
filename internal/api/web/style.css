@@ -16,3 +16,7 @@ button.main { background:var(--accent); border-color:var(--accent); color:#fff; 
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .error { color:var(--bad); } .ok { color:var(--ok); } .warn { color:var(--warn); }
 [hidden] { display:none !important; }
+
+
+/* The mark next to a page title. */
+h1 .logo { width:26px; height:26px; vertical-align:-4px; margin-right:6px; border-radius:6px; }

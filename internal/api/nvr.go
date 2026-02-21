@@ -94,6 +94,7 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	})
 	s.mux.HandleFunc("GET /aerie/menu.js", a.asset(menuScript, "text/javascript; charset=utf-8"))
 	s.mux.HandleFunc("GET /aerie/style.css", a.asset(styleSheet, "text/css; charset=utf-8"))
+	s.mux.HandleFunc("GET /aerie/logo.svg", a.asset(logoAsset, "image/svg+xml"))
 	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
 	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))

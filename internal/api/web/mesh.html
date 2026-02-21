@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mesh - Aerie</title>
+<link rel="icon" href="/aerie/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/aerie/style.css">
 <script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme"));</script>
 <style>
@@ -30,7 +31,7 @@ table { width:100%; border-collapse:collapse; font-size:14px; } th { text-align:
 <body>
 <main class="wide">
   <a href="/">← Back to cameras</a>
-  <h1>Mesh</h1>
+  <h1><img class="logo" src="/aerie/logo.svg" alt="" width="26" height="26"> Mesh</h1>
   <p id="state" class="dim" role="status">Loading…</p>
   <div id="all" hidden>
     <div class="summary" id="summary"></div>
