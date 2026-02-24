@@ -1,6 +1,6 @@
-// Package nvr implements the configuration model: it reads an NVR
-// config.yml and renders the document that the web UI and API clients
-// expect from /api/config.
+// Package nvr implements the configuration model: it reads its
+// config.yml and renders the document that its web UI and API clients expect
+// from /api/config.
 package nvr
 
 import (
@@ -40,7 +40,8 @@ type Config struct {
 var inherited = []string{"audio", "birdseye", "detect", "face_recognition", "ffmpeg", "genai", "live", "lpr",
 	"motion", "notifications", "objects", "record", "review", "snapshots", "timestamp_style"}
 
-var envRef = regexp.MustCompile(`\{(AERIE_[A-Za-z0-9_]+)\}`)
+// envRef reads Aerie's {AERIE_*} references.
+var envRef = regexp.MustCompile(`\{AERIE_[A-Za-z0-9_]+\}`)
 
 // Parse resolves an NVR config.yml.
 func Parse(raw []byte) (*Config, error) {
@@ -270,7 +271,7 @@ func (c *Config) Pool() map[string]config.CameraConfig {
 	return out
 }
 
-// RetainDays is how long a camera's recordings are kept.
+// RetainDays is how long the NVR would keep a camera's recordings.
 func (c *Config) RetainDays(name string) float64 {
 	d, _ := section(section(section(section(c.doc, "cameras"), name), "record"), "retain")["days"].(float64)
 	return max(d, 0)

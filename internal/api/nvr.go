@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// compatVersion is the API release this follows.
+	// compatVersion is the version of the API that the web UI expects.
 	compatVersion = "0.16.3"
 	sessionCookie = "aerie_session"
 	sessionLength = 24 * time.Hour
@@ -55,7 +55,7 @@ type nvrAPI struct {
 	failures []time.Time
 }
 
-// EnableNVR adds the extended API, and the web UI if uiDir is set.
+// EnableNVR adds the extended NVR API, and the static web UI if uiDir is set.
 // Call it before serving.
 func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	a := &nvrAPI{s: s, base: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
@@ -350,7 +350,7 @@ func (a *nvrAPI) stats() map[string]any {
 		"service": map[string]any{
 			"uptime": int(time.Since(a.started).Seconds()), "version": compatVersion + "-aerie",
 			"latest_version": "unknown", "temperatures": map[string]any{}, "last_updated": time.Now().Unix(),
-			"storage": map[string]any{"/media/nvr/recordings": stored, "/media/nvr/clips": none, "/tmp/cache": ram, "/dev/shm": none},
+			"storage": map[string]any{"/media/aerie/recordings": stored, "/media/aerie/clips": none, "/tmp/cache": ram, "/dev/shm": none},
 		},
 	}
 }

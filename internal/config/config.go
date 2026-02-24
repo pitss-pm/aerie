@@ -151,7 +151,7 @@ type DiscoveryConfig struct {
 	Networks []string `yaml:"networks,omitempty"`
 }
 
-// NVRConfig turns on the extended API and web UI.
+// NVRConfig turns on the extended API and static web UI.
 type NVRConfig struct {
 	// Config is an NVR config.yml. Its cameras fill the pool when the
 	// pool lists none.
@@ -487,12 +487,12 @@ type FFmpegConfig struct {
 	GlobalArgs StringOrList `yaml:"global_args"`
 	InputArgs  StringOrList `yaml:"input_args"`
 	OutputArgs StringOrList `yaml:"output_args"`
-	// Inputs is accepted for compatibility: the input with the
+	// Inputs is accepted for the config format: the input with the
 	// "record" role (or the first one) is used when url is empty.
 	Inputs []FFmpegInput `yaml:"inputs"`
 }
 
-// FFmpegInput is a standard style input.
+// FFmpegInput is an input in the standard style.
 type FFmpegInput struct {
 	Path      string       `yaml:"path"`
 	Roles     []string     `yaml:"roles"`

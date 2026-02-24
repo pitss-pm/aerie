@@ -24,7 +24,7 @@ func splitList(s string) []string {
 	return out
 }
 
-// eventFilter reads the query of /api/events.
+// eventFilter reads the query of /api/events, as the UI has it.
 func eventFilter(r *http.Request) event.Filter {
 	q := r.URL.Query()
 	f := event.Filter{Cameras: splitList(q.Get("cameras")), Labels: splitList(q.Get("labels")), Zones: splitList(q.Get("zones"))}
@@ -61,7 +61,7 @@ func (a *nvrAPI) getEvent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, e)
 }
 
-// eventSummary groups the events by day, camera, label and zones, like the
+// eventSummary groups the events by day, camera, label and zones, as the UI's
 // summary does.
 func (a *nvrAPI) eventSummary(w http.ResponseWriter, r *http.Request) {
 	zone := queryZone(r)

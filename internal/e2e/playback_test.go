@@ -56,7 +56,7 @@ func playback(t *testing.T, files string) {
 			p.Wait()
 		}
 	}()
-	nvrCfg := "cameras:\n"
+	cameras := "cameras:\n"
 	pool := ""
 	for c, codec := range cams {
 		p := devlab.TestCamera(ctx, rtsp.URL(c), codec)
@@ -64,11 +64,11 @@ func playback(t *testing.T, files string) {
 			t.Fatal(err)
 		}
 		pubs = append(pubs, p)
-		nvrCfg += fmt.Sprintf("  %s: {ffmpeg: {inputs: [{path: %q, roles: [record]}]}}\n", c, rtsp.URL(c))
+		cameras += fmt.Sprintf("  %s: {ffmpeg: {inputs: [{path: %q, roles: [record]}]}}\n", c, rtsp.URL(c))
 		pool += fmt.Sprintf("    %s: {url: %q, segment: {duration: 2s}, buffer: {hot_window: 1s}, motion: {enabled: %t, width: 320, height: 180}}\n", c, rtsp.URL(c), c == "avc")
 	}
 	waitFor(t, 15*time.Second, "test cameras", func() bool { return rtsp.Ready("avc") && rtsp.Ready("hevc") })
-	fc, err := nvr.Parse([]byte(nvrCfg))
+	fc, err := nvr.Parse([]byte(cameras))
 	if err != nil {
 		t.Fatal(err)
 	}
