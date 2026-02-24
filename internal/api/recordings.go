@@ -132,7 +132,7 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 			d.Events += h.Events
 		}
 	}
-	slices.Reverse(days) // newest first
+	slices.Reverse(days) // newest first, as the UI has it
 	for _, d := range days {
 		slices.Reverse(d.Hours)
 	}

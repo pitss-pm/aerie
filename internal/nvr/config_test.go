@@ -42,7 +42,7 @@ func diff(path string, want, got any, out *[]string) {
 }
 
 // golden.json is the expected document for testdata/config.yml.
-func TestMatchesThe NVR(t *testing.T) {
+func TestMatchesGolden(t *testing.T) {
 	b, err := os.ReadFile("testdata/golden.json")
 	if err != nil {
 		t.Fatal(err)

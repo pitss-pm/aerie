@@ -6,7 +6,7 @@
 <title>Mesh - Aerie</title>
 <link rel="icon" href="/aerie/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/aerie/style.css">
-<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme"));</script>
+<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme") || localStorage.getItem("aerie-ui-theme") /* the static UI still sets this one */);</script>
 <style>
 .summary { display:flex; flex-wrap:wrap; gap:8px 28px; margin-bottom:16px; } .summary div { color:var(--dim); font-size:14px; } .summary b { display:block; color:var(--text); font-size:22px; line-height:1.25; font-weight:600; }
 #map { position:relative; padding:12px; overflow:hidden; } #map svg { display:block; width:100%; }

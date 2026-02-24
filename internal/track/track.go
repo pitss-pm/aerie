@@ -1,5 +1,5 @@
-// Package track follows detected objects from frame to frame, like the
-// Norfair tracker: a detection close enough to a track updates it, a track
+// Package track follows detected objects from frame to frame: a detection
+// close enough to a track updates it, a track
 // that goes unseen for long enough ends, and every track gets an ID.
 package track
 
@@ -27,7 +27,7 @@ type Config struct {
 	StationaryIoU float64
 }
 
-// DefaultConfig follows the standard defaults for 5 fps.
+// DefaultConfig is tuned for 5 fps, the usual analysed rate.
 func DefaultConfig() Config {
 	return Config{MaxDisappeared: 10, MinInitialized: 2, Threshold: 2.5,
 		Stationary: 10 * time.Second, StationaryIoU: 0.6}
@@ -267,8 +267,8 @@ func median(v []float64) float64 {
 	return (s[n/2-1] + s[n/2]) / 2
 }
 
-// distance: the shift of the bottom centre relative to the size,
-// plus the change in width and height.
+// distance compares the shift of the bottom centre relative to the size, plus
+// the change in width and height.
 func distance(d, e detect.Box) float64 {
 	dw, dh := max(d.X2-d.X1, 1), max(d.Y2-d.Y1, 1)
 	ew, eh := max(e.X2-e.X1, 1), max(e.Y2-e.Y1, 1)
@@ -279,8 +279,7 @@ func distance(d, e detect.Box) float64 {
 	return math.Sqrt(dx*dx + dy*dy + wr*wr + hr*hr)
 }
 
-// NewID returns a random 32 character hex ID, like the one given to an
-// event.
+// NewID returns a random 32 character hex ID for an event.
 func NewID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

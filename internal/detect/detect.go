@@ -1,5 +1,5 @@
-// Package detect turns pictures into objects with the detection
-// pipeline. A model is pluggable: the same code decodes the output of a YOLO
+// Package detect turns pictures into objects. A model is pluggable: the same
+// code decodes the output of a YOLO
 // network, and motion boxes can stand in for a model when none is set up.
 package detect
 

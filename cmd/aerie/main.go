@@ -53,27 +53,27 @@ func main() {
 		log.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
-	var nvrCfg *nvr.Config
+	var nvrConf *nvr.Config
 	if cfg.NVR.Config != "" {
 		b, err := os.ReadFile(cfg.NVR.Config)
 		if err == nil {
-			nvrCfg, err = nvr.Parse(b)
+			nvrConf, err = nvr.Parse(b)
 		}
 		if err == nil && len(cfg.Pool.Cameras) == 0 {
-			cfg.Pool.Cameras = nvrCfg.Pool()
+			cfg.Pool.Cameras = nvrConf.Pool()
 			cfg.Pool.ApplyDefaults()
 			err = cfg.Validate()
 		}
 		if err == nil {
 			for name, c := range cfg.Pool.Cameras {
-				if !nvrCfg.Known(name) {
+				if !nvrConf.Known(name) {
 					continue
 				}
 				if c.RetainDays == 0 {
-					c.RetainDays = nvrCfg.RetainDays(name)
+					c.RetainDays = nvrConf.RetainDays(name)
 				}
 				if c.Motion.Enabled == nil {
-					c.Motion = nvrCfg.Motion(name)
+					c.Motion = nvrConf.Motion(name)
 				}
 				cfg.Pool.Cameras[name] = c
 			}
@@ -100,8 +100,8 @@ func main() {
 
 	if cfg.API.Listen != "" {
 		srv := api.New(n)
-		if nvrCfg != nil {
-			srv.EnableNVR(nvrCfg, cfg.NVR.UIDir, log)
+		if nvrConf != nil {
+			srv.EnableNVR(nvrConf, cfg.NVR.UIDir, log)
 		}
 		go func() {
 			log.Info("api listening", "addr", cfg.API.Listen)

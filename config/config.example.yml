@@ -1,7 +1,7 @@
 # Aerie configuration example.
 #
-# Values may reference environment variables as {AERIE_NAME}, as in the NVR's
-# {AERIE_*} substitution, so secrets can stay out of this file.
+# Values may reference environment variables as {AERIE_NAME}; the same
+# {AERIE_*} form is still read, so secrets can stay in this file.
 #
 # Aerie writes to local storage only if you set node.settings_file or choose
 # the disk storage. This file can come from a read-only
@@ -104,7 +104,7 @@ pool:
         retain: 24h               # ...and how long
 
     driveway:
-      # standard style inputs are accepted too.
+      # ffmpeg inputs in the standard style are accepted too.
       ffmpeg:
         inputs:
           - path: rtsp://192.168.1.21:554/h264Preview_01_main
