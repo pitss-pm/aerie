@@ -29,3 +29,6 @@ docker:
 
 devlab: build    ## synthetic cameras + in-memory S3 for trying Aerie locally
 	./bin/aerie-devlab
+
+secrets:         ## scan the history for leaked secrets (needs gitleaks)
+	gitleaks git --redact --verbose
