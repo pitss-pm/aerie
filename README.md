@@ -1,6 +1,6 @@
 # Aerie
 
-<img src="internal/api/web/logo.svg" alt="Aerie" width="110">
+<img src="web/logo.svg" alt="Aerie" width="110">
 
 Aerie records network cameras **into memory** and uploads them to **cloud
 storage**. Unless you choose a local disk as the storage, it keeps nothing on

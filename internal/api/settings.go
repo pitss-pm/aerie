@@ -1,7 +1,6 @@
 package api
 
 import (
-	_ "embed"
 	"errors"
 	"net/http"
 	"time"
@@ -9,20 +8,6 @@ import (
 	"aerie/internal/config"
 	"aerie/internal/node"
 	"aerie/internal/redact"
-)
-
-// Aerie's own pages, which join the web UI through menu.js.
-var (
-	//go:embed web/settings.html
-	settingsPage []byte
-	//go:embed web/mesh.html
-	meshPage []byte
-	//go:embed web/menu.js
-	menuScript []byte
-	//go:embed web/style.css
-	styleSheet []byte
-	//go:embed web/logo.svg
-	logoAsset []byte
 )
 
 func (a *nvrAPI) page(body []byte) http.HandlerFunc {
