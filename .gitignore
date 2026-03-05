@@ -5,3 +5,10 @@
 /android/build/
 /android/app/build/
 /android/local.properties
+# Secrets and local state: never commit these.
+env
+.env*
+*.pem
+*.key
+state/
+config/config.yml
