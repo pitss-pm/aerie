@@ -23,6 +23,7 @@ import (
 
 	"aerie/internal/live"
 	"aerie/internal/nvr"
+	"aerie/web"
 )
 
 const (
@@ -87,14 +88,14 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	s.mux.HandleFunc("GET /api/aerie/discovery", s.auth(a.getDiscovery))
 	s.mux.HandleFunc("POST /api/aerie/discovery", s.auth(a.postDiscovery))
 	s.mux.HandleFunc("PUT /api/aerie/settings/cameras", s.auth(a.putCameras))
-	s.mux.HandleFunc("GET /aerie/settings", a.page(settingsPage))
-	s.mux.HandleFunc("GET /aerie/mesh", a.page(meshPage))
+	s.mux.HandleFunc("GET /aerie/settings", a.page(web.SettingsPage))
+	s.mux.HandleFunc("GET /aerie/mesh", a.page(web.MeshPage))
 	s.mux.HandleFunc("GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/settings#storage", http.StatusFound) // where it used to be
 	})
-	s.mux.HandleFunc("GET /aerie/menu.js", a.asset(menuScript, "text/javascript; charset=utf-8"))
-	s.mux.HandleFunc("GET /aerie/style.css", a.asset(styleSheet, "text/css; charset=utf-8"))
-	s.mux.HandleFunc("GET /aerie/logo.svg", a.asset(logoAsset, "image/svg+xml"))
+	s.mux.HandleFunc("GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8"))
+	s.mux.HandleFunc("GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8"))
+	s.mux.HandleFunc("GET /aerie/logo.svg", a.asset(web.Logo, "image/svg+xml"))
 	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
 	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
