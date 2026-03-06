@@ -6,6 +6,10 @@ package web
 import _ "embed"
 
 var (
+	//go:embed index.html
+	IndexPage []byte
+	//go:embed app.js
+	AppScript []byte
 	//go:embed mesh.html
 	MeshPage []byte
 	//go:embed settings.html

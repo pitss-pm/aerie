@@ -1,0 +1,5 @@
+# Not needed to build the binary.
+.git
+bin/
+config/config.yml
+state/

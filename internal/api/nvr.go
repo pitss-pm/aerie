@@ -46,6 +46,7 @@ type nvrAPI struct {
 
 	transcodes chan struct{}
 	clips      *clipCache[*live.Clip] // parsed recordings shared by the segments cut from them
+	extended bool // the extended API is on as well
 
 	confMu sync.Mutex
 	seen   string // the pool that cur was made for
@@ -56,49 +57,77 @@ type nvrAPI struct {
 	failures []time.Time
 }
 
-// EnableNVR adds the extended NVR API, and the static web UI if uiDir is set.
-// Call it before serving.
-func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
-	a := &nvrAPI{s: s, base: cfg, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
+// EnableAerie adds Aerie's own pages and their API. Call it before serving.
+// It needs no NVR configuration: everything it adds is Aerie's own.
+func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
+	if s.nvr != nil {
+		return s.nvr
+	}
+	a := &nvrAPI{s: s, base: &nvr.Config{}, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
 		clips: newClipCache[*live.Clip](clipCacheLimit, (*live.Clip).Size)}
 	a.ffmpeg, _ = exec.LookPath(s.n.Config().Node.FFmpegPath)
 	s.nvr = a
+	for _, route := range []struct {
+		pattern string
+		h       http.HandlerFunc
+	}{
+		{"GET /api/aerie/retention", a.getRetention},
+		{"PUT /api/aerie/retention", a.putRetention},
+		{"POST /api/aerie/retention/preview", a.previewRetention},
+		{"GET /api/aerie/overview", a.overview},
+		{"GET /api/aerie/settings", a.getSettings},
+		{"PUT /api/aerie/settings/storage", a.putStorage},
+		{"PUT /api/aerie/settings/memory", a.putMemory},
+		{"PUT /api/aerie/settings/recording", a.putRecording},
+		{"PUT /api/aerie/settings/files", a.putFiles},
+		{"PUT /api/aerie/settings/extras", a.putExtras},
+		{"GET /api/aerie/discovery", a.getDiscovery},
+		{"POST /api/aerie/discovery", a.postDiscovery},
+		{"PUT /api/aerie/settings/cameras", a.putCameras},
+		{"GET /api/events", a.listEvents},
+		{"GET /api/events/summary", a.eventSummary},
+		{"GET /api/events/{id}", a.getEvent},
+		{"GET /api/events/{id}/thumbnail.jpg", a.eventThumbnail},
+		{"GET /api/events/{id}/snapshot.jpg", a.eventSnapshot},
+		{"GET /api/events/{id}/clip.mp4", a.eventClip},
+		{"DELETE /api/events/{id}", a.deleteEvent},
+		{"GET /live/mse/api/ws", a.mse},
+		{"GET /aerie/{$}", a.page(web.IndexPage)},
+		{"GET /aerie/app.js", a.asset(web.AppScript, "text/javascript; charset=utf-8")},
+		{"GET /aerie/settings", a.page(web.SettingsPage)},
+		{"GET /aerie/mesh", a.page(web.MeshPage)},
+		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/settings#storage", http.StatusFound) // where it used to be
+		}},
+		{"GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8")},
+		{"GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8")},
+		{"GET /aerie/logo.svg", a.asset(web.Logo, "image/svg+xml")},
+	} {
+		// The settings API and the pages need a sign in; static files do not.
+		if strings.HasPrefix(route.pattern, "GET /aerie/") || strings.HasPrefix(route.pattern, "POST /aerie") {
+			s.mux.HandleFunc(route.pattern, route.h)
+		} else {
+			s.mux.HandleFunc(route.pattern, s.auth(route.h))
+		}
+	}
+	s.mux.HandleFunc("GET /aerie", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/aerie/", http.StatusFound)
+	})
+	return a
+}
+
+// EnableNVR adds the extended NVR API, and the static web UI if uiDir is set.
+// Call it before serving.
+func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
+	a := s.EnableAerie(log)
+	a.base, a.extended = cfg, true
 	s.mux.HandleFunc("POST /api/login", a.login)
 	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("/api/", s.auth(a.api))
-	s.mux.HandleFunc("GET /api/aerie/retention", s.auth(a.getRetention))
-	s.mux.HandleFunc("PUT /api/aerie/retention", s.auth(a.putRetention))
-	s.mux.HandleFunc("POST /api/aerie/retention/preview", s.auth(a.previewRetention))
-	s.mux.HandleFunc("GET /api/aerie/overview", s.auth(a.overview))
 	s.mux.HandleFunc("GET /api/preview/{camera}/start/{start}/end/{end}", s.auth(a.previews))
 	s.mux.HandleFunc("GET /api/preview/{name}/thumbnail.webp", s.auth(a.previewAt))
-	s.mux.HandleFunc("GET /api/events", s.auth(a.listEvents))
-	s.mux.HandleFunc("GET /api/events/summary", s.auth(a.eventSummary))
-	s.mux.HandleFunc("GET /api/events/{id}", s.auth(a.getEvent))
-	s.mux.HandleFunc("GET /api/events/{id}/thumbnail.jpg", s.auth(a.eventThumbnail))
-	s.mux.HandleFunc("GET /api/events/{id}/snapshot.jpg", s.auth(a.eventSnapshot))
-	s.mux.HandleFunc("GET /api/events/{id}/clip.mp4", s.auth(a.eventClip))
-	s.mux.HandleFunc("DELETE /api/events/{id}", s.auth(a.deleteEvent))
-	s.mux.HandleFunc("GET /api/aerie/settings", s.auth(a.getSettings))
-	s.mux.HandleFunc("PUT /api/aerie/settings/storage", s.auth(a.putStorage))
-	s.mux.HandleFunc("PUT /api/aerie/settings/memory", s.auth(a.putMemory))
-	s.mux.HandleFunc("PUT /api/aerie/settings/recording", s.auth(a.putRecording))
-	s.mux.HandleFunc("PUT /api/aerie/settings/files", s.auth(a.putFiles))
-	s.mux.HandleFunc("PUT /api/aerie/settings/extras", s.auth(a.putExtras))
-	s.mux.HandleFunc("GET /api/aerie/discovery", s.auth(a.getDiscovery))
-	s.mux.HandleFunc("POST /api/aerie/discovery", s.auth(a.postDiscovery))
-	s.mux.HandleFunc("PUT /api/aerie/settings/cameras", s.auth(a.putCameras))
-	s.mux.HandleFunc("GET /aerie/settings", a.page(web.SettingsPage))
-	s.mux.HandleFunc("GET /aerie/mesh", a.page(web.MeshPage))
-	s.mux.HandleFunc("GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/settings#storage", http.StatusFound) // where it used to be
-	})
-	s.mux.HandleFunc("GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8"))
-	s.mux.HandleFunc("GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8"))
-	s.mux.HandleFunc("GET /aerie/logo.svg", a.asset(web.Logo, "image/svg+xml"))
 	s.mux.HandleFunc("GET /vod/{camera}/{rest...}", s.auth(a.vod))
 	s.mux.HandleFunc("GET /ws", s.auth(a.events))
-	s.mux.HandleFunc("GET /live/mse/api/ws", s.auth(a.mse))
 	s.mux.HandleFunc("GET /live/jsmpeg/{camera}", s.auth(a.jsmpeg))
 	if uiDir != "" {
 		a.ui = os.DirFS(uiDir)
