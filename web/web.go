@@ -10,6 +10,18 @@ var (
 	IndexPage []byte
 	//go:embed app.js
 	AppScript []byte
+	//go:embed playback.html
+	PlaybackPage []byte
+	//go:embed playback.js
+	PlaybackScript []byte
+	//go:embed system.html
+	SystemPage []byte
+	//go:embed system.js
+	SystemScript []byte
+	//go:embed review.html
+	ReviewPage []byte
+	//go:embed review.js
+	ReviewScript []byte
 	//go:embed mesh.html
 	MeshPage []byte
 	//go:embed settings.html

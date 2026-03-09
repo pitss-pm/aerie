@@ -94,6 +94,12 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /live/mse/api/ws", a.mse},
 		{"GET /aerie/{$}", a.page(web.IndexPage)},
 		{"GET /aerie/app.js", a.asset(web.AppScript, "text/javascript; charset=utf-8")},
+		{"GET /aerie/playback", a.page(web.PlaybackPage)},
+		{"GET /aerie/playback.js", a.asset(web.PlaybackScript, "text/javascript; charset=utf-8")},
+		{"GET /aerie/review", a.page(web.ReviewPage)},
+		{"GET /aerie/review.js", a.asset(web.ReviewScript, "text/javascript; charset=utf-8")},
+		{"GET /aerie/system", a.page(web.SystemPage)},
+		{"GET /aerie/system.js", a.asset(web.SystemScript, "text/javascript; charset=utf-8")},
 		{"GET /aerie/settings", a.page(web.SettingsPage)},
 		{"GET /aerie/mesh", a.page(web.MeshPage)},
 		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {

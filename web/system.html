@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System - Aerie</title>
+<link rel="icon" href="/aerie/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/aerie/style.css">
+<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme") || localStorage.getItem("aerie-ui-theme") /* the static UI still sets this one */);</script>
+</head>
+<body>
+<main class="wide">
+  <h1><img class="logo" src="/aerie/logo.svg" alt="" width="26" height="26"> System</h1>
+  <nav class="tabs">
+    <a href="/aerie/">Live</a>
+    <a href="/aerie/#events">Events</a>
+    <a href="/aerie/playback">Playback</a>
+    <a href="/aerie/review">Review</a>
+    <a href="/aerie/system" aria-current="page">System</a>
+    <a href="/aerie/mesh">Mesh</a>
+    <a href="/aerie/settings">Settings</a>
+  </nav>
+  <p id="state" class="dim" role="status">Loading…</p>
+  <section id="page">
+    <p class="dim">This page is being built.</p>
+  </section>
+</main>
+<script src="/aerie/system.js"></script>
+</body>
+</html>
