@@ -1,46 +1,13 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cameras - Aerie</title>
-<link rel="icon" href="/aerie/logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/aerie/style.css">
-<script>document.documentElement.dataset.theme = (t => t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme:light)").matches ? "light" : "dark")(localStorage.getItem("aerie-ui-theme") || localStorage.getItem("aerie-ui-theme") /* the static UI still sets this one */);</script>
-</head>
-<body>
-<main class="wide">
-  <h1><img class="logo" src="/aerie/logo.svg" alt="" width="26" height="26"> Aerie</h1>
-  <nav class="tabs">
-    <a href="#live" id="tab-live" aria-current="page">Live</a>
-    <a href="#events" id="tab-events">Events</a>
-    <a href="/aerie/playback">Playback</a>
-    <a href="/aerie/review">Review</a>
-    <a href="/aerie/system">System</a>
-    <a href="/aerie/mesh">Mesh</a>
-    <a href="/aerie/settings">Settings</a>
-  </nav>
-  <p id="state" class="dim" role="status">Loading…</p>
-
-  <section id="live">
-    <div id="cameras" class="cameras"></div>
-    <p id="no-cameras" class="dim" hidden>No camera is streaming on this device.</p>
-  </section>
-
-  <section id="events" hidden>
-    <h2>Events</h2>
-    <p class="dim">Tracked objects kept in memory, newest first. Click a picture for its recording.</p>
-    <div class="scroll"><table id="event-rows"></table></div>
-    <p id="no-events" class="dim" hidden>Nothing was detected yet.</p>
-  </section>
-</main>
-
-<dialog id="view">
-  <h2 id="view-title">Event</h2>
-  <video id="view-video" controls autoplay muted playsinline></video>
-  <div class="actions"><button id="view-close">Close</button></div>
-</dialog>
-
-<script src="/aerie/app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aerie</title>
+    <link rel="icon" href="/aerie/logo.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

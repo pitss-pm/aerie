@@ -12,3 +12,6 @@ env
 *.key
 state/
 config/config.yml
+
+# The TypeScript UI's packages; web/dist is kept, as the binary embeds it.
+web/node_modules/

@@ -3,3 +3,4 @@
 bin/
 config/config.yml
 state/
+web/node_modules/
