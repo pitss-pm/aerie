@@ -224,9 +224,10 @@ func TestPlaylistText(t *testing.T) {
 		{start: 1000, total: 20000, in: 6000, out: 12000, base: 6000},
 		{start: 21000, total: 10000, in: 0, out: 4000, base: 12000},
 	}
-	pl := string(playlistText("yard", segs, 6*time.Second, "?token=abc"))
+	pl := string(playlistText("yard", segs, 6*time.Second, "?token=abc", "avc1.640028"))
 	for _, want := range []string{
 		"#EXT-X-TARGETDURATION:6",
+		"#EXT-X-AERIE-CODEC:avc1.640028",
 		"#EXT-X-MAP:URI=\"/vod/yard/media/1000.mp4?token=abc\"",
 		"#EXT-X-MAP:URI=\"/vod/yard/media/21000.mp4?token=abc\"",
 		"#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"/vod/yard/media/21000.mp4",
