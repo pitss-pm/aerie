@@ -432,6 +432,13 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 		if it.analysed {
 			it.key = withMotion(it.key, it.motion)
 		}
+	} else if !it.analysed && u.count != nil {
+		// The first attempt may have been made before analysis caught up.
+		// Nothing is stored yet, so a retry can still take the motion.
+		if motion, ok := u.count(info.Camera, info.Start, info.End); ok {
+			it.motion, it.analysed = motion, true
+			it.key = withMotion(it.key, motion)
+		}
 	}
 	key := it.key
 	meta := map[string]string{

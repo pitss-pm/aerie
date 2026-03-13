@@ -185,16 +185,18 @@ func (a *Archive) addLocked(objs []upload.Object) {
 	for cam := range touched {
 		l := a.cameras[cam]
 		sort.SliceStable(l, func(i, j int) bool { return l[i].start < l[j].start })
+		seen := make(map[string]int, len(l))
 		out := l[:0]
 		for _, e := range l {
-			if n := len(out); n > 0 && out[n-1].ref == e.ref {
+			if i, ok := seen[e.ref]; ok {
 				a.bytes[cam] -= e.size
-				if out[n-1].end == 0 {
-					out[n-1].end = e.end
+				if out[i].end == 0 {
+					out[i].end = e.end
 				}
-				out[n-1].motion = max(out[n-1].motion, e.motion)
+				out[i].motion = max(out[i].motion, e.motion)
 				continue
 			}
+			seen[e.ref] = len(out)
 			out = append(out, e)
 		}
 		a.cameras[cam] = out
