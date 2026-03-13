@@ -259,7 +259,7 @@ type hlsSegment struct {
 // starting at a keyframe: a player can only start decoding at one, and
 // fragments that all start at keyframes join without gaps or overlaps. It
 // also returns the longest one, for EXT-X-TARGETDURATION.
-func (a *nvrAPI) hlsSegments(ctx context.Context, cam string, ps []piece) (segs []hlsSegment, longest time.Duration) {
+func (a *nvrAPI) hlsSegments(ctx context.Context, cam string, ps []piece) (segs []hlsSegment, longest time.Duration, codec string) {
 	var total time.Duration
 	for _, p := range ps {
 		total += p.out - p.in
@@ -269,6 +269,9 @@ func (a *nvrAPI) hlsSegments(ctx context.Context, cam string, ps []piece) (segs 
 		var kfs []time.Duration
 		if clip, err := a.load(ctx, cam, p.start, p.size); err == nil {
 			kfs = clip.Keyframes(p.total)
+			if codec == "" {
+				codec = clip.Codec
+			}
 		}
 		var part []hlsSegment
 		if len(kfs) > 0 {
@@ -281,7 +284,7 @@ func (a *nvrAPI) hlsSegments(ctx context.Context, cam string, ps []piece) (segs 
 			longest = max(longest, time.Duration(s.out-s.in)*time.Millisecond)
 		}
 	}
-	return segs, longest
+	return segs, longest, codec
 }
 
 // hlsTarget is the fragment length: segmentTarget, longer when the span would
@@ -378,7 +381,7 @@ func (a *nvrAPI) vod(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "No recordings found.")
 		return
 	}
-	segs, longest := a.hlsSegments(r.Context(), cam, ps)
+	segs, longest, codec := a.hlsSegments(r.Context(), cam, ps)
 	// A player that signed in with ?token= cannot send it on the fragments,
 	// so it goes in every URI.
 	auth := ""
@@ -387,15 +390,20 @@ func (a *nvrAPI) vod(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Write(playlistText(cam, segs, longest, auth))
+	w.Write(playlistText(cam, segs, longest, auth, codec))
 }
 
 // playlistText writes an HLS playlist. Each recording gets its own init
 // segment, after a discontinuity: two recordings can differ in codec
 // parameters, and a decoder given the first one for both fails.
-func playlistText(cam string, segs []hlsSegment, longest time.Duration, auth string) []byte {
+func playlistText(cam string, segs []hlsSegment, longest time.Duration, auth, codec string) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n", int(math.Ceil(longest.Seconds())))
+	if codec != "" {
+		// Not standard HLS, but a browser needs it to set up its decoder
+		// before it can see the init segment. Players ignore what they do not know.
+		fmt.Fprintf(&b, "#EXT-X-AERIE-CODEC:%s\n", codec)
+	}
 	last := int64(-1)
 	for _, s := range segs {
 		if s.start != last {

@@ -127,3 +127,45 @@ func TestNVR(t *testing.T) {
 		t.Fatalf("no rate limit: %d", r.StatusCode)
 	}
 }
+
+// Aerie's own pages and API work without any NVR configuration; only the
+// extended API is added by EnableNVR.
+func TestAeriePagesWithoutNVR(t *testing.T) {
+	cfg, err := config.Parse([]byte("node: {id: n}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := node.New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(n)
+	s.EnableAerie(slog.New(slog.DiscardHandler))
+	get := func(path string) *http.Response {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Result()
+	}
+	for _, p := range []string{"/aerie/", "/aerie/mesh", "/aerie/settings", "/aerie/logo.svg", "/aerie/app.js", "/aerie/style.css",
+		"/api/health", "/api/aerie/overview", "/api/aerie/settings", "/api/events"} {
+		if r := get(p); r.StatusCode != 200 {
+			t.Errorf("%s: %d", p, r.StatusCode)
+		}
+	}
+	// The extended API stays off: its version and stats format are its own.
+	if r := get("/api/version"); r.StatusCode != 404 {
+		t.Errorf("NVR version without EnableNVR: %d", r.StatusCode)
+	}
+	if r := get("/api/stats"); r.StatusCode != 200 || !strings.Contains(func() string { b, _ := io.ReadAll(r.Body); return string(b) }(), `"node"`) {
+		t.Errorf("stats is not Aerie's own: %d", r.StatusCode)
+	}
+	// And the extended API comes back with it.
+	fc, err := nvr.Parse([]byte("cameras: {yard: {ffmpeg: {inputs: [{path: 'rtsp://192.0.2.1/a', roles: [record]}]}}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnableNVR(fc, "", slog.New(slog.DiscardHandler))
+	if r := get("/api/version"); r.StatusCode != 200 {
+		t.Errorf("NVR version after EnableNVR: %d", r.StatusCode)
+	}
+}

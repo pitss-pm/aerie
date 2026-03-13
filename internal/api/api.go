@@ -104,7 +104,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 // stats is in the extended format when the NVR API is on; aerieStats never is.
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
-	if s.nvr != nil {
+	if s.nvr != nil && s.nvr.extended {
 		writeJSON(w, s.nvr.stats())
 		return
 	}

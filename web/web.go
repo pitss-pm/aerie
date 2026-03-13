@@ -1,11 +1,13 @@
 // Package web holds Aerie's own web pages: the mesh view, the settings page,
-// the menu script and the style they share. They are embedded in the binary,
-// like a static web build served by its API.
+// the menu script and the style they share, and the built TypeScript app in
+// dist. They are embedded in the binary and served by the API.
 package web
 
-import _ "embed"
+import "embed"
 
 var (
+	//go:embed all:dist
+	Dist embed.FS
 	//go:embed mesh.html
 	MeshPage []byte
 	//go:embed settings.html

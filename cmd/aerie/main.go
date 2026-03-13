@@ -100,6 +100,7 @@ func main() {
 
 	if cfg.API.Listen != "" {
 		srv := api.New(n)
+		srv.EnableAerie(log) // Aerie's own pages work without any NVR config
 		if nvrConf != nil {
 			srv.EnableNVR(nvrConf, cfg.NVR.UIDir, log)
 		}
