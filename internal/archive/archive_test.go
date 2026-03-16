@@ -216,6 +216,19 @@ func TestUnknownEnds(t *testing.T) {
 	}
 }
 
+// The same object can be listed twice with another one between them: equal
+// starts from two nodes must not make it count twice.
+func TestAddDeduplicatesByRef(t *testing.T) {
+	a := indexed(t, &fakeLib{})
+	same := upload.Object{Camera: "yard", Start: now, End: now.Add(time.Second), Size: 10, Ref: "same"}
+	a.Add(same)
+	a.Add(upload.Object{Camera: "yard", Start: now, End: now.Add(time.Second), Size: 20, Ref: "other"})
+	a.Add(same)
+	if st := a.Stats(); st.Recordings != 2 || st.Bytes != 30 {
+		t.Fatalf("%d recordings, %d bytes", st.Recordings, st.Bytes)
+	}
+}
+
 func TestSettings(t *testing.T) {
 	f := hourly("yard", 72)
 	f.total, f.used = 1e12, 1e11

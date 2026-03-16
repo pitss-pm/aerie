@@ -89,6 +89,68 @@ func TestHTTPUploadRetriesAndKeepsSegmentInMemory(t *testing.T) {
 	}
 }
 
+// A retry asks about motion again: the first attempt can happen before
+// analysis caught up, and the key must not stay without the suffix.
+func TestRetryAddsMotionToKey(t *testing.T) {
+	var fail atomic.Bool
+	fail.Store(true)
+	var mu sync.Mutex
+	got := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		got[r.URL.Path] = r.Header.Get("X-Aerie-Motion")
+		mu.Unlock()
+	}))
+	defer srv.Close()
+
+	cfg := config.StorageConfig{Type: "http", HTTP: config.HTTPSink{URL: srv.URL + "/up/{key}", Method: "PUT"},
+		Concurrency: 1, Timeout: config.Duration(5 * time.Second), MaxBackoff: config.Duration(50 * time.Millisecond)}
+	u, err := New("n1", cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	u.OnMotion(func(string) time.Duration { return 0 }, func(string, time.Time, time.Time) (int, bool) {
+		if calls.Add(1) == 1 {
+			return 0, false // the analysis has not caught up yet
+		}
+		return 3, true
+	})
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go u.Run(ctx)
+
+	ring.Cut(time.Now(), true)
+	ring.Write([]byte("video-bytes"))
+	ring.Close(time.Now())
+
+	waitFor(t, "the first upload to fail", func() bool { return u.Stats().Failures > 0 })
+	fail.Store(false)
+	dctx, dcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dcancel()
+	if !u.Drain(dctx) {
+		t.Fatal("drain timed out")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("got %d uploads", len(got))
+	}
+	for path, motion := range got {
+		if !strings.Contains(path, "_m3.ts") || motion != "3" {
+			t.Fatalf("retried upload %s with motion %q", path, motion)
+		}
+	}
+}
+
 func TestJoinedFiles(t *testing.T) {
 	var mu sync.Mutex
 	got := map[string]string{}

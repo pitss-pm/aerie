@@ -8,9 +8,11 @@ import (
 	"aerie/internal/track"
 )
 
+// testBase is recent, so the store's age limit does not drop these events.
+var testBase = time.Now().Add(-time.Minute)
+
 func trk(id, label string, sec float64, b detect.Box, score float64) track.Track {
-	start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	at := start.Add(time.Duration(sec * float64(time.Second)))
+	at := testBase.Add(time.Duration(sec * float64(time.Second)))
 	return track.Track{ID: id, Label: label, Box: b, Score: score, TopScore: score, Start: at, Updated: at}
 }
 
@@ -79,7 +81,7 @@ func TestListAndFilter(t *testing.T) {
 }
 
 // l3start is the start time of the third event in TestListAndFilter.
-var l3start = float64(time.Date(2026, 12, 21, 12, 0, 2, 0, time.UTC).UnixMilli()) / 1000
+var l3start = float64(testBase.Add(2*time.Second).UnixMilli()) / 1000
 
 func TestRetention(t *testing.T) {
 	s := New(2, time.Hour)
