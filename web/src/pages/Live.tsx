@@ -18,18 +18,25 @@ export default function Live() {
       {cameras.map((c) => (
         <Col key={c.name} xs={24} sm={12} lg={8} xxl={6}>
           <Card
+            className="camera-card"
             size="small"
             title={c.name}
             extra={c.running_here ? <Tag color="green">here</Tag> : <Tag>on {c.owner || "another device"}</Tag>}
             styles={{ body: { padding: 0 } }}
           >
-            {c.running_here ? (
-              <MsePlayer camera={c.name} />
-            ) : (
-              <div style={{ aspectRatio: "16/9", display: "grid", placeItems: "center", background: "#0006", color: "#888" }}>
-                Recorded by {c.owner || "another device"}
-              </div>
-            )}
+            <div className="cam-body">
+              {c.running_here ? (
+                <>
+                  <MsePlayer camera={c.name} />
+                  <div className="cam-overlay"><span className="dot live" /> LIVE</div>
+                </>
+              ) : (
+                <div className="cam-off">
+                  <strong>{c.name}</strong>
+                  <span>Recorded by {c.owner || "another device"}</span>
+                </div>
+              )}
+            </div>
           </Card>
         </Col>
       ))}

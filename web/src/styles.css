@@ -1,0 +1,52 @@
+/* A smooth, modern shell around the Ant Design pages. */
+html, body, #root { height: 100%; }
+body { margin: 0; }
+
+.header {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 12px;
+  background: color-mix(in srgb, var(--header) 82%, transparent);
+  backdrop-filter: blur(10px);
+}
+.brand { display: flex; align-items: center; gap: 8px; color: #fff; font-weight: 600; font-size: 16px; letter-spacing: .2px; white-space: nowrap; }
+.brand img { border-radius: 7px; }
+.header .ant-menu { flex: 1; min-width: 0; border-bottom: 0 !important; }
+
+.content { padding: clamp(12px, 2.5vw, 24px); }
+.page { animation: page-in .25s ease-out; }
+@keyframes page-in { from { opacity: 0; transform: translateY(6px); } }
+
+.camera-card { transition: box-shadow .2s ease, transform .2s ease; }
+.camera-card:hover { transform: translateY(-1px); box-shadow: 0 6px 20px #0003; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page { animation: none; }
+  .camera-card, .camera-card:hover { transition: none; transform: none; }
+}
+
+/* High tech touches over the slate foundation the static UI uses. */
+:root[data-theme="dark"] body {
+  background:
+    radial-gradient(1100px 520px at 15% -10%, #0f2f2c 0%, transparent 60%),
+    radial-gradient(900px 480px at 110% 0%, #101b3a 0%, transparent 55%),
+    #0b1220;
+}
+.header { border-bottom: 1px solid #ffffff14; }
+:root[data-theme="light"] .header { border-bottom: 1px solid #00000010; }
+.header::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, transparent, #14b8a666, #38bdf866, transparent);
+}
+.brand span {
+  background: linear-gradient(90deg, #fff, #9fe9dd);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* A camera tile: the picture with a live badge over it. */
+.cam-body { position: relative; }
+.cam-overlay { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .8px; }
+.cam-overlay .dot { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; }
+.cam-overlay .dot.live { background: #22c55e; animation: beat 1.6s ease-in-out infinite; }
+@keyframes beat { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 #22c55e88; } 50% { opacity: .6; box-shadow: 0 0 0 5px transparent; } }
+.cam-off { aspect-ratio: 16/9; display: grid; place-items: center; gap: 6px; background: linear-gradient(160deg, #0e1726, #0b1220); color: #7c8aa5; }
+@media (prefers-reduced-motion: reduce) { .cam-overlay .dot.live { animation: none; } }
