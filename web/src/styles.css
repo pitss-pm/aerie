@@ -4,10 +4,12 @@ body { margin: 0; }
 
 .header {
   position: sticky; top: 0; z-index: 20;
-  display: flex; align-items: center; gap: 12px;
-  background: color-mix(in srgb, var(--header) 82%, transparent);
-  backdrop-filter: blur(10px);
+  display: flex; align-items: center; gap: 10px;
+  height: 48px; line-height: 48px; padding-inline: 12px;
+  background: transparent;
 }
+.sider { border-right: 1px solid #ffffff14; }
+.sider-brand { display: flex; align-items: center; padding: 16px 16px 8px; }
 .brand { display: flex; align-items: center; gap: 8px; color: #fff; font-weight: 600; font-size: 16px; letter-spacing: .2px; white-space: nowrap; }
 .brand img { border-radius: 7px; }
 .header .ant-menu { flex: 1; min-width: 0; border-bottom: 0 !important; }
@@ -33,10 +35,6 @@ body { margin: 0; }
 }
 .header { border-bottom: 1px solid #ffffff14; }
 :root[data-theme="light"] .header { border-bottom: 1px solid #00000010; }
-.header::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
-  background: linear-gradient(90deg, transparent, #14b8a666, #38bdf866, transparent);
-}
 .brand span {
   background: linear-gradient(90deg, #fff, #9fe9dd);
   -webkit-background-clip: text; background-clip: text; color: transparent;
