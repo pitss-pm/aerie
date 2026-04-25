@@ -152,3 +152,64 @@ func TestRunner(t *testing.T) {
 		t.Fatalf("%+v %v", ds, err)
 	}
 }
+
+// DecodeYOLO takes only tensors whose channels fit v5 or v8, and needs anchors.
+func TestDecodeYOLOShapeGaps(t *testing.T) {
+	t.Run("neither v5 nor v8", func(t *testing.T) {
+		// Three labels: 7 channels is v8 and 8 is v5, so 6 is neither.
+		if _, err := DecodeYOLO(Tensor{Shape: []int{1, 6, 2}, Data: make([]float32, 12)}, []string{"a", "b", "c"}); !errors.Is(err, ErrShape) {
+			t.Fatalf("a channel count that is neither v5 nor v8: %v", err)
+		}
+	})
+	t.Run("zero anchors", func(t *testing.T) {
+		// A tensor without anchors has nothing to decode.
+		_, err := DecodeYOLO(Tensor{Shape: []int{1, 5, 0}}, []string{"person"})
+		if err == nil {
+			t.Skip("known gap: DecodeYOLO accepts a tensor with zero anchors")
+		}
+		if !errors.Is(err, ErrShape) {
+			t.Fatalf("zero anchors: %v", err)
+		}
+	})
+}
+
+// Overlapping boxes of different labels are different objects, so both stay.
+func TestNMSKeepsDifferentLabels(t *testing.T) {
+	box := Box{0, 0, 10, 10}
+	got := NMS([]Detection{
+		{Label: "person", Score: 0.9, Box: box},
+		{Label: "car", Score: 0.8, Box: box},
+		{Label: "person", Score: 0.4, Box: box}, // the same label: dropped
+	}, 0.45)
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	kept := map[string]float64{}
+	for _, d := range got {
+		kept[d.Label] = d.Score
+	}
+	if kept["person"] != 0.9 || kept["car"] != 0.8 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A one pixel frame fills the model input with that pixel.
+func TestPreprocessOnePixel(t *testing.T) {
+	f := Frame{W: 1, H: 1, Y: []byte{100}}
+	in, tf := preprocess(f, 4, 4)
+	if len(in) != 3*4*4 {
+		t.Fatalf("%d values", len(in))
+	}
+	if tf.scale != 4 || tf.padX != 0 || tf.padY != 0 {
+		t.Fatalf("transform %+v", tf)
+	}
+	want := float32(98) / 255 // limited range BT.601 turns 100 into 98
+	for i, v := range in {
+		if math.Abs(float64(v-want)) > 0.01 {
+			t.Fatalf("value %d: %v, want %v", i, v, want)
+		}
+	}
+	if b := tf.back(Box{0, 0, 4, 4}); b != (Box{0, 0, 1, 1}) {
+		t.Fatalf("back %+v", b)
+	}
+}

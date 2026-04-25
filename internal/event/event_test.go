@@ -1,6 +1,8 @@
 package event
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,8 +18,13 @@ func trk(id, label string, sec float64, b detect.Box, score float64) track.Track
 	return track.Track{ID: id, Label: label, Box: b, Score: score, TopScore: score, Start: at, Updated: at}
 }
 
+// nowAt is a clock half a minute after the times trk makes, so that the
+// hour-long retention does not drop them as the real date moves on.
+func nowAt() time.Time { return time.Date(2026, 12, 21, 12, 0, 30, 0, time.UTC) }
+
 func TestLifecycle(t *testing.T) {
 	s := New(10, time.Hour)
+	s.now = nowAt
 	msgs, cancel := s.Subscribe()
 	defer cancel()
 	tr := trk("a", "person", 0, detect.Box{X1: 10, Y1: 10, X2: 20, Y2: 30}, 0.5)
@@ -56,6 +63,7 @@ func TestLifecycle(t *testing.T) {
 
 func TestListAndFilter(t *testing.T) {
 	s := New(10, time.Hour)
+	s.now = nowAt
 	for i, c := range []struct{ cam, label string }{{"yard", "person"}, {"door", "car"}, {"yard", "car"}} {
 		tr := trk(string(rune('a'+i)), c.label, float64(i), detect.Box{X1: 0, Y1: 0, X2: 10, Y2: 10}, 0.8)
 		e := s.Start(c.cam, tr)
@@ -111,6 +119,7 @@ func TestRetention(t *testing.T) {
 
 func TestPicturesClipAndDelete(t *testing.T) {
 	s := New(10, time.Hour)
+	s.now = nowAt
 	e := s.Start("yard", trk("a", "person", 0, detect.Box{X1: 0, Y1: 0, X2: 10, Y2: 10}, 0.5))
 	s.SetPicture(e.ID, []byte("thumb"), []byte("snap"))
 	start, end := time.Unix(100, 0), time.Unix(200, 0)
@@ -125,4 +134,67 @@ func TestPicturesClipAndDelete(t *testing.T) {
 	if _, ok := s.Get(e.ID); ok {
 		t.Fatal("still there")
 	}
+}
+
+// Filter edges are inclusive: an event starting exactly at After or Before is
+// kept, as the comment on Filter says.
+func TestFilterEdgesAreInclusive(t *testing.T) {
+	s := New(10, 0)
+	var edge float64
+	for i := 1; i <= 3; i++ {
+		e := s.Start("yard", trk(string(rune('a'+i)), "person", float64(i), detect.Box{X1: 0, Y1: 0, X2: 10, Y2: 10}, 0.5))
+		if i == 2 {
+			edge = e.StartTime
+		}
+	}
+	if l := s.List(Filter{After: edge}); len(l) != 2 {
+		t.Fatalf("After the edge: %d events, want the edge and the one after", len(l))
+	}
+	if l := s.List(Filter{Before: edge}); len(l) != 2 {
+		t.Fatalf("Before the edge: %d events, want the one before and the edge", len(l))
+	}
+	if l := s.List(Filter{After: edge, Before: edge}); len(l) != 1 {
+		t.Fatalf("both edges: %d events, want just the edge", len(l))
+	}
+	// Just past the edge the edge itself is out.
+	if l := s.List(Filter{After: edge + 0.001}); len(l) != 1 {
+		t.Fatalf("after the edge: %d events", len(l))
+	}
+	if l := s.List(Filter{Before: edge - 0.001}); len(l) != 1 {
+		t.Fatalf("before the edge: %d events", len(l))
+	}
+}
+
+// Every method may run at once on different events; the race detector checks
+// that the locking is complete.
+func TestConcurrentAccess(t *testing.T) {
+	s := New(500, 0)
+	base := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return base }
+	const workers, rounds = 8, 50
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range rounds {
+				id := fmt.Sprintf("w%d-%d", w, i)
+				start := base.Add(time.Duration(i) * time.Millisecond)
+				tr := track.Track{ID: id, Label: "person", Start: start, Updated: start,
+					Box: detect.Box{X1: w, Y1: i, X2: w + 10, Y2: i + 20}, Score: 0.5, TopScore: 0.5}
+				s.Start("cam", tr)
+				tr.Box = detect.Box{X1: w + 1, Y1: i + 1, X2: w + 11, Y2: i + 21}
+				tr.Zones = []string{"zone"}
+				s.Update(tr)
+				_ = s.List(Filter{Cameras: []string{"cam"}, Limit: 10})
+				_, _ = s.Get(id)
+				s.End(tr)
+				if i%3 == 0 {
+					s.Delete(id)
+				}
+				_ = s.Len()
+			}
+		}()
+	}
+	wg.Wait()
 }

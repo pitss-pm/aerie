@@ -341,3 +341,30 @@ func TestFlushSendsWaitingVideo(t *testing.T) {
 		t.Fatalf("flush: %d uploads", got.Load())
 	}
 }
+
+// Flush with an already cancelled context gives up at once and leaves the
+// segments pending in memory, so nothing is lost.
+func TestFlushCancelledLeavesSegmentsPending(t *testing.T) {
+	u, err := New("n1", config.StorageConfig{Type: "discard"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := buffer.NewStore(func() int64 { return 1 << 30 }, nil)
+	st.OnSegmentClosed(u.Enqueue)
+	ring := st.Ring("cam", config.BufferConfig{}, true)
+	ring.Cut(time.Now(), true)
+	ring.Write([]byte("video-bytes"))
+	ring.Close(time.Now())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if u.Flush(ctx) {
+		t.Fatal("flush with a cancelled context reported success")
+	}
+	if s := ring.Status(); s.PendingCount != 1 || s.PendingBytes != int64(len("video-bytes")) {
+		t.Fatalf("segments were not left pending: %+v", s)
+	}
+	if st := u.Stats(); st.Uploaded != 0 || st.Queued != 1 {
+		t.Fatalf("stats after the cancelled flush: %+v", st)
+	}
+}
