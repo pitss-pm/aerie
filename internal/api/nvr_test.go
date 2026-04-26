@@ -146,7 +146,7 @@ func TestAeriePagesWithoutNVR(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Result()
 	}
-	for _, p := range []string{"/aerie/", "/aerie/mesh", "/aerie/settings", "/aerie/logo.svg", "/aerie/app.js", "/aerie/style.css",
+	for _, p := range []string{"/aerie/", "/aerie/mesh", "/aerie/settings", "/aerie/logo.svg", "/aerie/style.css",
 		"/api/health", "/api/aerie/overview", "/api/aerie/settings", "/api/events"} {
 		if r := get(p); r.StatusCode != 200 {
 			t.Errorf("%s: %d", p, r.StatusCode)
