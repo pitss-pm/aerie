@@ -1,0 +1,28 @@
+# The end-to-end tests' container: the whole app in one container, built from
+# this checkout, with a minimal configuration and no cameras.
+# web/playwright.config.ts starts it and tears it down. The configuration is
+# config/config.yml (gitignored), for example:
+#   node: { id: aerie-e2e }
+#   api: { listen: ":5080" }
+#   memory: { min: 64MiB, max: 256MiB }
+services:
+  aerie:
+    image: aerie:e2e
+    # web/e2e/Dockerfile builds the UI from web/src before the Go binary, so
+    # the tests see the current pages and not a stale web/dist.
+    build:
+      context: .
+      dockerfile: web/e2e/Dockerfile
+    container_name: aerie-e2e
+    restart: unless-stopped
+    read_only: true
+    network_mode: host          # as docker-compose.yml; use ports: ["5080:5080"] where host networking is unavailable
+    command: ["-config", "/config.yml"]
+    configs:
+      - source: aerie
+        target: /config.yml
+    mem_limit: 2g               # the memory governor reads the cgroup limit
+
+configs:
+  aerie:
+    file: ./config/config.yml

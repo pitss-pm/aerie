@@ -44,7 +44,9 @@ type CameraStatus struct {
 // Status returns a snapshot.
 func (n *Node) Status() Status {
 	pool := n.Pool()
-	st := Status{Node: n.cfg.Node.ID, PoolVersion: pool.Version, Memory: n.gov.Stats(),
+	// Cameras is never nil: an empty pool is [], not null, which the UI
+	// would take for "still loading".
+	st := Status{Node: n.cfg.Node.ID, PoolVersion: pool.Version, Memory: n.gov.Stats(), Cameras: []CameraStatus{},
 		Buffer: n.store.Stats(), Upload: n.up.Stats(), Archive: n.arc.Stats()}
 	if n.mesh != nil {
 		st.Mesh = &MeshStatus{Members: n.mesh.Members(), Stats: n.mesh.Stats()}
