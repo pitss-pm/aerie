@@ -1,0 +1,36 @@
+# Working in Aerie
+
+Aerie is a Go NVR with a TypeScript UI (Vite, React, Ant Design) in `web/`.
+Recordings live in memory and go straight to remote storage; nothing of a
+camera is ever written to the local disk.
+
+## Models
+
+For writing Go tests, Playwright tests or other test code, start OpenCode Go
+with **SubQ Savant 1.4 at maximum thinking**, or **DeepSeek V4 Flash in max
+mode**. Both keep a whole test file in mind while they write it.
+
+## Tests
+
+Run what you write, from the repository root:
+
+- Go: `gofmt -l .` (must print nothing), `go vet ./...`, `go test -short ./...`
+  and `go test -race -short ./...` for anything that shares state.
+- UI unit tests: `cd web && npm test` (Vitest + Testing Library).
+- End to end: `cd web && npx playwright test` (needs Docker; it starts the
+  container itself and takes it down afterwards).
+- A test that cannot fail is not a test: check that it fails before the fix.
+
+## Code
+
+- Keep the existing structure and style: small packages under `internal/`,
+  pages and hooks under `web/src/`.
+- The UI is embedded: build it with `make web` and keep `web/dist` in the
+  commit, or the binary serves the old pages.
+- Commit one logical change at a time, in plain sentences, without trailers.
+
+## Git
+
+- Never push to `main`: work on a branch and open a pull request with proof
+  (what you ran and what it said).
+- Never force-push or redo a protected branch.
