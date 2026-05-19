@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import MsePlayer from "./MsePlayer";
+import { stubAntdEnvironment } from "../test/helpers";
 
 // FakeWebSocket records the connections the player opens.
 class FakeWebSocket {
@@ -68,5 +69,85 @@ describe("MsePlayer", () => {
     expect(ws.closed).toBe(false);
     unmount();
     expect(ws.closed).toBe(true);
+  });
+
+  it("does not connect while paused and reconnects when resumed", () => {
+    const { rerender } = render(<MsePlayer camera="front" paused />);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    rerender(<MsePlayer camera="front" paused={false} />);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const first = FakeWebSocket.instances[0];
+    expect(first.closed).toBe(false);
+
+    rerender(<MsePlayer camera="front" paused />);
+    expect(first.closed).toBe(true);
+
+    rerender(<MsePlayer camera="front" paused={false} />);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[1].closed).toBe(false);
+  });
+
+  it("opens a fresh stream when reloadKey changes", () => {
+    const { rerender } = render(<MsePlayer camera="front" reloadKey={0} />);
+    const first = FakeWebSocket.instances[0];
+
+    rerender(<MsePlayer camera="front" reloadKey={1} />);
+
+    expect(first.closed).toBe(true);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[1].closed).toBe(false);
+  });
+
+  it("reports connecting, errors and reconnecting to onState", () => {
+    const onState = vi.fn();
+    const { unmount } = render(<MsePlayer camera="front" onState={onState} />);
+
+    expect(onState).toHaveBeenCalledWith("connecting");
+    const ws = FakeWebSocket.instances[0];
+    ws.onmessage?.({ data: JSON.stringify({ type: "error", value: "no video yet" }) } as MessageEvent);
+    expect(onState).toHaveBeenCalledWith("error", "no video yet");
+    ws.onclose?.();
+    expect(onState).toHaveBeenCalledWith("reconnecting");
+    unmount();
+  });
+
+  it("reports live once the media source opens", () => {
+    stubAntdEnvironment();
+    const onState = vi.fn();
+    const listeners: Array<() => void> = [];
+    class FakeBuffer {
+      updating = false;
+      addEventListener() {}
+      appendBuffer() {}
+      remove() {}
+    }
+    class FakeMediaSource {
+      addEventListener(type: string, cb: () => void) {
+        if (type === "sourceopen") listeners.push(cb);
+      }
+      addSourceBuffer() {
+        return new FakeBuffer();
+      }
+    }
+    vi.stubGlobal("MediaSource", FakeMediaSource);
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:media") });
+    const { container } = render(<MsePlayer camera="front" onState={onState} />);
+
+    const ws = FakeWebSocket.instances[0];
+    ws.onmessage?.({ data: JSON.stringify({ type: "mse", value: 'video/mp4; codecs="avc1.42c01f"' }) } as MessageEvent);
+    listeners.forEach((cb) => cb());
+
+    expect(onState).toHaveBeenCalledWith("live");
+    expect(container.querySelector("video")?.src).toBe("blob:media");
+  });
+
+  it("follows the muted prop", () => {
+    const { container, rerender } = render(<MsePlayer camera="front" />);
+    const video = container.querySelector("video")!;
+    expect(video.muted).toBe(true);
+
+    rerender(<MsePlayer camera="front" muted={false} />);
+    expect(video.muted).toBe(false);
   });
 });

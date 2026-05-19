@@ -42,9 +42,58 @@ body { margin: 0; }
 
 /* A camera tile: the picture with a live badge over it. */
 .cam-body { position: relative; }
-.cam-overlay { position: absolute; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .8px; }
+.cam-overlay { position: absolute; z-index: 2; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .8px; backdrop-filter: blur(4px); }
 .cam-overlay .dot { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; }
 .cam-overlay .dot.live { background: #22c55e; animation: beat 1.6s ease-in-out infinite; }
+.cam-overlay .dot.connecting, .cam-overlay .dot.reconnecting { background: #f59e0b; animation: beat 1.4s ease-in-out infinite; }
+.cam-overlay .dot.paused { background: #f59e0b; }
+.cam-overlay .dot.error { background: #ef4444; }
+.cam-overlay-error { background: #7f1d1dc9; }
+.cam-overlay-paused { background: #334155d9; }
 @keyframes beat { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 #22c55e88; } 50% { opacity: .6; box-shadow: 0 0 0 5px transparent; } }
 .cam-off { aspect-ratio: 16/9; display: grid; place-items: center; gap: 6px; background: linear-gradient(160deg, #0e1726, #0b1220); color: #7c8aa5; }
-@media (prefers-reduced-motion: reduce) { .cam-overlay .dot.live { animation: none; } }
+.cam-off strong { color: #cbd5e1; }
+.cam-off-wrap { position: relative; }
+
+/* Live page: toolbar, camera tile overlays and the expanded camera view. */
+.live-shell { min-height: 100%; }
+.live-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+.live-toolbar-controls { flex-wrap: wrap; }
+.live-card-title { min-width: 0; }
+.live-card-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-state-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: #94a3b8; }
+.live-state-dot.ok { background: #22c55e; box-shadow: 0 0 0 3px #22c55e33; }
+.live-state-dot.wait { background: #f59e0b; animation: beat 1.4s ease-in-out infinite; }
+.live-state-dot.bad { background: #ef4444; }
+.live-state-dot.off { background: #64748b; }
+
+.cam-media { position: relative; cursor: zoom-in; }
+.cam-actions { position: absolute; z-index: 3; right: 8px; top: 8px; display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: #0f172acc; backdrop-filter: blur(6px); opacity: .9; transition: opacity .15s ease; }
+.cam-actions:hover, .cam-actions:focus-within { opacity: 1; }
+.cam-actions .ant-btn { color: #fff !important; width: 28px; height: 28px; min-width: 28px; }
+.cam-actions .ant-btn:hover { background: #ffffff26 !important; }
+@media (hover: hover) { .cam-actions { opacity: .62; } .cam-media:hover .cam-actions { opacity: 1; } }
+.cam-center { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: #e2e8f0; background: #020617b8; font-size: 13px; pointer-events: none; backdrop-filter: blur(2px); }
+.cam-center .ant-btn { pointer-events: auto; }
+.cam-center .anticon { font-size: 20px; }
+.cam-center.cam-error { background: #1f0a0ac9; color: #fecaca; }
+.cam-center.cam-connecting { background: #02061766; }
+.cam-bottom { position: absolute; z-index: 2; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; pointer-events: none; }
+.cam-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: #0f172ab8; color: #e2e8f0; font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; backdrop-filter: blur(4px); }
+.cam-chip.cam-motion { background: #c2410ccc; color: #fff; animation: beat 1.2s ease-in-out infinite; }
+.cam-chip.cam-chip-action { pointer-events: auto; padding: 0 2px; }
+.cam-chip-action .ant-btn { color: #e2e8f0 !important; width: 22px; height: 20px; min-width: 22px; }
+.cam-chip-action .ant-btn:hover { background: #ffffff26 !important; }
+
+.live-expand-player video { display: block; width: 100%; }
+.live-expand-stage:fullscreen { width: 100vw; height: 100vh; padding: 16px; box-sizing: border-box; background: #000; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+
+@media (max-width: 575px) {
+  .live-toolbar-controls { width: 100%; }
+  .live-toolbar-controls .ant-input-affix-wrapper { flex: 1 1 140px; width: auto !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cam-overlay .dot.live, .cam-overlay .dot.connecting, .cam-overlay .dot.reconnecting,
+  .live-state-dot.wait, .cam-chip.cam-motion { animation: none; }
+}
