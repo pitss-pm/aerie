@@ -39,15 +39,18 @@ same Go binary as the API, under `/aerie/`.
 make web            # from the repository root
 ```
 
-This runs `cd web && npm ci && npm run build`, that is `tsc && vite build`,
-and writes the app to `web/dist` (Vite empties the directory first).
+This installs the UI packages with `npm ci` if `web/node_modules` is missing,
+then runs `npm run build`, that is `tsc && vite build`, and writes the app to
+`web/dist` (Vite empties the directory first).
 
-`web/dist` is committed on purpose. `web/web.go` embeds it with
-`//go:embed all:dist`, and `internal/api/nvr.go` serves the embedded tree:
-`GET /aerie` redirects to `/aerie/`, and `/aerie/` is an
-`http.FileServerFS` of `dist` with the prefix stripped. The binary therefore
-needs no Node or npm at run time. After changing the UI, run `make web` and
-commit `web/dist` with the change.
+`web/dist` is generated output and is not committed: `.gitignore` ignores it
+except for `web/dist/.gitkeep`, which keeps `//go:embed all:dist` in
+`web/web.go` compiling in a fresh checkout. `internal/api/nvr.go` serves the
+embedded tree: `GET /aerie` redirects to `/aerie/`, and `/aerie/` is an
+`http.FileServerFS` of `dist` with the prefix stripped (until the UI is built
+it answers 503 saying to run `make web`). The binary therefore needs no Node
+or npm at run time. `make build` runs `make web` first, and both `Dockerfile`s
+build the UI in a Node stage before the Go binary.
 
 ## Routing and navigation
 

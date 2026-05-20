@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"aerie/internal/config"
 	"aerie/internal/node"
@@ -57,16 +59,19 @@ func TestBuiltUIServed(t *testing.T) {
 		t.Fatal("EnableAerie built a second API")
 	}
 
+	index, err := fs.ReadFile(web.Dist, "dist/index.html")
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("web/dist is not built; run make web")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := getPath(s, "/aerie/")
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("/aerie/: %d", r.StatusCode)
 	}
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("/aerie/ content type: %q", ct)
-	}
-	index, err := fs.ReadFile(web.Dist, "dist/index.html")
-	if err != nil {
-		t.Fatal(err)
 	}
 	// The root serves the Vite index as it was built.
 	if got := readBody(t, r); got != string(index) {
@@ -89,6 +94,21 @@ func TestBuiltUIServed(t *testing.T) {
 
 	if r := getPath(s, "/aerie/file.js"); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown asset: %d", r.StatusCode)
+	}
+}
+
+// A checkout with only the placeholder in web/dist says how to build the UI.
+func TestUIMountWithoutBuild(t *testing.T) {
+	dist, err := fs.Sub(fstest.MapFS{"dist/.gitkeep": {Data: []byte("placeholder")}}, "dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mountUI(mux, dist)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/aerie/", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "make web") {
+		t.Fatalf("unbuilt UI: %d %q", w.Code, w.Body.String())
 	}
 }
 

@@ -4,9 +4,9 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 .PHONY: build test test-short lint android android-aar docker devlab
 
 web:             ## build Aerie's TypeScript UI into web/dist
-	cd web && npm ci && npm run build
+	cd web && { [ -d node_modules ] || npm ci; } && npm run build
 
-build:
+build: web
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/aerie ./cmd/aerie
 	go build -trimpath -o bin/aerie-devlab ./cmd/aerie-devlab
 
