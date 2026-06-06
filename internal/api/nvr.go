@@ -113,9 +113,22 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 	})
 	// The TypeScript app: static files under /aerie/, index.html at its root.
 	if dist, err := fs.Sub(web.Dist, "dist"); err == nil {
-		s.mux.Handle("GET /aerie/", http.StripPrefix("/aerie/", http.FileServerFS(dist)))
+		mountUI(s.mux, dist)
 	}
 	return a
+}
+
+// mountUI serves the built TypeScript app under /aerie/. A checkout where the
+// UI has not been built yet only has a placeholder in dist, so say how to
+// build it instead of serving an empty directory.
+func mountUI(mux *http.ServeMux, dist fs.FS) {
+	if _, err := fs.Stat(dist, "index.html"); err != nil {
+		mux.HandleFunc("GET /aerie/", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "The web UI is not built. Run make web and rebuild.", http.StatusServiceUnavailable)
+		})
+		return
+	}
+	mux.Handle("GET /aerie/", http.StripPrefix("/aerie/", http.FileServerFS(dist)))
 }
 
 // EnableNVR adds the extended NVR API, and the static web UI if uiDir is set.

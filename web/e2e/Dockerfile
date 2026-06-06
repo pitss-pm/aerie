@@ -1,6 +1,5 @@
-# The end-to-end test image: the app as Dockerfile builds it, but with the web
-# UI built from web/src first. The committed web/dist can lag behind the
-# sources, and the tests should see the pages as they are now.
+# The end-to-end test image: the app as Dockerfile builds it, with the web UI
+# built from web/src so the tests see the current pages.
 FROM node:22-alpine AS ui
 WORKDIR /ui
 COPY web/package.json web/package-lock.json ./
