@@ -1,0 +1,67 @@
+/* Review page styles: focus rings, active cards, and reduced motion. */
+.review-page {
+  --review-accent: #0aac8b;
+}
+
+.review-track {
+  outline: none;
+  transition: box-shadow 0.15s ease;
+}
+.review-track:focus-visible {
+  box-shadow: 0 0 0 2px var(--review-accent);
+}
+
+.review-bar {
+  transition: opacity 0.15s ease;
+}
+.review-marker {
+  transition: opacity 0.15s ease;
+}
+.review-selection,
+.review-tooltip {
+  animation: review-fade-in 0.12s ease-out;
+}
+@keyframes review-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.review-event-card {
+  scroll-margin-top: 80px;
+  height: 100%;
+}
+.review-event-card .ant-card {
+  transition: box-shadow 0.2s ease;
+}
+.review-event-card[data-active="true"] .ant-card {
+  box-shadow:
+    0 0 0 2px var(--review-accent),
+    0 6px 18px #0002;
+}
+
+@media (max-width: 575px) {
+  .review-filter-select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .review-search {
+    width: 100% !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-page *,
+  .review-page *::before,
+  .review-page *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .review-event-card .ant-card {
+    transform: none !important;
+  }
+}
