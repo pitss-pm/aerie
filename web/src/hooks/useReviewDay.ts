@@ -1,32 +1,16 @@
-// useReviewDay loads one day of Review data: its events (filtered by camera and
-// label) and its motion bins (filtered by camera), with the seconds the day spans.
+// useReviewDay loads one day of Review data: its events (filtered by camera,
+// label and zone) and its motion bins (filtered by camera), with the seconds
+// the day spans.
 
 import { useCallback } from "react";
-import dayjs from "dayjs";
 import { api } from "../api";
 import type { Event } from "../types";
 import { usePolling } from "./usePolling";
+import { BIN_SECONDS, dayBounds, queryString } from "../lib/review";
+import type { MotionBin } from "../lib/review";
 
-// One motion bin as /api/review/activity/motion returns it: unix seconds at the
-// start of the bin, motion as a share of the busiest bin nearby, and the
-// cameras that saw it (comma separated).
-export type MotionBin = { start_time: number; motion: number; camera: string };
-
-// The seconds [from, before) a local calendar day covers. Adding a day, rather
-// than 24 hours, keeps it right on days that change clocks.
-export function dayBounds(day: string): [number, number] {
-  const start = dayjs(day).startOf("day");
-  return [start.unix(), start.add(1, "day").unix()];
-}
-
-// query builds a query string, leaving out empty filters.
-function query(params: Record<string, string | number | undefined>) {
-  const q = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== "") q.set(key, String(value));
-  }
-  return q.toString();
-}
+export type { MotionBin };
+export { dayBounds };
 
 // ofDay hides data loaded for another day, which usePolling keeps while it
 // reloads, so a day change never shows the previous day's events.
@@ -34,21 +18,32 @@ function ofDay<T>(loaded: { day: string; list: T } | undefined, day: string): T 
   return loaded && loaded.day === day ? loaded.list : undefined;
 }
 
-export function useReviewDay(day: string, cameras: string[], labels: string[]) {
+export function useReviewDay(day: string, cameras: string[], labels: string[], zones: string[] = []) {
   const [from, before] = dayBounds(day);
   const cams = cameras.join(",");
   const labs = labels.join(",");
+  const zns = zones.join(",");
 
   const loadEvents = useCallback(
-    async () => ({ day, list: await api<Event[]>("/api/events?" + query({ cameras: cams, labels: labs, after: from, before, limit: 100 })) }),
-    [day, cams, labs, from, before],
+    async () => ({
+      day,
+      list: await api<Event[]>(
+        "/api/events?" + queryString({ cameras: cams, labels: labs, zones: zns, after: from, before, limit: 100 }),
+      ),
+    }),
+    [day, cams, labs, zns, from, before],
   );
   const events = usePolling(loadEvents);
 
   // Five minute bins are a good width for a whole day: fine enough to see a
   // person walk past, few enough to draw every one of them.
   const loadMotion = useCallback(
-    async () => ({ day, list: await api<MotionBin[]>("/api/review/activity/motion?" + query({ cameras: cams, after: from, before, scale: 300 })) }),
+    async () => ({
+      day,
+      list: await api<MotionBin[]>(
+        "/api/review/activity/motion?" + queryString({ cameras: cams, after: from, before, scale: BIN_SECONDS }),
+      ),
+    }),
     [day, cams, from, before],
   );
   const motion = usePolling(loadMotion);
