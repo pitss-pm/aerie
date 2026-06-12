@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import Settings from "./Settings";
+import { makeDiscovery, makeRetention, makeSettings } from "./settings/testData";
+import type { DiscoveryData } from "./settings/types";
+import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
+
+function calls(fetchMock: ReturnType<typeof stubFetch>, url: string, method: string) {
+  return fetchMock.mock.calls
+    .filter(([u, init]) => u === url && (init?.method ?? "GET") === method)
+    .map(([, init]) => (init?.body ? JSON.parse(String(init.body)) : undefined));
+}
+
+beforeEach(() => {
+  stubAntdEnvironment();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("Settings page", () => {
+  it("renders the four tabs and loads storage first", async () => {
+    const user = userEvent.setup();
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery") return jsonResponse(makeDiscovery({ last: undefined }));
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+
+    expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
+    expect(screen.getByText("Changing settings needs api.token")).toBeInTheDocument();
+    expect(screen.getByText("File size")).toBeInTheDocument();
+    expect(await screen.findByText("How long video is kept")).toBeInTheDocument();
+    expect(screen.getByText(/1,234 recordings, 1\.2 GB · 4\.0 GB of 10\.0 GB used in the account/)).toBeInTheDocument();
+    expect(screen.getByText(/^Oldest video: /)).toBeInTheDocument();
+
+    for (const name of [/Cameras/, /Storage/, /Memory/, /Features/]) {
+      expect(screen.getByRole("tab", { name })).toBeInTheDocument();
+    }
+
+    await user.click(screen.getByRole("tab", { name: /Memory/ }));
+    expect(await screen.findByText("Memory for video")).toBeInTheDocument();
+    expect(screen.getByText("Recordings")).toBeInTheDocument();
+    expect(screen.getByText("Memory for each camera")).toBeInTheDocument();
+    expect(screen.getByText("What these settings add up to")).toBeInTheDocument();
+    expect(screen.getByText(/128 MB of 512 MB in use · 8\.0 GB in the system, 4\.0 GB free/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Features/ }));
+    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Analyse video for motion" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Follow what moves" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Keep events" })).toBeChecked();
+
+    await user.click(screen.getByRole("tab", { name: /Cameras/ }));
+    expect(await screen.findByText("Find cameras")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Search now$/ })).toBeEnabled();
+    expect(await screen.findByText("Not searched since the last restart.")).toBeInTheDocument();
+  });
+
+  it("shows the restart notice when settings are not persistent", async () => {
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings({ persistent: false }));
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+    expect(
+      await screen.findByText("Changes here last until the next restart. Set node.settings_file to keep them."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a settings error with retry while cameras still work", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") {
+        if (fail) return jsonResponse({ message: "settings are down" }, 500, "Internal Server Error");
+        return jsonResponse(makeSettings());
+      }
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery") return jsonResponse(makeDiscovery({ last: undefined }));
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+
+    expect(await screen.findByText("Settings could not be read")).toBeInTheDocument();
+    expect(screen.getByText("settings are down")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Cameras/ }));
+    expect(await screen.findByText("Find cameras")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Storage/ }));
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
+  });
+
+  it("saves features and warns when motion is turned off", async () => {
+    const user = userEvent.setup();
+    const current = makeSettings();
+    const fetchMock = stubFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/aerie/settings" && method === "GET") return jsonResponse(current);
+      if (url === "/api/aerie/retention" && method === "GET") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/settings/extras" && method === "PUT") {
+        current.extras = JSON.parse(String(init?.body));
+        return jsonResponse({ success: true });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    });
+    render(<Settings />);
+
+    await user.click(await screen.findByRole("tab", { name: /Features/ }));
+    const motion = await screen.findByRole("switch", { name: "Analyse video for motion" });
+    await user.click(motion);
+
+    expect(screen.getByText("Cameras reconnect without motion analysis.")).toBeInTheDocument();
+    expect(screen.getByText("While motion analysis is off there are no new events and the live view and timeline show no motion.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Save$/ }));
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/settings/extras", "PUT")).toEqual([{ motion: false, detection: true, events: true }]),
+    );
+    expect(await screen.findByText("Saved. Cameras reconnect without motion analysis.")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Analyse video for motion" })).not.toBeChecked();
+  });
+
+  it("shows the API error when features cannot be saved", async () => {
+    const user = userEvent.setup();
+    stubFetch((url, init) => {
+      if (url === "/api/aerie/settings" && (!init || init.method === "GET")) return jsonResponse(makeSettings());
+      if (url === "/api/aerie/settings/extras" && init?.method === "PUT") {
+        return jsonResponse({ message: "Set api.token to change settings here." }, 403, "Forbidden");
+      }
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+    await user.click(await screen.findByRole("tab", { name: /Features/ }));
+    await user.click(await screen.findByRole("button", { name: /Save$/ }));
+    expect(await screen.findByText("Set api.token to change settings here.")).toBeInTheDocument();
+  });
+});
+
+describe("Cameras discovery tab", () => {
+  function discoveryFetch(disco: { current: DiscoveryData }) {
+    return stubFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/aerie/settings" && method === "GET") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention" && method === "GET") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery" && method === "GET") return jsonResponse(disco.current);
+      if (url === "/api/aerie/discovery" && method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        if (body.action === "auto") disco.current = { ...disco.current, auto: body.on };
+        if (body.action === "scan") disco.current = { ...disco.current, scanning: true };
+        if (body.action === "add") {
+          const f = disco.current.found.find((x) => x.address === body.camera);
+          disco.current = {
+            ...disco.current,
+            found: disco.current.found.filter((x) => x.address !== body.camera),
+            added: [...disco.current.added, { name: "cam-new", address: f?.address ?? body.camera, like: f?.like ?? "front" }],
+          };
+        }
+        if (body.action === "remove") {
+          disco.current = { ...disco.current, added: disco.current.added.filter((x) => x.name !== body.camera) };
+        }
+        return jsonResponse({ success: true });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    });
+  }
+
+  const initial = () =>
+    makeDiscovery({
+      last: "2026-12-22T10:00:00Z",
+      found: [
+        { address: "192.168.1.50:554", like: "front" },
+        { address: "192.168.1.51:554", like: "front", problem: "no video" },
+      ],
+      added: [{ name: "cam-old", address: "10.0.0.9:554", like: "front" }],
+    });
+
+  it("lists found and added cameras, adds, removes, toggles auto and scans", async () => {
+    const user = userEvent.setup();
+    const disco = { current: initial() };
+    const fetchMock = discoveryFetch(disco);
+    render(<Settings />);
+
+    await user.click(await screen.findByRole("tab", { name: /Cameras/ }));
+    expect(await screen.findByText("Found, not added")).toBeInTheDocument();
+    expect(screen.getByText("192.168.1.50:554")).toBeInTheDocument();
+    expect(screen.getByText("Looks like front")).toBeInTheDocument();
+    expect(screen.getByText("192.168.1.51:554")).toBeInTheDocument();
+    expect(screen.getByText("No video")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Add$/ })).toHaveLength(1);
+    expect(screen.getByText("Added by searching")).toBeInTheDocument();
+    expect(screen.getByText("Removing one keeps its recordings, and it is not added again.")).toBeInTheDocument();
+    expect(screen.getByText("10.0.0.9:554 · set up like front")).toBeInTheDocument();
+    expect(screen.getByText(/Last searched at .* 2 found\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("switch", { name: "Add new cameras automatically" }));
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/discovery", "POST")).toContainEqual({ action: "auto", on: true }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Add new cameras automatically" })).toBeChecked());
+
+    await user.click(screen.getByRole("button", { name: /Add$/ }));
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/discovery", "POST")).toContainEqual({ action: "add", camera: "192.168.1.50:554" }));
+    expect(await screen.findByText("Added.")).toBeInTheDocument();
+    expect(await screen.findByText("cam-new")).toBeInTheDocument();
+    expect(screen.queryByText("Looks like front")).not.toBeInTheDocument();
+
+    const oldRow = screen.getByText("cam-old").closest(".discovery-row") as HTMLElement;
+    await user.click(within(oldRow).getByRole("button", { name: /Remove$/ }));
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/discovery", "POST")).toContainEqual({ action: "remove", camera: "cam-old" }));
+    expect(await screen.findByText("Removed.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("cam-old")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: /Search now$/ }));
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/discovery", "POST")).toContainEqual({ action: "scan" }));
+    expect(await screen.findByText("Searching your network…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Search now$/ })).toBeDisabled();
+  });
+
+  it("shows the API error when a discovery action is refused", async () => {
+    const user = userEvent.setup();
+    stubFetch((url, init) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/discovery" && (!init || init.method === "GET")) return jsonResponse(initial());
+      if (url === "/api/aerie/discovery" && init?.method === "POST") {
+        return jsonResponse({ message: "Set api.token to change settings here." }, 403, "Forbidden");
+      }
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+    await user.click(await screen.findByRole("tab", { name: /Cameras/ }));
+    await user.click(await screen.findByRole("button", { name: /Search now$/ }));
+    expect(await screen.findByText("Set api.token to change settings here.")).toBeInTheDocument();
+  });
+
+  it("shows an error when discovery cannot be read", async () => {
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/discovery") return jsonResponse({ message: "discovery is down" }, 500, "Internal Server Error");
+      throw new Error(`unexpected request ${url}`);
+    });
+    const user = userEvent.setup();
+    render(<Settings />);
+    await user.click(await screen.findByRole("tab", { name: /Cameras/ }));
+    expect(await screen.findByText("Cameras cannot be listed")).toBeInTheDocument();
+    expect(screen.getByText("discovery is down")).toBeInTheDocument();
+  });
+});

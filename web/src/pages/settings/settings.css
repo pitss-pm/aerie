@@ -1,0 +1,317 @@
+/* Layout and typography for the Settings page. Colours follow the app's
+   light/dark theme through the data-theme attribute set by ThemeProvider. */
+
+.settings-page {
+  --s-muted: #64748b;
+  --s-help: #475569;
+  --s-soft: #f1f5f9;
+  --s-line: #e2e8f0;
+  --s-effect: #64748b;
+  --s-summary-bg: linear-gradient(135deg, #ecfdf8 0%, #eff6ff 100%);
+  --s-summary-line: #14b8a6;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+:root[data-theme="dark"] .settings-page {
+  --s-muted: #94a3b8;
+  --s-help: #cbd5e1;
+  --s-soft: #16213a;
+  --s-line: #1e293b;
+  --s-effect: #64748b;
+  --s-summary-bg: linear-gradient(135deg, #0f2f2c 0%, #111a2b 100%);
+  --s-summary-line: #2dd4bf;
+}
+
+.settings-page .ant-tabs-nav {
+  margin-bottom: 16px;
+}
+.settings-page .settings-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.settings-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+}
+.settings-hero-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 22px;
+  color: #fff;
+  background: linear-gradient(135deg, #14b8a6, #0ea5e9);
+  flex: none;
+}
+.settings-hero h1 {
+  margin: 0 !important;
+}
+.settings-subtitle {
+  margin: 2px 0 0;
+  color: var(--s-muted);
+  font-size: 13px;
+}
+
+.settings-section-card {
+  margin-bottom: 16px;
+}
+.settings-section-intro {
+  color: var(--s-muted);
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 420px);
+  gap: 12px 24px;
+  align-items: start;
+  padding: 14px 0;
+  border-top: 1px solid var(--s-line);
+}
+.setting-row:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+.setting-copy {
+  min-width: 0;
+}
+.setting-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.setting-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: inherit;
+}
+.setting-optional {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--s-muted);
+  border: 1px solid var(--s-line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 16px;
+}
+.setting-help,
+.setting-why {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.setting-help {
+  color: var(--s-help);
+}
+.setting-why {
+  color: var(--s-muted);
+  font-size: 12.5px;
+}
+.setting-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-height: 32px;
+}
+.setting-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.setting-unit-label {
+  color: var(--s-muted);
+  font-size: 13px;
+  min-width: 42px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.settings-feedback {
+  margin: 12px 0 4px;
+}
+.setting-hint {
+  margin: 12px 0 0;
+  color: var(--s-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.effect-box {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--s-effect);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--s-soft) 65%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--s-help);
+  min-height: 42px;
+}
+.effect-box.deletes {
+  border-left-color: #ef4444;
+  background: color-mix(in srgb, #ef4444 8%, transparent);
+  color: #dc2626;
+}
+:root[data-theme="dark"] .effect-box.deletes {
+  color: #f87171;
+}
+
+.summary-card {
+  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--s-summary-line) 35%, transparent);
+  background: var(--s-summary-bg);
+}
+.summary-card .ant-card-body {
+  padding: 16px 18px;
+}
+.summary-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.summary-card p {
+  margin: 4px 0 0;
+  color: var(--s-help);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.usage-bar {
+  margin: 2px 0 10px;
+}
+.usage-line {
+  margin: 0;
+  font-size: 13.5px;
+}
+.usage-sub {
+  margin: 4px 0 0;
+  color: var(--s-muted);
+  font-size: 12.5px;
+}
+.usage-block {
+  padding-bottom: 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px dashed var(--s-line);
+}
+
+.discovery-list {
+  display: flex;
+  flex-direction: column;
+}
+.discovery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--s-line);
+}
+.discovery-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.discovery-main {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.discovery-name {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.discovery-meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--s-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.discovery-meta.problem {
+  color: #d97706;
+}
+:root[data-theme="dark"] .discovery-meta.problem {
+  color: #fbbf24;
+}
+.scan-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 12px;
+  color: var(--s-muted);
+  font-size: 13px;
+}
+
+.retention-subhead {
+  margin: 22px 0 4px;
+  padding-top: 18px;
+  border-top: 1px solid var(--s-line);
+}
+.retention-subhead h4 {
+  margin: 0 0 2px !important;
+}
+
+.backend-kind-note {
+  margin-top: 14px;
+}
+.modal-note {
+  margin-top: 12px;
+  color: var(--s-muted);
+  font-size: 13px;
+}
+.settings-placeholder {
+  padding: 8px 0;
+}
+
+@media (max-width: 720px) {
+  .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .setting-control {
+    justify-content: flex-start;
+  }
+  .settings-hero-icon {
+    width: 38px;
+    height: 38px;
+    font-size: 19px;
+  }
+  .setting-unit-label {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .settings-tab-label {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .settings-tab-label .anticon {
+    display: none;
+  }
+  .settings-page .ant-tabs-tab {
+    padding: 8px 4px;
+  }
+  .settings-page .ant-tabs-tab + .ant-tabs-tab {
+    margin-left: 8px !important;
+  }
+}

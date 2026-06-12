@@ -18,6 +18,7 @@ import Live from "./pages/Live";
 import Events from "./pages/Events";
 import Playback from "./pages/Playback";
 import Review from "./pages/Review";
+import Settings from "./pages/Settings";
 import System from "./pages/System";
 
 // The same shape as the static UI: a side bar on computers, a drawer on
@@ -36,7 +37,7 @@ export default function App() {
     { key: "/system", icon: <DashboardOutlined />, label: <Link to="/system">System</Link> },
     { type: "divider" as const },
     { key: "/mesh", icon: <ClusterOutlined />, label: <a href="/aerie/mesh">Mesh</a> },
-    { key: "/settings", icon: <SettingOutlined />, label: <a href="/aerie/settings">Settings</a> },
+    { key: "/settings", icon: <SettingOutlined />, label: <Link to="/settings">Settings</Link> },
   ];
 
   const menu = (
@@ -91,6 +92,7 @@ export default function App() {
               <Route path="/events" element={<Events />} />
               <Route path="/playback" element={<Playback />} />
               <Route path="/review" element={<Review />} />
+              <Route path="/settings" element={<Settings />} />
               <Route path="/system" element={<System />} />
               <Route path="*" element={<p>Nothing here.</p>} />
             </Routes>
