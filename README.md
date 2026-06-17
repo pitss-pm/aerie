@@ -133,8 +133,9 @@ set it reads an NVR `config.yml` and serves the static web UI with live view.
 ## Web UI
 
 Aerie's own UI is a TypeScript app (Vite, React 19, Ant Design) in
-[`web/`](web/), served at `/aerie/`. `make web` builds it into `web/dist`,
-which is committed because `web/web.go` embeds it in the binary. See
+[`web/`](web/), served at `/aerie/`. `make web` builds it into `web/dist`
+(generated output, not committed), which `web/web.go` embeds in the binary;
+`make build` and the Dockerfiles run that build first. See
 [docs/UI.md](docs/UI.md) for the pages, routing and theming.
 
 ## API

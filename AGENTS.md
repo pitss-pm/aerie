@@ -25,8 +25,10 @@ Run what you write, from the repository root:
 
 - Keep the existing structure and style: small packages under `internal/`,
   pages and hooks under `web/src/`.
-- The UI is embedded: build it with `make web` and keep `web/dist` in the
-  commit, or the binary serves the old pages.
+- The UI is embedded: build it with `make web` (or `make build`, which runs
+  it first). `web/dist` is generated output and is gitignored, except for
+  `web/dist/.gitkeep`, which keeps `//go:embed all:dist` compiling. Never
+  commit `web/dist`; full-page screenshots under `docs/screenshots/` are kept.
 - Commit one logical change at a time, in plain sentences, without trailers.
 
 ## Git

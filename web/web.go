@@ -1,6 +1,7 @@
 // Package web holds Aerie's own web pages: the mesh view, the settings page,
 // the menu script and the style they share, and the built TypeScript app in
-// dist. They are embedded in the binary and served by the API.
+// dist. They are embedded in the binary and served by the API. The dist
+// directory only holds a placeholder until `make web` builds the app.
 package web
 
 import "embed"
