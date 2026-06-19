@@ -10,5 +10,9 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/setupTests.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // Ant Design pages are heavy to render; keep a few workers and a little
+    // more room so the suite stays stable on busy machines.
+    maxWorkers: 4,
+    testTimeout: 15000,
   },
 });

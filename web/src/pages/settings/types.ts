@@ -1,0 +1,109 @@
+// Shapes of the settings API responses, as the Settings page reads them.
+
+export type StorageForm = {
+  type: string;
+  prefix?: string;
+  path?: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  path_style?: boolean;
+  access_key?: string;
+  secret_key?: string;
+  client_id?: string;
+  client_secret?: string;
+  refresh_token?: string;
+  folder_id?: string;
+  drive_id?: string;
+  tenant?: string;
+  url?: string;
+  username?: string;
+  password?: string;
+  container_url?: string;
+  has?: string[];
+};
+
+export type Disk = { path: string; total: number; free: number; error?: string };
+
+export type MemorySettings = { min: number; max: number; percent: number; chunk: number };
+
+export type RecordingSettings = { segment: number; hot_window: number };
+
+export type FilesSettings = { min_size: number; max_wait: number };
+
+export type CameraUse = {
+  name: string;
+  hot_window: number;
+  max_pending: number;
+  here: boolean;
+  memory: number;
+  pending: number;
+  segments: number;
+  pending_segments: number;
+};
+
+export type SystemInfo = { total: number; available: number; budget: number; used: number; rate: number };
+
+export type Extras = { motion: boolean; detection: boolean; events: boolean };
+
+export type SettingsData = {
+  storage: string;
+  kinds: StorageForm[];
+  disks: Disk[];
+  memory: MemorySettings;
+  recording: RecordingSettings;
+  recording_mixed: boolean;
+  cameras: CameraUse[];
+  files: FilesSettings;
+  system: SystemInfo;
+  persistent: boolean;
+  mesh: boolean;
+  extras: Extras;
+};
+
+export type RetentionSettings = {
+  enabled: boolean;
+  days: number;
+  max_size: number;
+  min_free: number;
+  quiet_days: number;
+  camera_days: Record<string, number>;
+};
+
+export type StorageUse = { recordings: number; bytes: number; oldest?: string };
+
+export type ArchiveStats = {
+  supported: boolean;
+  ready: boolean;
+  recordings: number;
+  bytes: number;
+  cameras: Record<string, StorageUse>;
+  quota_total?: number;
+  quota_used?: number;
+  deleted?: number;
+  deleted_bytes?: number;
+  last_error?: string;
+};
+
+export type RetentionData = { settings: RetentionSettings; storage: ArchiveStats; cameras: string[] };
+
+export type RetentionPreview = {
+  recordings: number;
+  bytes: number;
+  cameras: Record<string, number>;
+  until?: string;
+};
+
+export type DiscoveryFound = { address: string; like: string; mac?: string; problem?: string };
+
+export type DiscoveryAdded = { name: string; address: string; like: string };
+
+export type DiscoveryData = {
+  auto: boolean;
+  scanning: boolean;
+  last?: string;
+  found: DiscoveryFound[];
+  added: DiscoveryAdded[];
+};
+
+export type Feedback = { kind: "ok" | "error" | "info" | "warning"; text: string };
