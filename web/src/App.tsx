@@ -19,6 +19,7 @@ import Events from "./pages/Events";
 import Playback from "./pages/Playback";
 import Review from "./pages/Review";
 import System from "./pages/System";
+import Mesh from "./pages/mesh/Mesh";
 
 // The same shape as the static UI: a side bar on computers, a drawer on
 // phones, and the page in the rest.
@@ -35,7 +36,7 @@ export default function App() {
     { key: "/review", icon: <HistoryOutlined />, label: <Link to="/review">Review</Link> },
     { key: "/system", icon: <DashboardOutlined />, label: <Link to="/system">System</Link> },
     { type: "divider" as const },
-    { key: "/mesh", icon: <ClusterOutlined />, label: <a href="/aerie/mesh">Mesh</a> },
+    { key: "/mesh", icon: <ClusterOutlined />, label: <Link to="/mesh">Mesh</Link> },
     { key: "/settings", icon: <SettingOutlined />, label: <a href="/aerie/settings">Settings</a> },
   ];
 
@@ -92,6 +93,7 @@ export default function App() {
               <Route path="/playback" element={<Playback />} />
               <Route path="/review" element={<Review />} />
               <Route path="/system" element={<System />} />
+              <Route path="/mesh" element={<Mesh />} />
               <Route path="*" element={<p>Nothing here.</p>} />
             </Routes>
           </div>
