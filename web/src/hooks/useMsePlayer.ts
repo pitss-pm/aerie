@@ -1,17 +1,47 @@
 import { useEffect, useRef } from "react";
 
+export type MsePlayerOptions = {
+  // paused keeps the last frame on screen and closes the stream.
+  paused?: boolean;
+  // reloadKey reconnects the stream when it changes.
+  reloadKey?: number;
+};
+
 // useMsePlayer plays a camera's live stream in the returned video element.
 // The server sends fragmented MP4 over a websocket and the browser plays it
 // with Media Source Extensions. It reconnects on its own and drops old
-// buffered video so memory stays bounded.
-export function useMsePlayer(camera: string, onState?: (state: string) => void) {
+// buffered video so memory stays bounded. onState hears "connecting", "live",
+// "reconnecting", "paused" or "error" (with the server's message as detail).
+export function useMsePlayer(
+  camera: string,
+  onState?: (state: string, detail?: string) => void,
+  options: MsePlayerOptions = {},
+) {
   const video = useRef<HTMLVideoElement>(null);
+  const { paused = false, reloadKey = 0 } = options;
+  // Keep the callback out of the effect's dependencies so an inline function
+  // does not reopen the stream on every render.
+  const stateRef = useRef(onState);
+  useEffect(() => {
+    stateRef.current = onState;
+  }, [onState]);
 
   useEffect(() => {
     const el = video.current;
     if (!el) return;
+    if (paused) {
+      try {
+        el.pause();
+      } catch {
+        /* jsdom and old browsers have no media pipeline */
+      }
+      stateRef.current?.("paused");
+      return;
+    }
     let stopped = false;
     let ws: WebSocket | null = null;
+    let objectUrl: string | undefined;
+    stateRef.current?.("connecting");
 
     const open = () => {
       if (stopped) return;
@@ -47,7 +77,8 @@ export function useMsePlayer(camera: string, onState?: (state: string) => void) 
           const m = JSON.parse(e.data) as { type: string; value: string };
           if (m.type === "mse") {
             const source = new MediaSource();
-            el.src = URL.createObjectURL(source);
+            objectUrl = URL.createObjectURL(source);
+            el.src = objectUrl;
             source.addEventListener(
               "sourceopen",
               () => {
@@ -57,13 +88,13 @@ export function useMsePlayer(camera: string, onState?: (state: string) => void) 
                   trim();
                 });
                 el.play().catch(() => {});
-                onState?.("live");
+                stateRef.current?.("live");
                 push();
               },
               { once: true },
             );
           } else if (m.type === "error") {
-            onState?.(m.value);
+            stateRef.current?.("error", m.value);
           }
           return;
         }
@@ -71,8 +102,9 @@ export function useMsePlayer(camera: string, onState?: (state: string) => void) 
         push();
       };
       ws.onclose = () => {
-        onState?.("reconnecting");
-        if (!stopped) setTimeout(open, 2000);
+        if (stopped) return;
+        stateRef.current?.("reconnecting");
+        setTimeout(open, 2000);
       };
       ws.onerror = () => ws?.close();
     };
@@ -80,8 +112,9 @@ export function useMsePlayer(camera: string, onState?: (state: string) => void) 
     return () => {
       stopped = true;
       ws?.close();
+      if (objectUrl) URL.revokeObjectURL?.(objectUrl);
     };
-  }, [camera, onState]);
+  }, [camera, paused, reloadKey]);
 
   return video;
 }
