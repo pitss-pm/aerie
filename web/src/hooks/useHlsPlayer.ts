@@ -3,7 +3,7 @@
 // fetching the init segment and every media segment in order and keeping the
 // buffer bounded as playback moves on.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 export type HlsState = "idle" | "loading" | "ready" | "error";
@@ -12,6 +12,8 @@ export type HlsPlayer = {
   videoRef: RefObject<HTMLVideoElement | null>;
   state: HlsState;
   error?: string;
+  /** reload loads the same playlist again, e.g. after an error. */
+  reload: () => void;
 };
 
 // Part is one entry of a playlist: an init segment (#EXT-X-MAP) or a media
@@ -178,6 +180,7 @@ export function useHlsPlayer(src: string | null): HlsPlayer {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<HlsState>("idle");
   const [error, setError] = useState<string>();
+  const [turn, setTurn] = useState(0);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -296,7 +299,12 @@ export function useHlsPlayer(src: string | null): HlsPlayer {
 
     run().catch(fail);
     return cleanup;
-  }, [src]);
+  }, [src, turn]);
 
-  return { videoRef, state, error };
+  const reload = useCallback(() => {
+    setError(undefined);
+    setTurn((n) => n + 1);
+  }, []);
+
+  return { videoRef, state, error, reload };
 }
