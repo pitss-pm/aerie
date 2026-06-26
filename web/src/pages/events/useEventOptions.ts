@@ -1,0 +1,109 @@
+// Filter choices for the Events page: cameras, labels, zones and sub-labels
+// seen in the loaded events, plus the node's full camera, label and zone lists
+// read the first time a filter list is opened.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../../api";
+import type { Camera } from "../../types";
+import type { EventRow } from "./useEvents";
+
+export type FilterOptions = {
+  cameras: string[];
+  labels: string[];
+  zones: string[];
+  subLabels: string[];
+};
+
+const NONE: FilterOptions = { cameras: [], labels: [], zones: [], subLabels: [] };
+
+function mergeInto(prev: string[], add: Iterable<string>): string[] {
+  const set = new Set(prev);
+  let changed = false;
+  for (const v of add) {
+    if (!v || set.has(v)) continue;
+    set.add(v);
+    changed = true;
+  }
+  if (!changed) return prev;
+  return [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+}
+
+export function mergeOptions(a: FilterOptions, b: FilterOptions): FilterOptions {
+  return {
+    cameras: mergeInto(a.cameras, b.cameras),
+    labels: mergeInto(a.labels, b.labels),
+    zones: mergeInto(a.zones, b.zones),
+    subLabels: mergeInto(a.subLabels, b.subLabels),
+  };
+}
+
+export function optionsFromEvents(events: EventRow[]): FilterOptions {
+  let cameras: string[] = [];
+  let labels: string[] = [];
+  let zones: string[] = [];
+  let subLabels: string[] = [];
+  for (const e of events) {
+    if (e.camera) cameras = mergeInto(cameras, [e.camera]);
+    if (e.label) labels = mergeInto(labels, [e.label]);
+    if (e.sub_label) subLabels = mergeInto(subLabels, [e.sub_label]);
+    zones = mergeInto(zones, [...(e.zones ?? []), ...(e.entered_zones ?? [])]);
+  }
+  return { cameras, labels, zones, subLabels };
+}
+
+function sameOptions(a: FilterOptions, b: FilterOptions): boolean {
+  return a.cameras === b.cameras && a.labels === b.labels && a.zones === b.zones && a.subLabels === b.subLabels;
+}
+
+type ConfigShape = { cameras?: Record<string, { zones?: Record<string, unknown> } | null> | null } | null;
+
+export function useEventOptions(events: EventRow[] | undefined) {
+  const [known, setKnown] = useState<FilterOptions>(NONE);
+  const [extras, setExtras] = useState<FilterOptions>(NONE);
+  const asked = useRef(false);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // Keep every camera and label seen so far, so a chosen filter stays in its
+  // list even when the filtered events no longer include it.
+  useEffect(() => {
+    if (!events || events.length === 0) return;
+    const found = optionsFromEvents(events);
+    setKnown((prev) => {
+      const next = mergeOptions(prev, found);
+      return sameOptions(prev, next) ? prev : next;
+    });
+  }, [events]);
+
+  const loadExtras = useCallback(() => {
+    if (asked.current) return;
+    asked.current = true;
+    Promise.allSettled([
+      api<Camera[] | null>("/api/cameras"),
+      api<string[] | null>("/api/labels"),
+      api<ConfigShape>("/api/config"),
+    ]).then(([cameras, labels, config]) => {
+      if (!alive.current) return;
+      const zoneNames: string[] = [];
+      if (config.status === "fulfilled") {
+        for (const cam of Object.values(config.value?.cameras ?? {})) {
+          zoneNames.push(...Object.keys(cam?.zones ?? {}));
+        }
+      }
+      setExtras({
+        cameras: mergeInto([], cameras.status === "fulfilled" ? (cameras.value ?? []).map((c) => c.name) : []),
+        labels: mergeInto([], labels.status === "fulfilled" ? labels.value ?? [] : []),
+        zones: mergeInto([], zoneNames),
+        subLabels: [],
+      });
+    });
+  }, []);
+
+  return { options: mergeOptions(known, extras), loadExtras };
+}
