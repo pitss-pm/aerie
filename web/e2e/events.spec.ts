@@ -197,8 +197,8 @@ test("lists events, filters by camera and label, keeps the filter in the URL and
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
   await expect(row(page, "front").filter({ hasText: "person" })).toBeVisible();
   await expect(row(page, "garage")).toBeVisible();
-  await expect(row(page, "garage").getByText("going")).toBeVisible();
-  await expect(row(page, "front").filter({ hasText: "person" }).getByText("ended")).toBeVisible();
+  await expect(row(page, "garage").getByText("going", { exact: true })).toBeVisible();
+  await expect(row(page, "front").filter({ hasText: "person" }).getByText("ended", { exact: true })).toBeVisible();
 
   await pickOption(page, "Filter by camera", /^front$/);
   await expect(page.getByText("Camera: front")).toBeVisible();
@@ -369,8 +369,10 @@ test("shows an empty filtered state and clears all filters", async ({ page }) =>
   await expect(page.getByText("No events match the filters.")).toBeVisible();
   await page.getByRole("button", { name: "Clear all filters" }).click();
 
-  await expect(page.locator(".ant-table-placeholder .ant-empty-description")).toHaveText("No data");
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
+  await expect(row(page, "front")).toBeVisible();
+  await expect(row(page, "garage")).toBeVisible();
+  await expect(page.getByText("No events match the filters.")).toHaveCount(0);
   expect(mock.listUrls.at(-1)).toBe("/api/events?limit=100");
   expect(new URL(page.url()).hash).toBe("#/events");
 });
@@ -417,8 +419,9 @@ test.describe("Events on a phone", () => {
     await page.goto("/aerie/#/events");
 
     await expect(page.locator(".ant-table")).toHaveCount(0);
-    await expect(page.locator(".ant-card").filter({ hasText: "front" })).toBeVisible();
-    await expect(page.locator(".ant-card").filter({ hasText: "garage" })).toBeVisible();
+    const cards = page.locator(".ant-col > .ant-card");
+    await expect(cards.filter({ hasText: "front" })).toBeVisible();
+    await expect(cards.filter({ hasText: "garage" })).toBeVisible();
 
     await page.getByRole("combobox", { name: "Sort events" }).click();
     await page
@@ -427,7 +430,7 @@ test.describe("Events on a phone", () => {
       .click();
     await expect(page).toHaveURL(/sort=time:asc/);
 
-    const frontCard = page.locator(".ant-card").filter({ hasText: "front" });
+    const frontCard = cards.filter({ hasText: "front" });
     await frontCard.getByRole("button", { name: "View" }).click();
     const drawer = page.locator(".ant-drawer-open");
     await expect(drawer).toBeVisible();
@@ -440,11 +443,11 @@ test.describe("Events on a phone", () => {
       expect(dialog.message()).toBe("Delete this event? The recordings stay.");
       void dialog.accept();
     });
-    await page.locator(".ant-card").filter({ hasText: "front" }).getByRole("button", { name: "Delete" }).click();
+    await cards.filter({ hasText: "front" }).getByRole("button", { name: "Delete" }).click();
 
     await expect.poll(() => mock.deleteUrls.length).toBe(1);
-    await expect(page.locator(".ant-card").filter({ hasText: "front" })).toHaveCount(0);
-    await expect(page.locator(".ant-card").filter({ hasText: "garage" })).toBeVisible();
+    await expect(cards.filter({ hasText: "front" })).toHaveCount(0);
+    await expect(cards.filter({ hasText: "garage" })).toBeVisible();
     expect(mock.deleteUrls).toEqual(["/api/events/ev-1"]);
   });
 });
