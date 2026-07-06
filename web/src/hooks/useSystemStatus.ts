@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { usePolling } from "./usePolling";
+import type { MeshLink, UploadActive, UploadEvent, UploadQueue } from "./useSystemOverview";
 
 export type Health = { status: string; node: string };
 
@@ -35,21 +36,43 @@ export type UploadStats = {
   last_upload?: string;
 };
 
+export type ArchiveUse = {
+  recordings: number;
+  bytes: number;
+  oldest?: string;
+};
+
 export type ArchiveStats = {
   supported: boolean;
   ready: boolean;
   recordings: number;
   bytes: number;
+  cameras?: Record<string, ArchiveUse>;
   quota_total?: number;
   quota_used?: number;
+  deleted?: number;
+  deleted_bytes?: number;
   last_error?: string;
 };
 
 export type RingStatus = {
+  camera?: string;
   segments: number;
   memory_bytes: number;
   pending_bytes: number;
   pending_segments: number;
+  oldest?: string;
+  newest?: string;
+  last_data?: string;
+  hot_window?: string;
+  priority?: number;
+  upload?: boolean;
+  bytes_in?: number;
+  segments_closed?: number;
+  segments_dropped?: number;
+  bytes_dropped?: number;
+  segments_uploaded?: number;
+  bytes_uploaded?: number;
 };
 
 export type CameraRuntime = {
@@ -76,10 +99,23 @@ export type MemberLoad = {
   own?: number;
   net_in?: number;
   net_out?: number;
+  disk_read?: number;
+  disk_write?: number;
   mem_used?: number;
   pressure?: boolean;
+  upload?: number;
+  received?: number;
+  sent?: number;
+  disk_total?: number;
+  disk_free?: number;
   clients?: number;
   viewers?: number;
+  cameras?: Record<string, number>;
+  motion?: string[];
+  buffers?: Record<string, { segments: number; bytes: number; pending: number; pending_segments: number }>;
+  upload_queues?: UploadQueue[];
+  upload_active?: UploadActive[];
+  upload_log?: UploadEvent[];
 };
 
 export type MeshMember = {
@@ -87,13 +123,21 @@ export type MeshMember = {
   self?: boolean;
   platform?: string;
   addr?: string;
+  api_addr?: string;
+  api_port?: number;
   weight?: number;
   pool_version?: number;
+  pool_hash?: string;
   draining?: boolean;
   mem_budget?: number;
   active?: string[];
+  labels?: string[] | null;
+  max_cameras?: number;
+  ffmpeg?: boolean;
   battery?: { level: number; charging: boolean };
   load?: MemberLoad;
+  links?: Record<string, MeshLink> | null;
+  first_seen?: string;
   last_seen?: string;
 };
 

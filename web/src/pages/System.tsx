@@ -1,19 +1,130 @@
-// The System page: this node's health, memory, upload, archive, buffer, cameras and mesh.
-import { useState } from "react";
-import { Alert, Button, Card, Col, Descriptions, Progress, Row, Skeleton, Space, Statistic, Switch, Table, Tag, Typography, theme } from "antd";
-import type { ColumnsType } from "antd/es/table";
-import { ReloadOutlined } from "@ant-design/icons";
+// The System page: this node's health, memory, upload, archive, buffer,
+// resource history, cameras, mesh, storage and logs, with deep-linkable
+// sections (see useSystemView).
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { Alert, Button, Card, Col, Progress, Row, Segmented, Skeleton, Space, Switch, Tag, Typography, theme } from "antd";
+import {
+  ClockCircleOutlined,
+  ClusterOutlined,
+  DashboardOutlined,
+  DatabaseOutlined,
+  FileTextOutlined,
+  ReloadOutlined,
+  VideoCameraOutlined,
+} from "@ant-design/icons";
 import { clock, count, rate, size } from "../lib/format";
+import { cameraFps, formatDuration, formatWhen, historyFps, known, percent, storageOldest } from "../lib/system";
 import { useSystemStatus } from "../hooks/useSystemStatus";
-import type { CameraStatus, MeshMember } from "../hooks/useSystemStatus";
+import { useSystemOverview } from "../hooks/useSystemOverview";
+import { useSystemDetails } from "../hooks/useSystemDetails";
+import { useSystemSeries } from "../hooks/useSystemSeries";
+import type { SystemSample } from "../hooks/useSystemSeries";
+import { useSystemView } from "../hooks/useSystemView";
+import type { SystemView } from "../hooks/useSystemView";
+import Sparkline from "../components/system/Sparkline";
+import type { SparkSeries } from "../components/system/Sparkline";
+import CamerasPanel from "../components/system/CamerasPanel";
+import MeshPanel from "../components/system/MeshPanel";
+import StoragePanel from "../components/system/StoragePanel";
+import LogsPanel from "../components/system/LogsPanel";
+import { Facts } from "../components/system/parts";
+import type { Fact } from "../components/system/parts";
+import "../components/system/system.css";
 
-// when turns an API time (RFC 3339) into local time.
-const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "never");
+function ChartTile({
+  label,
+  value,
+  sub,
+  series,
+  emptyText,
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: string;
+  series: SparkSeries[];
+  emptyText?: string;
+}) {
+  const { token } = theme.useToken();
+  return (
+    <div className="sys-chart-tile" style={{ background: token.colorFillQuaternary }}>
+      <div className="sys-chart-head">
+        <span className="sys-chart-label">{label}</span>
+        <span className="sys-chart-value">{value}</span>
+      </div>
+      <Sparkline series={series} height={44} ariaLabel={`${label} over time`} emptyText={emptyText} />
+      {sub && (
+        <div className="sys-chart-sub" style={{ color: token.colorTextTertiary }}>
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function cpuHeadline(latest: SystemSample | undefined, machine: number | null, own: number | null, hasSamples: boolean): { value: string; sub: string } {
+  const cpu = latest ? latest.cpu : machine;
+  const ownRate = latest ? latest.own : own;
+  if (cpu !== null && cpu !== undefined) {
+    return {
+      value: `${cpu.toFixed(0)}% machine`,
+      sub: `Aerie ${ownRate !== null && ownRate !== undefined ? `${ownRate.toFixed(1)}%` : "–"}`,
+    };
+  }
+  if (ownRate !== null && ownRate !== undefined) {
+    return {
+      value: `${ownRate.toFixed(1)}% Aerie`,
+      sub: hasSamples ? "Aerie's share · machine CPU not measured" : "Aerie's share",
+    };
+  }
+  return { value: "–", sub: hasSamples ? "not measured on this platform" : "waiting for samples" };
+}
+
+function rangeLine(latest: number | null | undefined, knownRate: number | null | undefined, format: (n: number) => string): string {
+  const n = latest ?? knownRate;
+  return n !== null && n !== undefined ? format(n) : "–";
+}
 
 export default function System() {
   const { token } = theme.useToken();
   const [live, setLive] = useState(true);
-  const { status, health, updatedAt, error, loading, reload } = useSystemStatus(live ? 5000 : 0);
+  const every = live ? 5000 : 0;
+  const {
+    status,
+    health,
+    updatedAt,
+    error,
+    loading,
+    reload: reloadStatus,
+  } = useSystemStatus(every);
+  const {
+    overview,
+    error: overviewError,
+    loading: overviewLoading,
+    reload: reloadOverview,
+  } = useSystemOverview(every);
+  const { details, loading: detailsLoading, reload: reloadDetails } = useSystemDetails(every);
+  const { view, camera, setView, toggleCamera } = useSystemView();
+  const samples = useSystemSeries(status, overview);
+
+  const ready = !!status;
+  const meshOn = !!status?.mesh;
+
+  // The shared header is transparent at the top of a page; on this long page
+  // give it a solid surface while System is mounted so scrolled content does
+  // not show through it.
+  useEffect(() => {
+    const header = document.querySelector<HTMLElement>(".header");
+    header?.classList.add("sys-header-solid");
+    return () => header?.classList.remove("sys-header-solid");
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const target = view === "mesh" && !meshOn ? "overview" : view;
+    const el = document.getElementById(`system-${target}`);
+    el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [view, ready, meshOn]);
 
   if (!status) {
     return (
@@ -25,151 +136,279 @@ export default function System() {
   }
 
   const mem = status.memory;
-  const memPercent = mem.budget > 0 ? Math.min(100, (mem.used / mem.budget) * 100) : 0;
-  const memBad = memPercent > 90;
+  const memPercent = percent(mem.used, mem.budget);
+  const memHigh = memPercent > 90;
   const up = status.upload;
   const arc = status.archive;
   const rings = status.cameras.flatMap((c) => (c.buffer ? [c.buffer] : []));
   const segments = rings.reduce((n, b) => n + b.segments, 0);
   const pendingBytes = rings.reduce((n, b) => n + b.pending_bytes, 0);
   const pendingSegments = rings.reduce((n, b) => n + b.pending_segments, 0);
-  const quotaPercent = arc.quota_total ? Math.min(100, ((arc.quota_used ?? 0) / arc.quota_total) * 100) : 0;
+  const quotaPercent = percent(arc.quota_used ?? 0, arc.quota_total);
+  const archivedOldest = storageOldest(arc.cameras);
 
-  const cameraColumns: ColumnsType<CameraStatus> = [
-    { title: "Camera", dataIndex: "name", render: (name: string) => <Typography.Text strong>{name}</Typography.Text> },
-    {
-      title: "Runs",
-      key: "runs",
-      render: (_, c) => (c.running_here ? <Tag color="success">here</Tag> : <Tag>on {c.owner || "another device"}</Tag>),
-    },
-    {
-      title: "State",
-      key: "state",
-      render: (_, c) =>
-        c.runtime ? (
-          <Space size={4} wrap>
-            <Tag color={c.runtime.state === "running" ? "success" : c.runtime.state === "error" ? "error" : "default"}>{c.runtime.state}</Tag>
-            {c.runtime.restarts > 0 && <Typography.Text type="secondary">{count(c.runtime.restarts, "restart")}</Typography.Text>}
-          </Space>
-        ) : (
-          <Typography.Text type="secondary">not running here</Typography.Text>
-        ),
-    },
-    { title: "FPS", key: "fps", responsive: ["md"], render: (_, c) => (c.runtime ? c.runtime.fps.toFixed(1) : "–") },
-    {
-      title: "In memory",
-      key: "memory",
-      render: (_, c) => (c.buffer ? `${size(c.buffer.memory_bytes)} · ${count(c.buffer.segments, "segment")}` : "–"),
-    },
-    {
-      title: "Waiting to upload",
-      key: "pending",
-      responsive: ["md"],
-      render: (_, c) =>
-        c.buffer && c.buffer.pending_bytes > 0 ? (
-          `${size(c.buffer.pending_bytes)} · ${count(c.buffer.pending_segments, "segment")}`
-        ) : (
-          <Typography.Text type="secondary">none</Typography.Text>
-        ),
-    },
-  ];
+  const self = overview?.nodes?.find((n) => n.self);
+  const selfLoad = self?.load ?? undefined;
+  const members = status.mesh?.members ?? [];
+  const leaderId = meshOn
+    ? (overview?.nodes?.find((n) => n.leader)?.id ?? [...members].sort((a, b) => a.id.localeCompare(b.id))[0]?.id)
+    : undefined;
+  const selfDraining = !!self?.draining || !!members.find((m) => m.self)?.draining;
+  const version = details.version || details.stats?.service?.version || undefined;
+  const uptimeSeconds = details.stats?.service?.uptime ?? self?.up;
+  const busy = loading || overviewLoading || detailsLoading;
+  const latest = samples.length ? samples[samples.length - 1] : undefined;
+  const lastUpload = overview?.storage?.last_upload || up.last_upload;
+  const fpsHistory = historyFps(details.history);
+  const currentFps = latest?.fps ?? cameraFps(status.cameras);
+  const streamingHere = status.cameras.filter((c) => c.running_here).length;
 
-  const meshColumns: ColumnsType<MeshMember> = [
-    {
-      title: "Node",
-      dataIndex: "id",
-      render: (id: string, m) => (
-        <Space size={4} wrap>
-          <Typography.Text strong>{id}</Typography.Text>
-          {m.self && <Tag color="blue">this node</Tag>}
-          {m.draining && <Tag color="warning">draining</Tag>}
-        </Space>
-      ),
-    },
-    { title: "Platform", dataIndex: "platform", render: (p?: string) => p || "unknown" },
-    { title: "CPU", key: "cpu", render: (_, m) => (m.load ? `${Math.round(m.load.cpu ?? 0)}%` : "–") },
-    { title: "Video in memory", key: "mem", responsive: ["md"], render: (_, m) => (m.load ? size(m.load.mem_used ?? 0) : "–") },
-    {
-      title: "Network",
-      key: "net",
-      responsive: ["lg"],
-      render: (_, m) => (m.load ? `in ${rate(m.load.net_in ?? 0)} · out ${rate(m.load.net_out ?? 0)}` : "–"),
-    },
-    { title: "Cameras", key: "cameras", render: (_, m) => m.active?.length ?? 0 },
+  const reloadAll = () => {
+    reloadStatus();
+    reloadOverview();
+    reloadDetails();
+  };
+
+  const views: { key: SystemView; icon: ReactNode; label: ReactNode }[] = [
+    { key: "overview", icon: <DashboardOutlined />, label: "Overview" },
+    { key: "cameras", icon: <VideoCameraOutlined />, label: `Cameras ${status.cameras.length}` },
+    ...(meshOn ? [{ key: "mesh" as const, icon: <ClusterOutlined />, label: `Mesh ${members.length}` }] : []),
+    { key: "storage", icon: <DatabaseOutlined />, label: `Storage ${arc.recordings}` },
+    { key: "logs", icon: <FileTextOutlined />, label: "Logs" },
   ];
+  const activeView: SystemView = view === "mesh" && !meshOn ? "overview" : view;
+
+  const nodeFacts: Fact[] = overview
+    ? [
+        { label: "Platform", value: self?.platform || "unknown" },
+        { label: "Uptime", value: known(uptimeSeconds) ? formatDuration(uptimeSeconds) : "–" },
+        { label: "Weight", value: self?.weight ?? "–" },
+        { label: "Pool", value: `v${overview.pool_version}` },
+        { label: "Clients / viewers", value: selfLoad ? `${selfLoad.clients ?? 0} / ${selfLoad.viewers ?? 0}` : "–" },
+        {
+          label: "Mode",
+          value: meshOn ? `${count(members.length, "member")}${leaderId ? ` · leader ${leaderId}` : ""}` : "standalone",
+        },
+        { label: "Discovery", value: `${overview.discovery.auto ? "auto" : "manual"} · ${overview.discovery.found} found · ${overview.discovery.added} added` },
+        { label: "API version", value: version || "unavailable" },
+        { label: "Stats history", value: details.historyError ? "unavailable" : details.history.length ? count(details.history.length, "sample") : "none yet" },
+        {
+          label: "System disk",
+          value:
+            known(selfLoad?.disk_total) && selfLoad!.disk_total! > 0
+              ? `${size(selfLoad!.disk_free ?? 0)} free of ${size(selfLoad!.disk_total!)}`
+              : "not reported",
+        },
+        {
+          label: "Traffic since start",
+          value: selfLoad ? `↓ ${size(selfLoad.received ?? 0)} · ↑ ${size(selfLoad.sent ?? 0)}` : "–",
+        },
+        { label: "Memory held", value: selfLoad && known(selfLoad.mem_used) ? size(selfLoad.mem_used!) : "–" },
+      ]
+    : [];
+
+  const cpu = cpuHeadline(latest, known(selfLoad?.cpu) ? selfLoad!.cpu! : null, known(selfLoad?.own) ? selfLoad!.own! : null, samples.length > 0);
+  const netIn = latest?.netIn ?? null;
+  const netOut = latest?.netOut ?? null;
+  const netKnown = netIn !== null || netOut !== null;
+  const diskRead = latest?.diskRead ?? null;
+  const diskWrite = latest?.diskWrite ?? null;
+  const diskKnown = diskRead !== null || diskWrite !== null;
+  const waitingText = samples.length ? "Not measured yet" : "Waiting for samples";
 
   return (
-    <>
-      <Card style={{ marginBottom: 16 }} styles={{ body: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 } }}>
-        <Typography.Title level={4} style={{ margin: 0 }}>
-          System
-        </Typography.Title>
-        <Tag color="blue">{status.node}</Tag>
-        <Tag>pool v{status.pool_version}</Tag>
-        {health ? (
-          <Tag color={health.status === "ok" ? "success" : "error"}>health: {health.status}</Tag>
-        ) : (
-          <Tag>health: unknown</Tag>
-        )}
-        <Typography.Text type="secondary">{updatedAt ? `Updated ${clock(updatedAt.getTime() / 1000)}` : "Waiting for the first update"}</Typography.Text>
-        <Space wrap style={{ marginLeft: "auto" }}>
-          <Switch checkedChildren="Live" unCheckedChildren="Paused" checked={live} onChange={setLive} aria-label="Refresh every 5 seconds" />
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={reload} aria-label="Refresh now" />
-          <Button href="/metrics" target="_blank" rel="noreferrer">
-            Prometheus
-          </Button>
-        </Space>
-      </Card>
+    <div className="sys-page" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div id="system-overview" className="sys-section">
+        <Card className="sys-hero-card" styles={{ body: { padding: "18px 20px" } }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              System
+            </Typography.Title>
+            <Tag color="blue">{status.node}</Tag>
+            <Tag>pool v{status.pool_version}</Tag>
+            {health ? (
+              <Tag color={health.status === "ok" ? "success" : "error"}>health: {health.status}</Tag>
+            ) : (
+              <Tag>health: unknown</Tag>
+            )}
+            {version && <Tag color="geekblue">{version.startsWith("v") ? version : `v${version}`}</Tag>}
+            {known(uptimeSeconds) && (
+              <Tag icon={<ClockCircleOutlined />}>up {formatDuration(uptimeSeconds)}</Tag>
+            )}
+            {meshOn ? (
+              <Tag color="processing">mesh · {count(members.length, "device")}</Tag>
+            ) : (
+              <Tag>standalone</Tag>
+            )}
+            {meshOn && leaderId && <Tag color="gold">leader: {leaderId}</Tag>}
+            {meshOn && selfDraining && <Tag color="warning">draining</Tag>}
+            <Typography.Text type="secondary" className="sys-updated">
+              {updatedAt ? `Updated ${clock(updatedAt.getTime() / 1000)}` : "Waiting for the first update"}
+            </Typography.Text>
+            <Space wrap style={{ marginLeft: "auto" }}>
+              <Switch
+                checkedChildren="Live"
+                unCheckedChildren="Paused"
+                checked={live}
+                onChange={setLive}
+                aria-label="Refresh every 5 seconds"
+              />
+              <Button icon={<ReloadOutlined />} loading={busy} onClick={reloadAll} aria-label="Refresh now" />
+              <Button href="/metrics" target="_blank" rel="noreferrer">
+                Prometheus
+              </Button>
+            </Space>
+          </div>
+        </Card>
+      </div>
 
-      {error && <Alert type="error" showIcon message="The last refresh failed" description={error} style={{ marginBottom: 16 }} />}
+      {error && <Alert type="error" showIcon message="The last refresh failed" description={error} />}
+      {overviewError && (
+        <Alert type="warning" showIcon message="The node overview cannot be read" description={overviewError} />
+      )}
+
+      <nav className="sys-nav" aria-label="System sections" style={{ background: token.colorBgLayout }}>
+        <Segmented
+          value={activeView}
+          onChange={(value) => setView(value as SystemView)}
+          options={views.map((v) => ({
+            value: v.key,
+            label: (
+              <span className="sys-seg-label">
+                {v.icon} {v.label}
+              </span>
+            ),
+          }))}
+        />
+      </nav>
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} md={12} xl={6}>
-          <Card size="small" title="Memory" extra={mem.pressure ? <Tag color="warning">pressure</Tag> : null}>
-            <Statistic title="Used" value={size(mem.used)} suffix={`of ${size(mem.budget)}`} />
-            <Progress
-              percent={Number(memPercent.toFixed(1))}
-              status={memBad ? "exception" : "normal"}
-              strokeColor={memBad ? token.colorError : token.colorSuccess}
-              aria-label="Memory used of its budget"
+        <Col xs={24} sm={12} xl={6} className="sys-col-stretch">
+          <Card
+            size="small"
+            title="Memory"
+            style={{ height: "100%" }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            extra={
+              <Space size={4}>
+                {mem.pressure && <Tag color="warning">pressure</Tag>}
+                <Tag>{mem.source || "unknown"}</Tag>
+              </Space>
+            }
+          >
+            <div>
+              <Typography.Text type="secondary" className="sys-label">
+                Used of budget
+              </Typography.Text>
+              <div className="sys-big">
+                {size(mem.used)} <small>of {size(mem.budget)}</small>
+              </div>
+            </div>
+            <div className="sys-progress-row">
+              <Progress
+                percent={Number(memPercent.toFixed(1))}
+                status={memHigh ? "exception" : "normal"}
+                strokeColor={memHigh ? token.colorError : token.colorSuccess}
+                showInfo={false}
+                aria-label="Memory used of its budget"
+              />
+              <span className="sys-pct" style={{ color: memHigh ? token.colorError : token.colorTextSecondary }}>
+                {memPercent.toFixed(1)}%
+              </span>
+            </div>
+            <Facts
+              items={[
+                { label: "Limits", value: `${size(mem.min)} – ${size(mem.max)}`, wide: true },
+                {
+                  label: "System memory",
+                  value: mem.system_total > 0 ? `${size(mem.system_available)} free of ${size(mem.system_total)}` : "not reported",
+                  wide: true,
+                },
+                {
+                  label: "Go heap",
+                  value: `${size(mem.go_heap_in_use)}${mem.go_memory_limit > 0 ? ` of ${size(mem.go_memory_limit)}` : ""}`,
+                  wide: true,
+                },
+                { label: "Pressure", value: mem.pressure ? "short of memory" : "none", wide: true },
+              ]}
             />
-            <Typography.Text type="secondary">
-              {size(mem.min)} min · {size(mem.max)} max · {mem.source}
-            </Typography.Text>
+            <div className="sys-trend">
+              <div className="sys-trend-label" style={{ color: token.colorTextSecondary }}>
+                <span>Usage over time</span>
+                <span>{latest ? `${latest.memPercent.toFixed(1)}%` : "–"}</span>
+              </div>
+              <Sparkline
+                series={[{ name: "Memory", values: samples.map((s) => s.memPercent) }]}
+                height={40}
+                ariaLabel="Memory usage trend"
+                emptyText="Waiting for samples"
+              />
+            </div>
           </Card>
         </Col>
 
-        <Col xs={24} md={12} xl={6}>
-          <Card size="small" title="Upload">
-            <Descriptions
-              size="small"
-              column={2}
+        <Col xs={24} sm={12} xl={6} className="sys-col-stretch">
+          <Card
+            size="small"
+            title="Upload"
+            style={{ height: "100%" }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            extra={
+              up.failures > 0 ? (
+                <Tag color="error">{count(up.failures, "failure")}</Tag>
+              ) : up.sink ? (
+                <Tag>{up.sink}</Tag>
+              ) : undefined
+            }
+          >
+            <div>
+              <Typography.Text type="secondary" className="sys-label">
+                Current rate
+              </Typography.Text>
+              <div className="sys-big">
+                {known(selfLoad?.upload) ? rate(selfLoad!.upload!) : "–"} <small>to storage</small>
+              </div>
+            </div>
+            <Facts
               items={[
-                { key: "sink", label: "Sink", children: up.sink || "none", span: 2 },
-                { key: "queued", label: "Queued", children: up.queued },
-                { key: "flight", label: "In flight", children: up.in_flight },
-                { key: "uploaded", label: "Uploaded", children: up.uploaded },
-                { key: "bytes", label: "Bytes", children: size(up.bytes) },
-                { key: "failures", label: "Failures", children: up.failures },
-                { key: "last", label: "Last", children: when(up.last_upload) },
+                { label: "Sink", value: up.sink || "none", wide: true },
+                { label: "Queued", value: up.queued },
+                { label: "In flight", value: up.in_flight },
+                { label: "Uploaded", value: up.uploaded },
+                { label: "Bytes", value: size(up.bytes) },
+                { label: "Failures", value: up.failures, wide: true },
+                { label: "Last upload", value: formatWhen(up.last_upload), wide: true },
               ]}
             />
             {(up.failures > 0 || up.last_error) && (
               <Alert
                 type="warning"
                 showIcon
-                style={{ marginTop: 8 }}
                 message="Uploads are failing"
                 description={up.last_error || `${count(up.failures, "upload")} failed`}
               />
             )}
+            <div className="sys-trend">
+              <div className="sys-trend-label" style={{ color: token.colorTextSecondary }}>
+                <span>Upload rate</span>
+                <span>{latest && latest.uploadRate !== null ? rate(latest.uploadRate) : "–"}</span>
+              </div>
+              <Sparkline
+                series={[{ name: "Upload", values: samples.map((s) => s.uploadRate) }]}
+                height={40}
+                ariaLabel="Upload rate trend"
+                emptyText="Waiting for samples"
+              />
+            </div>
           </Card>
         </Col>
 
-        <Col xs={24} md={12} xl={6}>
+        <Col xs={24} sm={12} xl={6} className="sys-col-stretch">
           <Card
             size="small"
             title="Archive"
+            style={{ height: "100%" }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10 } }}
             extra={
               <Space size={4}>
                 <Tag color={arc.supported ? "success" : "default"}>{arc.supported ? "supported" : "off"}</Tag>
@@ -177,66 +416,262 @@ export default function System() {
               </Space>
             }
           >
-            <Descriptions
-              size="small"
-              column={2}
-              items={[
-                { key: "recordings", label: "Recordings", children: arc.recordings },
-                { key: "bytes", label: "Bytes", children: size(arc.bytes) },
-              ]}
-            />
+            <div>
+              <Typography.Text type="secondary" className="sys-label">
+                Stored
+              </Typography.Text>
+              <div className="sys-big">
+                {arc.supported ? size(arc.bytes) : "Not supported"}
+                {arc.supported && <small>· {count(arc.recordings, "recording")}</small>}
+              </div>
+            </div>
             {arc.quota_total ? (
-              <>
+              <div>
                 <Progress
                   percent={Number(quotaPercent.toFixed(1))}
                   status={quotaPercent > 90 ? "exception" : "normal"}
                   strokeColor={quotaPercent > 90 ? token.colorError : undefined}
                   aria-label="Archive quota used"
                 />
-                <Typography.Text type="secondary">
-                  {size(arc.quota_used ?? 0)} of {size(arc.quota_total)}
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {size(arc.quota_used ?? 0)} of {size(arc.quota_total)} quota used
                 </Typography.Text>
-              </>
-            ) : null}
-            {arc.last_error && <Alert type="warning" showIcon style={{ marginTop: 8 }} message="The archive reports an error" description={arc.last_error} />}
+              </div>
+            ) : (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {arc.supported ? "No quota reported by this storage." : "Recording listing is not supported by this storage."}
+              </Typography.Text>
+            )}
+            <Facts
+              items={[
+                { label: "Recordings", value: arc.recordings },
+                { label: "Bytes", value: size(arc.bytes) },
+                { label: "Oldest recording", value: archivedOldest ? formatWhen(archivedOldest) : "–", wide: true },
+                { label: "Latest upload", value: formatWhen(lastUpload), wide: true },
+              ]}
+            />
+            {arc.last_error && <Alert type="warning" showIcon message="The archive reports an error" description={arc.last_error} />}
           </Card>
         </Col>
 
-        <Col xs={24} md={12} xl={6}>
-          <Card size="small" title="Buffer">
-            <Descriptions
-              size="small"
-              column={2}
+        <Col xs={24} sm={12} xl={6} className="sys-col-stretch">
+          <Card
+            size="small"
+            title="Buffer"
+            style={{ height: "100%" }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            extra={<Tag>{count(segments, "segment")}</Tag>}
+          >
+            <div>
+              <Typography.Text type="secondary" className="sys-label">
+                Video in memory
+              </Typography.Text>
+              <div className="sys-big">
+                {size(status.buffer.used)} <small>in the buffer</small>
+              </div>
+            </div>
+            <Facts
               items={[
-                { key: "segments", label: "Segments", children: count(segments, "segment") },
-                { key: "bytes", label: "In memory", children: size(status.buffer.used) },
-                { key: "pending", label: "To upload", children: `${size(pendingBytes)} (${count(pendingSegments, "segment")})`, span: 2 },
+                { label: "Segments", value: count(segments, "segment"), wide: true },
+                { label: "Waiting to upload", value: `${size(pendingBytes)} · ${count(pendingSegments, "segment")}`, wide: true },
+                { label: "From hot window", value: count(status.buffer.evicted_from_hot_window, "segment"), wide: true },
+                { label: "Before upload", value: count(status.buffer.evicted_before_upload, "segment"), wide: true },
               ]}
             />
-            <Typography.Text type="secondary">
-              Evicted: {count(status.buffer.evicted_from_hot_window, "segment")} from the hot window, {count(status.buffer.evicted_before_upload, "segment")} before upload
-            </Typography.Text>
+            <div className="sys-trend">
+              <div className="sys-trend-label" style={{ color: token.colorTextSecondary }}>
+                <span>Buffer use</span>
+                <span>{latest ? size(latest.bufferUsed) : "–"}</span>
+              </div>
+              <Sparkline
+                series={[{ name: "Buffer", values: samples.map((s) => s.bufferUsed), color: token.colorWarning }]}
+                height={40}
+                ariaLabel="Buffer usage trend"
+                emptyText="Waiting for samples"
+              />
+            </div>
           </Card>
         </Col>
       </Row>
 
-      <Card size="small" title="Cameras" style={{ marginTop: 16 }}>
-        <Table rowKey="name" size="small" columns={cameraColumns} dataSource={status.cameras} pagination={false} scroll={{ x: 640 }} />
+      <Card
+        size="small"
+        title="Resource history"
+        extra={
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {samples.length ? `${count(samples.length, "sample")} · polled while live` : "waiting for samples"}
+          </Typography.Text>
+        }
+      >
+        <div className="sys-charts">
+          <ChartTile
+            label="Memory used"
+            value={`${(latest?.memPercent ?? memPercent).toFixed(1)}%`}
+            sub={`of ${size(mem.budget)} budget`}
+            series={[{ name: "Memory %", values: samples.map((s) => s.memPercent) }]}
+            emptyText="Waiting for samples"
+          />
+          <ChartTile
+            label="CPU"
+            value={cpu.value}
+            sub={`${cpu.sub}${selfLoad?.cores ? ` · ${selfLoad.cores} cores` : ""}`}
+            series={[
+              { name: "Aerie", values: samples.map((s) => s.own) },
+              { name: "Machine", values: samples.map((s) => s.cpu), color: token.colorInfo },
+            ]}
+            emptyText={waitingText}
+          />
+          <ChartTile
+            label="Upload rate"
+            value={rangeLine(latest?.uploadRate, known(selfLoad?.upload) ? selfLoad!.upload! : null, rate)}
+            sub="to storage, average over 30 s"
+            series={[{ name: "Upload", values: samples.map((s) => s.uploadRate) }]}
+            emptyText="Waiting for samples"
+          />
+          <ChartTile
+            label="Camera FPS"
+            value={currentFps !== null && currentFps !== undefined ? `${currentFps.toFixed(1)} fps` : "–"}
+            sub={status.cameras.length ? `${count(status.cameras.length, "camera")} in the pool` : "no cameras in the pool"}
+            series={[{ name: "FPS", values: samples.map((s) => s.fps), color: token.colorSuccess }]}
+            emptyText="Waiting for samples"
+          />
+          <ChartTile
+            label="Network"
+            value={netKnown ? `↓ ${netIn !== null ? rate(netIn) : "–"} ↑ ${netOut !== null ? rate(netOut) : "–"}` : "–"}
+            sub={netKnown ? "whole machine, in / out" : samples.length ? "not measured on this platform" : "waiting for samples"}
+            series={[
+              { name: "In", values: samples.map((s) => s.netIn), color: token.colorInfo },
+              { name: "Out", values: samples.map((s) => s.netOut), color: token.colorWarning },
+            ]}
+            emptyText={waitingText}
+          />
+          <ChartTile
+            label="Disk I/O"
+            value={diskKnown ? `R ${diskRead !== null ? rate(diskRead) : "–"} · W ${diskWrite !== null ? rate(diskWrite) : "–"}` : "–"}
+            sub={diskKnown ? "whole machine, read / write" : samples.length ? "not measured on this platform" : "waiting for samples"}
+            series={[
+              { name: "Read", values: samples.map((s) => s.diskRead), color: token.colorWarning },
+              { name: "Write", values: samples.map((s) => s.diskWrite), color: token.colorInfo },
+            ]}
+            emptyText={waitingText}
+          />
+          <ChartTile
+            label="Buffer memory"
+            value={size(latest?.bufferUsed ?? status.buffer.used)}
+            sub={`${count(segments, "segment")} held in memory`}
+            series={[{ name: "Buffer", values: samples.map((s) => s.bufferUsed), color: token.colorWarning }]}
+            emptyText="Waiting for samples"
+          />
+          <ChartTile
+            label="Pending upload"
+            value={size(latest?.pendingBytes ?? pendingBytes)}
+            sub={`${count(pendingSegments, "segment")} waiting to upload`}
+            series={[{ name: "Pending", values: samples.map((s) => s.pendingBytes), color: token.colorInfo }]}
+            emptyText="Waiting for samples"
+          />
+        </div>
       </Card>
 
+      <Row gutter={[16, 16]}>
+        <Col xs={24} xl={12} className="sys-col-stretch">
+          <Card
+            size="small"
+            title="This node"
+            style={{ height: "100%" }}
+            extra={
+              <Space size={4} wrap>
+                {meshOn ? <Tag color="processing">in mesh</Tag> : <Tag>standalone</Tag>}
+                {meshOn && self?.leader && <Tag color="gold">leader</Tag>}
+                {meshOn && selfDraining && <Tag color="warning">draining</Tag>}
+              </Space>
+            }
+          >
+            {overview ? (
+              <Facts items={nodeFacts} />
+            ) : overviewError ? (
+              <Typography.Text type="secondary">The node overview is unavailable: {overviewError}</Typography.Text>
+            ) : (
+              <Typography.Text type="secondary">Waiting for the node overview…</Typography.Text>
+            )}
+          </Card>
+        </Col>
+        <Col xs={24} xl={12} className="sys-col-stretch">
+          <Card
+            size="small"
+            title="Pipeline"
+            style={{ height: "100%" }}
+            extra={
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {details.stats?.service?.version ? `API ${details.stats.service.version}` : ""}
+              </Typography.Text>
+            }
+          >
+            <Space direction="vertical" size={12} style={{ width: "100%" }}>
+              <Facts
+                items={[
+                  { label: "Recording here", value: `${streamingHere} of ${status.cameras.length} cameras` },
+                  { label: "In memory", value: `${size(status.buffer.used)} · ${count(segments, "segment")}` },
+                  { label: "Waiting to upload", value: `${size(pendingBytes)} · ${count(pendingSegments, "segment")}` },
+                  { label: "Upload queue", value: `${up.queued} queued · ${up.in_flight} in flight` },
+                  { label: "Archived", value: `${count(arc.recordings, "recording")} · ${size(arc.bytes)}` },
+                  { label: "Recording days", value: count(details.recordingDays.length, "day") },
+                ]}
+              />
+              <div>
+                <div className="sys-trend-label" style={{ color: token.colorTextSecondary }}>
+                  <span>Frames per second from server history</span>
+                  <span>
+                    {fpsHistory.camera.length ? `${fpsHistory.camera[fpsHistory.camera.length - 1].toFixed(1)} fps` : "–"}
+                  </span>
+                </div>
+                {details.historyError && details.history.length === 0 ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    Server stats history is unavailable: {details.historyError}
+                  </Typography.Text>
+                ) : details.history.length === 0 ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    No server history samples yet. The node records one about every 15 seconds while the extended API is on.
+                  </Typography.Text>
+                ) : (
+                  <Sparkline
+                    series={[
+                      { name: "Camera fps", values: fpsHistory.camera, color: token.colorSuccess },
+                      { name: "Motion fps", values: fpsHistory.detect, color: token.colorInfo },
+                    ]}
+                    height={52}
+                    ariaLabel="Server stats history: camera and motion frames per second"
+                  />
+                )}
+              </div>
+            </Space>
+          </Card>
+        </Col>
+      </Row>
+
+      <div id="system-cameras" className="sys-section">
+        <CamerasPanel
+          cameras={status.cameras}
+          overview={overview}
+          archive={arc.cameras}
+          storage={details.storageByCamera}
+          expanded={camera}
+          onToggle={toggleCamera}
+        />
+      </div>
+
       {status.mesh && (
-        <Card
-          size="small"
-          title="Mesh"
-          extra={<Typography.Text type="secondary">{count(status.mesh.members.length, "member")}</Typography.Text>}
-          style={{ marginTop: 16 }}
-        >
-          <Table rowKey="id" size="small" columns={meshColumns} dataSource={status.mesh.members} pagination={false} scroll={{ x: 720 }} />
-          <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>
-            Heartbeats: {status.mesh.stats.sent} sent · {status.mesh.stats.received} received · {status.mesh.stats.rejected} rejected
-          </Typography.Text>
-        </Card>
+        <div id="system-mesh" className="sys-section">
+          <MeshPanel mesh={status.mesh} overview={overview} />
+        </div>
       )}
-    </>
+
+      <div id="system-storage" className="sys-section">
+        <StoragePanel status={status} overview={overview} details={details} />
+      </div>
+
+      <div id="system-logs" className="sys-section">
+        <LogsPanel overview={overview} overviewError={overviewError} details={details} />
+      </div>
+    </div>
   );
 }
