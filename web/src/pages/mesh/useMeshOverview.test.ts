@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { makeOverview, labNode } from "./fixtures";
 import { useMeshOverview } from "./useMeshOverview";
 import type { Overview } from "./types";
@@ -10,6 +10,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -52,6 +53,48 @@ describe("useMeshOverview", () => {
 
     // The last fetch failed? No: all polls succeeded and the interval keeps running.
     expect(calls).toBeGreaterThan(60);
+  });
+
+  it("does not poll or add samples while the document is hidden and resumes at once when visible", async () => {
+    let isHidden = true;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => isHidden });
+    try {
+      let calls = 0;
+      stubFetch(() => {
+        calls += 1;
+        return jsonResponse(makeOverview());
+      });
+      const { result } = renderHook(() => useMeshOverview(2000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(calls).toBe(0);
+      expect(result.current.tracking.history.size).toBe(0);
+      expect(result.current.loading).toBe(true);
+
+      isHidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(calls).toBe(1);
+      expect(result.current.overview?.nodes).toHaveLength(2);
+      expect(result.current.tracking.history.get("lab")).toHaveLength(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(calls).toBe(2);
+      expect(result.current.tracking.history.get("lab")).toHaveLength(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(calls).toBe(3);
+      expect(result.current.tracking.history.get("lab")).toHaveLength(3);
+    } finally {
+      Reflect.deleteProperty(document, "hidden");
+    }
   });
 
   it("exposes an error while keeping the last overview", async () => {

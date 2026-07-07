@@ -20,14 +20,11 @@ export const chartX = (at: number, t0: number, t1 = t0 + CHART_WINDOW_MS) =>
 
 export const chartY = (v: number, top: number) => CHART_H - 3 - (v / top) * (CHART_H - 6);
 
-// chartWindow picks the time span a chart covers: the samples collected so
-// far (up to five minutes), so a freshly opened page shows a readable line
-// straight away instead of a sliver at the right edge.
-export function chartWindow(points: Sample[], now: number): { t0: number; t1: number } {
-  const t1 = now;
-  const oldest = points.length ? Math.min(...points.map((p) => p.at)) : now;
-  const t0 = Math.max(now - CHART_WINDOW_MS, Math.min(oldest, now));
-  return { t0: t0 < now ? t0 : now - CHART_WINDOW_MS, t1 };
+// chartWindow is the fixed five-minute span ending now, like the static
+// chart: early samples sit in the right-hand part of the plot rather than
+// being stretched across the whole width.
+export function chartWindow(_points: Sample[], now: number): { t0: number; t1: number } {
+  return { t0: now - CHART_WINDOW_MS, t1: now };
 }
 
 // seriesPath draws the points that have a value for the series, using each

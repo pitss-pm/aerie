@@ -87,6 +87,42 @@ describe("usePolling", () => {
     expect(result.current.data).toBe(2);
   });
 
+  it("pauses polling while the document is hidden and refetches on visibilitychange", async () => {
+    let isHidden = true;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => isHidden });
+    try {
+      const load = vi.fn().mockResolvedValue(1);
+      const { result } = renderHook(() => usePolling(load, 1000));
+      expect(load).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(load).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(true);
+
+      isHidden = false;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(load).toHaveBeenCalledTimes(1);
+      await act(async () => {});
+      expect(result.current.data).toBe(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(load).toHaveBeenCalledTimes(3);
+
+      isHidden = true;
+      await act(async () => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally {
+      Reflect.deleteProperty(document, "hidden");
+    }
+  });
+
   it("ignores a load that settles after unmount", async () => {
     const first = deferred<number>();
     const second = deferred<number>();
