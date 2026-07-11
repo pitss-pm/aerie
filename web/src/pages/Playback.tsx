@@ -62,6 +62,7 @@ import PlaybackHours from "../components/PlaybackHours";
 import PlaybackPlayer from "../components/PlaybackPlayer";
 import type { PlaybackPlayerHandle } from "../components/PlaybackPlayer";
 import PlaybackTimeline from "../components/PlaybackTimeline";
+import type { TimelineEvent } from "../lib/timeline";
 
 type RangePickerValue = [Dayjs | null, Dayjs | null] | null;
 
@@ -458,6 +459,25 @@ export default function Playback() {
     setCursor(t);
   };
 
+  // Clicking an event span on the timeline plays that event's range: from its
+  // start to its end when known, or to the end of the recording when ongoing.
+  const playTimelineEvent = (event: TimelineEvent) => {
+    setNotice(undefined);
+    const rec = recList ? recordingAt(recList, event.start_time) : undefined;
+    if (!rec) {
+      onTimelineSeek(event.start_time);
+      return;
+    }
+    const recEnd = recordingEnd(rec);
+    const start = event.start_time;
+    const rawEnd = event.end_time != null ? Math.min(recEnd, Math.max(event.end_time, start + 1)) : recEnd;
+    const end = rawEnd > start ? rawEnd : recEnd;
+    setSelected(rec.id);
+    setCursor(start);
+    setRange({ from: start, to: end });
+    setClip(clampSpan({ from: start, to: Math.min(end, start + 25 * 3600) }));
+  };
+
   const pickHour = (hour: number) => {
     const r = hourRange(dayStr, hour);
     const info = hours.find((h) => h.hour === String(hour).padStart(2, "0"));
@@ -607,6 +627,9 @@ export default function Playback() {
                 onMoveCursor={onTimelineMoveCursor}
                 onSelectRange={selectRange}
                 onClearSelection={clearSelection}
+                onEventActivate={playTimelineEvent}
+                loading={recordings.loading}
+                emptyMessage="No motion or events on this day."
               />
               {notice && (
                 <Alert
