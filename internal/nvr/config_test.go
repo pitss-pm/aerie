@@ -90,6 +90,29 @@ cameras:
 	}
 }
 
+func TestCameraGroups(t *testing.T) {
+	c, err := Parse([]byte(`
+cameras:
+  front:
+    ffmpeg: {inputs: [{path: "rtsp://192.0.2.1/a", roles: [record]}]}
+  back:
+    ffmpeg: {inputs: [{path: "rtsp://192.0.2.2/a", roles: [record]}]}
+camera_groups:
+  outside:
+    cameras: [front, back]
+    order: 1
+  empty:
+    cameras: []
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.CameraGroups()
+	if len(got) != 1 || strings.Join(got["outside"], ",") != "front,back" {
+		t.Fatalf("camera groups %+v", got)
+	}
+}
+
 func TestPool(t *testing.T) {
 	p := load(t).Pool()
 	if len(p) != 2 || *p["back"].Enabled || !*p["front"].Upload || p["back"].URL != "rtsp://192.0.2.2/a" {

@@ -6,6 +6,7 @@ package event
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,12 +63,20 @@ type Message struct {
 
 // Filter chooses events from the store. Zero fields keep everything.
 type Filter struct {
-	Cameras []string
-	Labels  []string
-	Zones   []string
-	After   float64 // start time, seconds
-	Before  float64
-	Limit   int
+	Cameras     []string
+	Labels      []string
+	Zones       []string
+	SubLabels   []string
+	After       float64 // start time, seconds
+	Before      float64
+	MinScore    *float64 // top score, 0..1
+	MaxScore    *float64
+	HasClip     *bool
+	HasSnapshot *bool
+	SortField   string // time (default), score, camera, label
+	SortOrder   string // desc (default for time/score), asc (default for camera/label)
+	Offset      int
+	Limit       int
 }
 
 func (f Filter) keep(e Event) bool {
@@ -81,10 +90,74 @@ func (f Filter) keep(e Event) bool {
 			return false
 		}
 	}
+	if len(f.SubLabels) > 0 {
+		if e.SubLabel == nil || !slices.Contains(f.SubLabels, *e.SubLabel) {
+			return false
+		}
+	}
 	if f.After > 0 && e.StartTime < f.After || f.Before > 0 && e.StartTime > f.Before {
 		return false
 	}
+	if f.MinScore != nil && e.TopScore < *f.MinScore {
+		return false
+	}
+	if f.MaxScore != nil && e.TopScore > *f.MaxScore {
+		return false
+	}
+	if f.HasClip != nil && e.HasClip != *f.HasClip {
+		return false
+	}
+	if f.HasSnapshot != nil && e.HasSnapshot != *f.HasSnapshot {
+		return false
+	}
 	return true
+}
+
+// compareEvents orders two events for a sort field and order. Ties go to the
+// newer event, then the id, so a page boundary is stable between queries.
+func compareEvents(a, b Event, field, order string) int {
+	dir := 1
+	if order != "asc" {
+		dir = -1
+	}
+	var primary int
+	switch field {
+	case "score":
+		primary = cmpFloat(a.TopScore, b.TopScore)
+	case "camera":
+		primary = strings.Compare(strings.ToLower(a.Camera), strings.ToLower(b.Camera))
+	case "label":
+		primary = strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
+		if primary == 0 {
+			primary = strings.Compare(strings.ToLower(subLabel(a)), strings.ToLower(subLabel(b)))
+		}
+	default:
+		primary = cmpFloat(a.StartTime, b.StartTime)
+	}
+	if primary != 0 {
+		return primary * dir
+	}
+	if c := cmpFloat(b.StartTime, a.StartTime); c != 0 {
+		return c
+	}
+	return strings.Compare(a.ID, b.ID)
+}
+
+func cmpFloat(a, b float64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+func subLabel(e Event) string {
+	if e.SubLabel == nil {
+		return ""
+	}
+	return *e.SubLabel
 }
 
 // Store keeps the events of a node. It is safe for concurrent use.
@@ -204,6 +277,23 @@ func (s *Store) SetPicture(id string, thumbnail, snapshot []byte) {
 	}
 }
 
+// SetSubLabel labels an event with a sub-label, as an attribute recognizer
+// would. An empty label clears it.
+func (s *Store) SetSubLabel(id, label string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.events[id]
+	if e == nil {
+		return false
+	}
+	if label == "" {
+		e.SubLabel = nil
+	} else {
+		e.SubLabel = &label
+	}
+	return true
+}
+
 // SetClip says whether the recordings hold the event, and where.
 func (s *Store) SetClip(id string, has bool, start, end time.Time) {
 	s.mu.Lock()
@@ -224,20 +314,50 @@ func (s *Store) Get(id string) (Event, bool) {
 	return *e, true
 }
 
-// List returns the events that pass the filter, newest first.
+// List returns the events that pass the filter, newest first unless the
+// filter sorts them another way.
 func (s *Store) List(f Filter) []Event {
+	list, _ := s.ListPage(f)
+	return list
+}
+
+// ListPage returns one page of the events that pass the filter and how many
+// events match in all, before offset and limit.
+func (s *Store) ListPage(f Filter) ([]Event, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := []Event{}
+	all := make([]Event, 0, len(s.order))
 	for i := len(s.order) - 1; i >= 0; i-- {
 		if e := s.events[s.order[i]]; e != nil && f.keep(*e) {
-			out = append(out, *e)
-			if f.Limit > 0 && len(out) == f.Limit {
-				break
-			}
+			all = append(all, *e)
 		}
 	}
-	return out
+	total := len(all)
+	field := f.SortField
+	switch field {
+	case "time", "score", "camera", "label":
+	default:
+		field = "time"
+	}
+	order := f.SortOrder
+	if order != "asc" && order != "desc" {
+		if field == "camera" || field == "label" {
+			order = "asc"
+		} else {
+			order = "desc"
+		}
+	}
+	slices.SortStableFunc(all, func(a, b Event) int { return compareEvents(a, b, field, order) })
+	if f.Offset > 0 {
+		if f.Offset >= len(all) {
+			return []Event{}, total
+		}
+		all = all[f.Offset:]
+	}
+	if f.Limit > 0 && len(all) > f.Limit {
+		all = all[:f.Limit]
+	}
+	return all, total
 }
 
 // Delete removes an event, keeping its recordings.
