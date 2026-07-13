@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import EventCardList from "./EventCardList";
 import { emptyFilters } from "./filters";
@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe("EventCardList", () => {
-  it("shows event cards with details and actions", async () => {
+  it("shows event cards with details, actions and a delete confirmation", async () => {
     const onOpen = vi.fn();
     const onDelete = vi.fn();
     const user = userEvent.setup();
@@ -76,10 +76,17 @@ describe("EventCardList", () => {
     expect(screen.getByText("porch")).toBeInTheDocument();
     expect(screen.getByText("ended")).toBeInTheDocument();
     expect(screen.getByText("going")).toBeInTheDocument();
+    expect(screen.getAllByText(/just now|ago|2023/).length).toBeGreaterThan(0);
+
+    const cards = document.querySelectorAll("[data-event-id]");
+    expect(cards[0]).toHaveAttribute("data-event-id", "ev-1");
+    expect(cards[0]).toHaveAttribute("tabindex", "0");
 
     const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
     await user.click(deleteButtons[0]);
-    expect(onDelete).toHaveBeenCalledWith(person);
+    expect(onDelete).not.toHaveBeenCalled();
+    await user.click(within(document.querySelector(".ant-popconfirm") as HTMLElement).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(person));
 
     const viewButtons = screen.getAllByRole("button", { name: "View" });
     await user.click(viewButtons[1]);

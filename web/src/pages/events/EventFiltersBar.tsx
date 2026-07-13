@@ -1,21 +1,43 @@
-// The Events filters: camera, label, zone, sub-label, minimum score, a
-// date/time range with quick presets, and removable chips for what is active.
+// The Events filters: camera (and camera groups), label, zone, sub-label,
+// score range, clip/snapshot existence, a date/time range with quick presets,
+// the activity calendar with day navigation, and removable chips for what is
+// active.
 
 import type { ReactNode } from "react";
-import { Button, Card, Col, DatePicker, Flex, Row, Select, Tag, Typography, theme } from "antd";
-import { ClearOutlined } from "@ant-design/icons";
+import { useState } from "react";
+import {
+  Button,
+  Card,
+  Col,
+  DatePicker,
+  Flex,
+  InputNumber,
+  Popover,
+  Row,
+  Select,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+  theme,
+} from "antd";
+import { CalendarOutlined, ClearOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import {
-  MIN_SCORES,
   filterChips,
   hasActiveFilters,
+  rangeToBounds,
   type EventFilters,
   type FilterChip,
 } from "./filters";
+import { addDays, dayBoundsFor, dayOf, dayRangeLabel, timeOf, type UiConfig } from "./format";
 import type { FilterOptions } from "./useEventOptions";
+import { useEventCalendar } from "./useEventCalendar";
+import EventActivityCalendar, { selectedCalendarDay } from "./EventActivityCalendar";
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null;
+type BoolChoice = "yes" | "no" | undefined;
 
 // Field puts a visible name above one control.
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -29,22 +51,51 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function rangePresets(): { label: string; value: [Dayjs, Dayjs] }[] {
-  const now = dayjs();
+export function rangePresets(now = dayjs()): { label: string; value: [Dayjs, Dayjs] }[] {
+  const today = now.startOf("day");
   const yesterday = now.subtract(1, "day");
   return [
     { label: "Last hour", value: [now.subtract(1, "hour"), now] },
     { label: "Last 6 hours", value: [now.subtract(6, "hour"), now] },
     { label: "Last 24 hours", value: [now.subtract(24, "hour"), now] },
     { label: "Last 7 days", value: [now.subtract(7, "day"), now] },
-    { label: "Today", value: [now.startOf("day"), now] },
+    { label: "Today", value: [today, today.endOf("day")] },
     { label: "Yesterday", value: [yesterday.startOf("day"), yesterday.endOf("day")] },
   ];
+}
+
+const boolOptions = [
+  { value: "yes", label: "Yes" },
+  { value: "no", label: "No" },
+];
+
+function boolChoice(v: boolean | undefined): BoolChoice {
+  return v === undefined ? undefined : v ? "yes" : "no";
+}
+
+function choiceBool(v: BoolChoice | string | null | undefined): boolean | undefined {
+  if (v === "yes") return true;
+  if (v === "no") return false;
+  return undefined;
+}
+
+function scoreInput(v: number, kind: "min" | "max"): number | undefined {
+  if (!Number.isFinite(v)) return undefined;
+  const clamped = Math.max(0, Math.min(100, v));
+  if (kind === "min") return clamped <= 0 ? undefined : clamped / 100;
+  return clamped >= 100 ? undefined : clamped / 100;
+}
+
+function withSelected(options: string[], selected: string[]): string[] {
+  const missing = selected.filter((v) => !options.includes(v));
+  return missing.length === 0 ? options : [...options, ...missing].sort((a, b) => a.localeCompare(b));
 }
 
 export default function EventFiltersBar({
   filters,
   options,
+  ui = {},
+  now,
   onPatch,
   onClear,
   onRemoveChip,
@@ -52,14 +103,23 @@ export default function EventFiltersBar({
 }: {
   filters: EventFilters;
   options: FilterOptions;
+  ui?: UiConfig;
+  now?: () => number;
   onPatch: (patch: Partial<EventFilters>) => void;
   onClear: () => void;
   onRemoveChip: (chip: FilterChip) => void;
   onNeedOptions: () => void;
 }) {
   const { token } = theme.useToken();
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const calendar = useEventCalendar(
+    calendarOpen,
+    { cameras: filters.cameras, labels: filters.labels, zones: filters.zones, groups: filters.groups },
+    ui,
+  );
   const active = hasActiveFilters(filters);
-  const chips = filterChips(filters);
+  const chips = filterChips(filters, ui);
+  const nowSec = () => (now ? now() : Math.floor(Date.now() / 1000));
   const range: RangeValue = [
     filters.after !== undefined ? dayjs.unix(filters.after) : null,
     filters.before !== undefined ? dayjs.unix(filters.before) : null,
@@ -69,21 +129,92 @@ export default function EventFiltersBar({
   };
   const listSelect = { showSearch: true, optionFilterProp: "label", allowClear: true, maxTagCount: "responsive" as const };
 
+  const cameras = withSelected(options.cameras, filters.cameras);
+  const groups = withSelected(options.groups, filters.groups);
+  const cameraOptions = (
+    groups.length > 0
+      ? [
+          {
+            label: "Camera groups",
+            options: groups.map((g) => ({ value: `group:${g}`, label: `Group: ${g}` })),
+          },
+          {
+            label: "Cameras",
+            options: cameras.map((c) => ({ value: `camera:${c}`, label: c })),
+          },
+        ]
+      : cameras.map((c) => ({ value: `camera:${c}`, label: c }))
+  ) as { label?: string; value?: string; options?: { value: string; label: string }[] }[];
+  const cameraValue = [
+    ...filters.cameras.map((c) => `camera:${c}`),
+    ...filters.groups.map((g) => `group:${g}`),
+  ];
+  const onCameraChange = (values?: string[]) => {
+    const camerasPicked: string[] = [];
+    const groupsPicked: string[] = [];
+    for (const v of values ?? []) {
+      if (v.startsWith("group:")) groupsPicked.push(v.slice("group:".length));
+      else if (v.startsWith("camera:")) camerasPicked.push(v.slice("camera:".length));
+      else camerasPicked.push(v);
+    }
+    onPatch({ cameras: camerasPicked, groups: groupsPicked });
+  };
+
+  const labels = withSelected(options.labels, filters.labels);
+  const zones = withSelected(options.zones, filters.zones);
+  const subLabels = withSelected(options.subLabels, filters.subLabels);
+
+  const dayLabel = dayRangeLabel(filters, ui);
+  const selectedDay = selectedCalendarDay(filters, ui);
+  const baseDay =
+    selectedDay ??
+    (filters.after !== undefined
+      ? dayOf(filters.after, ui)
+      : filters.before !== undefined
+        ? dayOf(filters.before, ui)
+        : dayOf(nowSec(), ui));
+  const shiftDay = (delta: number) => {
+    onPatch(dayBoundsFor(addDays(baseDay, delta), ui));
+  };
+
+  const calendarContent = (
+    <EventActivityCalendar
+      days={calendar.days}
+      selectedDay={selectedDay}
+      loading={calendar.loading}
+      error={calendar.error}
+      onSelectDay={(day) => {
+        onPatch(dayBoundsFor(day, ui));
+        setCalendarOpen(false);
+      }}
+      onLast24Hours={() => {
+        const at = nowSec();
+        onPatch({ after: at - 24 * 3600, before: at });
+        setCalendarOpen(false);
+      }}
+      onAllTime={() => {
+        onPatch({ after: undefined, before: undefined });
+        setCalendarOpen(false);
+      }}
+    />
+  );
+
   return (
     <Card size="small">
       <Row gutter={[12, 12]} align="bottom">
-        <Col xs={12} sm={12} md={8} lg={4} xl={3}>
+        <Col xs={12} sm={12} md={8} lg={4} xl={4}>
           <Field label="Camera">
             <Select
               {...listSelect}
               mode="multiple"
               placeholder="All cameras"
               aria-label="Filter by camera"
+              popupMatchSelectWidth={false}
               style={{ width: "100%" }}
-              value={filters.cameras}
-              onChange={(v) => onPatch({ cameras: v })}
+              value={cameraValue}
+              onChange={onCameraChange}
               onOpenChange={openOptions}
-              options={options.cameras.map((c) => ({ value: c, label: c }))}
+              options={cameraOptions}
             />
           </Field>
         </Col>
@@ -98,7 +229,7 @@ export default function EventFiltersBar({
               value={filters.labels}
               onChange={(v) => onPatch({ labels: v })}
               onOpenChange={openOptions}
-              options={options.labels.map((l) => ({ value: l, label: l }))}
+              options={labels.map((l) => ({ value: l, label: l }))}
             />
           </Field>
         </Col>
@@ -114,7 +245,7 @@ export default function EventFiltersBar({
               onChange={(v) => onPatch({ zones: v })}
               onOpenChange={openOptions}
               notFoundContent="No zones seen yet"
-              options={options.zones.map((z) => ({ value: z, label: z }))}
+              options={zones.map((z) => ({ value: z, label: z }))}
             />
           </Field>
         </Col>
@@ -125,53 +256,128 @@ export default function EventFiltersBar({
               mode="multiple"
               placeholder="All sub-labels"
               aria-label="Filter by sub-label"
+              popupMatchSelectWidth={false}
               style={{ width: "100%" }}
               value={filters.subLabels}
               onChange={(v) => onPatch({ subLabels: v })}
               onOpenChange={openOptions}
               notFoundContent="No sub-labels seen yet"
-              options={options.subLabels.map((s) => ({ value: s, label: s }))}
+              options={subLabels.map((s) => ({ value: s, label: s }))}
             />
           </Field>
         </Col>
-        <Col xs={12} sm={12} md={8} lg={3} xl={3}>
+        <Col xs={12} sm={12} md={8} lg={3} xl={2}>
           <Field label="Min score">
+            <InputNumber
+              aria-label="Minimum score"
+              placeholder="Any"
+              min={0}
+              max={100}
+              step={5}
+              suffix="%"
+              style={{ width: "100%" }}
+              value={filters.minScore !== undefined ? Math.round(filters.minScore * 100) : null}
+              onChange={(v) => onPatch({ minScore: v == null ? undefined : scoreInput(Number(v), "min") })}
+            />
+          </Field>
+        </Col>
+        <Col xs={12} sm={12} md={8} lg={3} xl={2}>
+          <Field label="Max score">
+            <InputNumber
+              aria-label="Maximum score"
+              placeholder="Any"
+              min={0}
+              max={100}
+              step={5}
+              suffix="%"
+              style={{ width: "100%" }}
+              value={filters.maxScore !== undefined ? Math.round(filters.maxScore * 100) : null}
+              onChange={(v) => onPatch({ maxScore: v == null ? undefined : scoreInput(Number(v), "max") })}
+            />
+          </Field>
+        </Col>
+        <Col xs={12} sm={12} md={8} lg={3} xl={2}>
+          <Field label="Has clip">
             <Select
               allowClear
-              placeholder="Any score"
-              aria-label="Minimum score"
+              placeholder="Any"
+              aria-label="Has clip"
               style={{ width: "100%" }}
-              value={filters.minScore}
-              onChange={(v) => onPatch({ minScore: v })}
-              options={MIN_SCORES.map((s) => ({ value: s, label: `≥ ${Math.round(s * 100)}%` }))}
+              value={boolChoice(filters.hasClip)}
+              onChange={(v) => onPatch({ hasClip: choiceBool(v) })}
+              options={boolOptions}
             />
           </Field>
         </Col>
-        <Col xs={24} sm={24} md={16} lg={5} xl={6}>
+        <Col xs={12} sm={12} md={8} lg={3} xl={2}>
+          <Field label="Has snapshot">
+            <Select
+              allowClear
+              placeholder="Any"
+              aria-label="Has snapshot"
+              style={{ width: "100%" }}
+              value={boolChoice(filters.hasSnapshot)}
+              onChange={(v) => onPatch({ hasSnapshot: choiceBool(v) })}
+              options={boolOptions}
+            />
+          </Field>
+        </Col>
+        <Col xs={24} sm={24} md={16} lg={10} xl={10}>
           <Field label="Time range">
             <DatePicker.RangePicker
-              showTime={{ format: "HH:mm" }}
-              format="YYYY-MM-DD HH:mm"
-              placeholder={["From", "To"]}
+              aria-label="Time range"
+              showTime={{ format: "HH:mm", defaultValue: [dayjs().startOf("day"), dayjs().endOf("day")] }}
+              format={ui.time_format === "12hour" ? "YYYY-MM-DD hh:mm A" : "YYYY-MM-DD HH:mm"}
+              placeholder={["Start date", "End date"]}
               allowEmpty={[true, true]}
               presets={rangePresets()}
               style={{ width: "100%" }}
               value={range}
               onChange={(next) => {
-                onPatch({
-                  after: next?.[0] ? next[0].unix() : undefined,
-                  before: next?.[1] ? next[1].unix() : undefined,
-                });
+                const bounds = rangeToBounds(
+                  next?.[0] ? next[0].unix() : undefined,
+                  next?.[1] ? next[1].unix() : undefined,
+                );
+                onPatch({ after: bounds.after, before: bounds.before });
               }}
             />
           </Field>
         </Col>
-        <Col xs={24} lg={3} xl={3}>
-          <Button block icon={<ClearOutlined />} disabled={!active} onClick={onClear}>
-            Clear filters
-          </Button>
-        </Col>
       </Row>
+
+      <Flex gap={8} wrap align="center" style={{ marginTop: 10 }}>
+        <Space.Compact>
+          <Tooltip title="Previous day">
+            <Button icon={<LeftOutlined />} aria-label="Previous day" onClick={() => shiftDay(-1)} />
+          </Tooltip>
+          <Popover
+            open={calendarOpen}
+            onOpenChange={setCalendarOpen}
+            trigger="click"
+            title="Activity"
+            content={calendarContent}
+            placement="bottomLeft"
+          >
+            <Button icon={<CalendarOutlined />} aria-label={`Pick a day (${dayLabel})`}>
+              {dayLabel}
+            </Button>
+          </Popover>
+          <Tooltip title="Next day">
+            <Button icon={<RightOutlined />} aria-label="Next day" onClick={() => shiftDay(1)} />
+          </Tooltip>
+        </Space.Compact>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {filters.after !== undefined || filters.before !== undefined
+            ? `Showing ${filters.after !== undefined ? timeOf(filters.after, ui) : "…"} – ${
+                filters.before !== undefined ? timeOf(filters.before, ui) : "…"
+              }`
+            : "Showing all retained days"}
+        </Typography.Text>
+        <span style={{ flex: 1 }} />
+        <Button icon={<ClearOutlined />} disabled={!active} onClick={onClear}>
+          Clear filters
+        </Button>
+      </Flex>
 
       {chips.length > 0 && (
         <Flex

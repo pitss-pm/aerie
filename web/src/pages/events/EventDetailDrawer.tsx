@@ -1,5 +1,6 @@
-// The event detail drawer: snapshot, clip, every field of the event, download
-// links, previous/next navigation and delete with confirmation.
+// The event detail drawer: snapshot, seekable clip, every field of the event,
+// download links, copy link, open in Playback, previous/next navigation and
+// delete with a styled confirmation.
 
 import { useEffect, useState } from "react";
 import {
@@ -10,7 +11,7 @@ import {
   Empty,
   Flex,
   Image,
-  Popconfirm,
+  message,
   Skeleton,
   Space,
   Tag,
@@ -22,12 +23,15 @@ import {
   DeleteOutlined,
   DownloadOutlined,
   LeftOutlined,
+  LinkOutlined,
+  PlayCircleOutlined,
   RightOutlined,
 } from "@ant-design/icons";
-import { clock } from "../../lib/format";
-import { durationOf, lasted, percent } from "./format";
+import { dateTimeOf, durationOf, lasted, percent, playbackLink, type UiConfig } from "./format";
 import type { EventRow } from "./useEvents";
 import { useMediaQuery } from "./useMediaQuery";
+import EventClipPlayer from "./EventClipPlayer";
+import ConfirmDeleteButton from "./ConfirmDelete";
 
 // EventSnapshot is the big picture of the event, with a placeholder when the
 // node kept none or it fails to load.
@@ -67,6 +71,27 @@ function ZoneTags({ zones }: { zones: string[] }) {
   );
 }
 
+async function copyText(text: string) {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const el = document.createElement("textarea");
+  el.value = text;
+  el.setAttribute("readonly", "");
+  el.style.position = "fixed";
+  el.style.opacity = "0";
+  document.body.appendChild(el);
+  el.select();
+  let ok = false;
+  try {
+    ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+  } finally {
+    el.remove();
+  }
+  if (!ok) throw new Error("copy is not available");
+}
+
 export default function EventDetailDrawer({
   open,
   event,
@@ -75,6 +100,7 @@ export default function EventDetailDrawer({
   position,
   hasPrev,
   hasNext,
+  ui = {},
   onPrev,
   onNext,
   onClose,
@@ -90,6 +116,7 @@ export default function EventDetailDrawer({
   position?: { index: number; total: number };
   hasPrev: boolean;
   hasNext: boolean;
+  ui?: UiConfig;
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
@@ -157,6 +184,15 @@ export default function EventDetailDrawer({
 
   const duration = event ? durationOf(event) : undefined;
 
+  const copyLink = async () => {
+    try {
+      await copyText(window.location.href);
+      message.success("Link copied");
+    } catch {
+      message.error("The link could not be copied");
+    }
+  };
+
   const footer = event ? (
     <Flex justify="space-between" align="center" wrap gap={8}>
       <Space wrap size={8}>
@@ -170,21 +206,22 @@ export default function EventDetailDrawer({
             Download clip
           </Button>
         )}
+        <Button icon={<LinkOutlined />} onClick={copyLink}>
+          Copy link
+        </Button>
+        <Button icon={<PlayCircleOutlined />} href={playbackLink(event, ui)}>
+          Open in Playback
+        </Button>
       </Space>
       <Space wrap size={8}>
         <Button onClick={onClose}>Close</Button>
-        <Popconfirm
-          title="Delete this event?"
-          description="Its recordings stay."
-          okText="Delete"
-          okButtonProps={{ danger: true }}
+        <ConfirmDeleteButton
+          icon={<DeleteOutlined />}
+          loading={deleting}
           onConfirm={() => onDelete(event)}
-          disabled={deleting}
         >
-          <Button danger icon={<DeleteOutlined />} loading={deleting}>
-            Delete event
-          </Button>
-        </Popconfirm>
+          Delete event
+        </ConfirmDeleteButton>
       </Space>
     </Flex>
   ) : undefined;
@@ -234,21 +271,7 @@ export default function EventDetailDrawer({
 
           <section aria-label="Clip">
             {event.has_clip ? (
-              <video
-                key={event.id}
-                controls
-                playsInline
-                preload="metadata"
-                src={`${base}/clip.mp4`}
-                poster={event.has_snapshot ? `${base}/snapshot.jpg` : undefined}
-                style={{
-                  width: "100%",
-                  maxHeight: 320,
-                  display: "block",
-                  background: "#000",
-                  borderRadius: 12,
-                }}
-              />
+              <EventClipPlayer key={event.id} event={event} />
             ) : (
               <Alert type="info" showIcon title="No clip was kept for this event." />
             )}
@@ -284,11 +307,11 @@ export default function EventDetailDrawer({
                 label: "State",
                 children: event.end_time ? "Ended" : "Ongoing",
               },
-              { key: "started", label: "Started", children: clock(event.start_time) },
+              { key: "started", label: "Started", children: dateTimeOf(event.start_time, ui) },
               {
                 key: "ended",
                 label: "Ended",
-                children: event.end_time ? clock(event.end_time) : <Typography.Text type="secondary">Not yet</Typography.Text>,
+                children: event.end_time ? dateTimeOf(event.end_time, ui) : <Typography.Text type="secondary">Not yet</Typography.Text>,
               },
               {
                 key: "duration",

@@ -84,9 +84,19 @@ describe("EventTable", () => {
     expect(screen.getByText("1m 5s")).toBeInTheDocument();
     expect(screen.getByText("ended")).toBeInTheDocument();
     expect(screen.getByText("going")).toBeInTheDocument();
+    // Rows are keyboard focusable and identifiable for list navigation.
+    const rows = document.querySelectorAll(".ant-table-tbody tr.ant-table-row");
+    expect(rows[0]).toHaveAttribute("data-event-id", "ev-2");
+    expect(rows[0]).toHaveAttribute("tabindex", "0");
+    expect(rows[1]).toHaveAttribute("data-event-id", "ev-1");
   });
 
-  it("opens and deletes an event from its row", async () => {
+  it("formats times with the configured time format and timezone", () => {
+    renderTable({ ui: { time_format: "24hour", timezone: "UTC", date_style: "short" }, events: [person], total: 1 });
+    expect(screen.getByText(/22:13:20/)).toBeInTheDocument();
+  });
+
+  it("opens an event and asks for confirmation before deleting from its row", async () => {
     const onOpen = vi.fn();
     const onDelete = vi.fn();
     const user = userEvent.setup();
@@ -97,7 +107,11 @@ describe("EventTable", () => {
     expect(onOpen).toHaveBeenCalledWith(person);
 
     await user.click(within(row).getByRole("button", { name: "Delete" }));
-    expect(onDelete).toHaveBeenCalledWith(person);
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(await screen.findByText("Delete this event?")).toBeInTheDocument();
+    expect(screen.getByText("Its recordings stay.")).toBeInTheDocument();
+    await user.click(within(document.querySelector(".ant-popconfirm") as HTMLElement).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onDelete).toHaveBeenCalledWith(person));
 
     const thumb = screen.getByRole("button", { name: "Open car event on garage" });
     await user.click(thumb);
@@ -167,7 +181,7 @@ describe("EventTable", () => {
         onPageChange={() => {}}
       />,
     );
-    expect(document.querySelector(".ant-empty-description")).toHaveTextContent("No data");
+    expect(document.querySelector(".ant-empty-description")).toHaveTextContent("No events.");
 
     rerender(
       <EventTable

@@ -1,5 +1,5 @@
 // The desktop events table: sortable columns, thumbnails, state and actions,
-// with controlled sorting and pagination.
+// with controlled sorting and server-driven pagination.
 
 import type { ReactNode } from "react";
 import { Button, Empty, Flex, Skeleton, Space, Table, Tag, Typography, theme } from "antd";
@@ -15,10 +15,10 @@ import {
   type SortField,
   type SortOrder,
 } from "./filters";
-import { clock } from "../../lib/format";
-import { durationText, percent } from "./format";
+import { dateTimeOf, durationText, percent, type UiConfig } from "./format";
 import type { EventRow } from "./useEvents";
 import EventThumbnail from "./EventThumbnail";
+import ConfirmDeleteButton from "./ConfirmDelete";
 
 const SORT_FIELDS: SortField[] = ["time", "score", "camera", "label"];
 
@@ -27,6 +27,7 @@ export default function EventTable({
   total,
   loading,
   filters,
+  ui = {},
   deletingId,
   emptyText,
   onOpen,
@@ -38,10 +39,11 @@ export default function EventTable({
   total: number;
   loading: boolean;
   filters: EventFilters;
+  ui?: UiConfig;
   deletingId?: string;
   emptyText?: ReactNode;
   onOpen: (e: EventRow) => void;
-  onDelete: (e: EventRow) => void;
+  onDelete: (e: EventRow) => void | Promise<void>;
   onSortChange: (sort: EventSort) => void;
   onPageChange: (page: number, size: number) => void;
 }) {
@@ -60,19 +62,19 @@ export default function EventTable({
       dataIndex: "id",
       key: "picture",
       width: 148,
-      render: (_: string, e) => <EventThumbnail event={e} onOpen={() => onOpen(e)} />,
+      render: (_: string, e) => <EventThumbnail event={e} ui={ui} showMeta={false} onOpen={() => onOpen(e)} />,
     },
     {
       title: "Time",
       dataIndex: "start_time",
       key: "time",
-      width: 220,
+      width: 230,
       sorter: true,
       sortOrder: orderOf("time"),
       sortDirections: ["descend", "ascend"],
       render: (t: number, e) => (
         <Flex vertical gap={2}>
-          <span style={{ whiteSpace: "nowrap" }}>{clock(t)}</span>
+          <span style={{ whiteSpace: "nowrap" }}>{dateTimeOf(t, ui)}</span>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {durationText(e)}
           </Typography.Text>
@@ -178,15 +180,15 @@ export default function EventTable({
     {
       title: "",
       key: "actions",
-      width: 148,
+      width: 160,
       render: (_: unknown, e) => (
         <Space size={4}>
           <Button size="small" onClick={() => onOpen(e)}>
             View
           </Button>
-          <Button size="small" danger loading={deletingId === e.id} onClick={() => onDelete(e)}>
+          <ConfirmDeleteButton size="small" loading={deletingId === e.id} onConfirm={() => onDelete(e)}>
             Delete
-          </Button>
+          </ConfirmDeleteButton>
         </Space>
       ),
     },
@@ -197,7 +199,7 @@ export default function EventTable({
       <Skeleton active paragraph={{ rows: 3 }} />
     </div>
   ) : (
-    (emptyText ?? <Empty description="No data" />)
+    (emptyText ?? <Empty description="No events." />)
   );
 
   const handleChange = (
@@ -213,7 +215,7 @@ export default function EventTable({
     }
     if (sortValue(next) !== sortValue(filters.sort)) {
       onSortChange(next);
-    } else {
+    } else if (pagination.current !== current || pagination.pageSize !== filters.size) {
       onPageChange(pagination.current ?? 1, pagination.pageSize ?? filters.size);
     }
   };
@@ -225,8 +227,14 @@ export default function EventTable({
       loading={loading}
       columns={columns}
       dataSource={events}
-      scroll={{ x: 960 }}
+      scroll={{ x: 1000 }}
       locale={{ emptyText: empty }}
+      onRow={(e) => ({
+        tabIndex: 0,
+        "data-event-id": e.id,
+        "data-event-row": "true",
+        "aria-label": `${e.label} event on ${e.camera}`,
+      })}
       onChange={handleChange}
       pagination={{
         current,

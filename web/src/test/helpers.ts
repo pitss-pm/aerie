@@ -1,12 +1,22 @@
 // Shared mocks for the unit tests: fetch answers and what Ant Design needs in jsdom.
 import { vi } from "vitest";
 
-// jsonResponse is what api() expects from fetch: a status, ok and json().
-export function jsonResponse(body: unknown, status = 200, statusText = "OK"): Response {
+// jsonResponse is what api() expects from fetch: a status, ok, headers and
+// json(). Headers are read by the events pager for X-Total-Count.
+export function jsonResponse(
+  body: unknown,
+  status = 200,
+  statusText = "OK",
+  headers: Record<string, string> = {},
+): Response {
+  const map: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) map[k.toLowerCase()] = v;
+  const hs = { get: (name: string) => map[name.toLowerCase()] ?? null };
   return {
     status,
     ok: status >= 200 && status < 300,
     statusText,
+    headers: hs,
     json: async () => body,
   } as unknown as Response;
 }

@@ -1,6 +1,7 @@
 // Events: the table headers and empty state against the real container, then
-// populated workflows with deterministic API answers (filters, sorting,
-// paging, detail drawer, downloads, delete, errors, deep links and phones).
+// populated workflows with deterministic API answers: server-side filtering,
+// paging and sorting, views, hover previews, live socket updates, keyboard
+// navigation, calendar and date bounds, deep links and the detail drawer.
 import { expect, test, type Page } from "@playwright/test";
 
 test("Events shows the table headers and the empty state", async ({ page }) => {
@@ -13,7 +14,11 @@ test("Events shows the table headers and the empty state", async ({ page }) => {
 
   const placeholder = page.locator(".ant-table-placeholder");
   await expect(placeholder).toBeVisible();
-  await expect(placeholder.locator(".ant-empty-description")).toHaveText("No data");
+  await expect(placeholder).toContainText("No events have been recorded yet");
+  await expect(placeholder).toContainText("Events appear here when a camera records motion or a tracked object");
+  await expect(placeholder.getByRole("link", { name: /Open Settings/ })).toBeVisible();
+  await expect(placeholder.getByRole("link", { name: /Open Live/ })).toBeVisible();
+  await expect(placeholder.locator(".ant-empty-description")).not.toContainText("No data");
 });
 
 type EventItem = {
@@ -98,7 +103,92 @@ type MockOptions = {
   extraEvents?: Record<string, EventItem>;
   failFirst?: boolean;
   deleteFails?: boolean;
+  config?: Record<string, unknown>;
+  cameras?: string[];
+  labels?: string[];
+  subLabels?: string[];
 };
+
+const DEFAULT_CONFIG = {
+  cameras: {
+    front: { zones: { porch: {}, driveway: {} } },
+    garage: { zones: {} },
+  },
+  camera_groups: {},
+};
+
+function dayInZone(unixSeconds: number, timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone || "UTC",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(unixSeconds * 1000));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function splitParam(v: string | null): string[] {
+  return v ? v.split(",").map((s) => s.trim()).filter(Boolean) : [];
+}
+
+// serverQuery mirrors the Go /api/events filters, sorting and paging.
+function serverQuery(list: EventItem[], url: URL, config: Record<string, unknown>) {
+  const p = url.searchParams;
+  const cameras = splitParam(p.get("cameras") ?? p.get("camera"));
+  const groups = (config.camera_groups ?? {}) as Record<string, { cameras?: string[] }>;
+  for (const g of splitParam(p.get("groups") ?? p.get("group"))) {
+    cameras.push(...(groups[g]?.cameras ?? []));
+  }
+  if (splitParam(p.get("groups") ?? p.get("group")).length > 0 && cameras.length === 0) {
+    return { out: [] as EventItem[], total: 0 };
+  }
+  const labels = splitParam(p.get("labels") ?? p.get("label"));
+  const zones = splitParam(p.get("zones") ?? p.get("zone"));
+  const subs = splitParam(p.get("sub_labels") ?? p.get("sub_label") ?? p.get("subLabels"));
+  const after = Number(p.get("after") ?? 0);
+  const before = Number(p.get("before") ?? 0);
+  const minScore = p.get("min_score") === null ? undefined : Number(p.get("min_score"));
+  const maxScore = p.get("max_score") === null ? undefined : Number(p.get("max_score"));
+  const flag = (name: string): boolean | undefined => {
+    const v = p.get(name);
+    if (v === null) return undefined;
+    if (["1", "true", "yes"].includes(v.toLowerCase())) return true;
+    if (["0", "false", "no"].includes(v.toLowerCase())) return false;
+    return undefined;
+  };
+  const hasClip = flag("has_clip");
+  const hasSnapshot = flag("has_snapshot");
+  let out = list.filter(
+    (e) =>
+      (cameras.length === 0 || cameras.includes(e.camera)) &&
+      (labels.length === 0 || labels.includes(e.label)) &&
+      (zones.length === 0 || zones.some((z) => e.entered_zones.includes(z))) &&
+      (subs.length === 0 || (!!e.sub_label && subs.includes(e.sub_label))) &&
+      (!(after > 0) || e.start_time >= after) &&
+      (!(before > 0) || e.start_time <= before) &&
+      (minScore === undefined || e.top_score >= minScore) &&
+      (maxScore === undefined || e.top_score <= maxScore) &&
+      (hasClip === undefined || e.has_clip === hasClip) &&
+      (hasSnapshot === undefined || e.has_snapshot === hasSnapshot),
+  );
+  const [field, orderRaw] = (p.get("sort") ?? "time:desc").split(":");
+  const order = orderRaw === "asc" ? 1 : -1;
+  const primary = (a: EventItem, b: EventItem): number => {
+    if (field === "score") return a.top_score - b.top_score;
+    if (field === "camera") return a.camera.localeCompare(b.camera);
+    if (field === "label") return a.label.localeCompare(b.label) || (a.sub_label ?? "").localeCompare(b.sub_label ?? "");
+    return a.start_time - b.start_time;
+  };
+  out = [...out].sort((a, b) => {
+    const pr = primary(a, b);
+    return pr !== 0 ? pr * order : b.start_time - a.start_time;
+  });
+  const total = out.length;
+  const offset = Math.max(0, Number(p.get("offset") ?? 0) || 0);
+  const limit = Math.max(1, Number(p.get("limit") ?? 100) || 100);
+  return { out: out.slice(offset, offset + limit), total };
+}
 
 async function mockEvents(page: Page, options: MockOptions) {
   let list = [...options.events];
@@ -106,32 +196,69 @@ async function mockEvents(page: Page, options: MockOptions) {
   const listUrls: string[] = [];
   const detailUrls: string[] = [];
   const deleteUrls: string[] = [];
+  const summaryUrls: string[] = [];
+  const vodUrls: string[] = [];
+  const clipUrls: string[] = [];
+  const config = options.config ?? DEFAULT_CONFIG;
 
+  await page.route("**/api/config", (route) => route.fulfill({ json: config }));
   await page.route("**/api/cameras", (route) =>
     route.fulfill({
-      json: [
-        { name: "front", running_here: true },
-        { name: "garage", running_here: true },
-      ],
+      json: (options.cameras ?? ["front", "garage"]).map((name) => ({ name, running_here: true })),
     }),
   );
-  await page.route("**/api/labels", (route) => route.fulfill({ json: ["person", "car"] }));
-  await page.route("**/api/config", (route) =>
-    route.fulfill({ json: { cameras: { front: { zones: { porch: {}, driveway: {} } }, garage: { zones: {} } } } }),
-  );
+  await page.route("**/api/labels", (route) => route.fulfill({ json: options.labels ?? ["person", "car"] }));
+  await page.route("**/api/sub_labels", (route) => route.fulfill({ json: options.subLabels ?? [] }));
+  await page.route("**/api/recordings/summary*", (route) => {
+    const reqUrl = new URL(route.request().url());
+    summaryUrls.push(reqUrl.pathname + reqUrl.search);
+    const tz = reqUrl.searchParams.get("timezone") ?? "UTC";
+    const days: Record<string, boolean> = {};
+    for (const e of list) days[dayInZone(e.start_time, tz)] = true;
+    return route.fulfill({ json: days });
+  });
+  await page.route("**/vod/**", (route) => {
+    vodUrls.push(new URL(route.request().url()).pathname);
+    // The mocked node has no readable recording for the playlist; the player
+    // must fall back to the download stream with an honest warning.
+    return route.fulfill({ status: 404, json: { message: "No recordings found." } });
+  });
   await page.route("**/api/events/*/thumbnail.jpg", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: PICTURE }),
   );
   await page.route("**/api/events/*/snapshot.jpg", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: PICTURE }),
   );
-  await page.route("**/api/events/*/clip.mp4", (route) =>
-    route.fulfill({ status: 200, contentType: "video/mp4", body: "" }),
-  );
+  await page.route("**/api/events/*/clip.mp4", (route) => {
+    clipUrls.push(new URL(route.request().url()).pathname);
+    // An empty body is not decodable: the player must show an honest error.
+    return route.fulfill({ status: 200, contentType: "video/mp4", body: "" });
+  });
 
   await page.route("**/api/events/*", (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname === "/api/events/summary") {
+      summaryUrls.push(url.pathname + url.search);
+      const tz = url.searchParams.get("timezone") ?? "UTC";
+      const byDay: Record<string, EventItem[]> = {};
+      for (const e of list) {
+        const day = dayInZone(e.start_time, tz);
+        (byDay[day] ??= []).push(e);
+      }
+      const groups = Object.entries(byDay).flatMap(([day, events]) =>
+        events.map((e) => ({
+          camera: e.camera,
+          label: e.label,
+          sub_label: e.sub_label ?? null,
+          day,
+          zones: e.entered_zones,
+          count: 1,
+          data: {},
+        })),
+      );
+      return route.fulfill({ json: groups });
+    }
     const id = decodeURIComponent(url.pathname.split("/").pop() ?? "");
     if (request.method() === "DELETE") {
       deleteUrls.push(url.pathname);
@@ -153,34 +280,36 @@ async function mockEvents(page: Page, options: MockOptions) {
       return route.fulfill({ status: 500, json: { message: "events are down" } });
     }
     listCalls++;
-    const split = (v: string | null) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
-    const cameras = split(url.searchParams.get("cameras"));
-    const labels = split(url.searchParams.get("labels"));
-    const zones = split(url.searchParams.get("zones"));
-    const after = Number(url.searchParams.get("after") ?? 0);
-    const before = Number(url.searchParams.get("before") ?? 0);
-    const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
-    const out = list
-      .filter(
-        (e) =>
-          (cameras.length === 0 || cameras.includes(e.camera)) &&
-          (labels.length === 0 || labels.includes(e.label)) &&
-          (zones.length === 0 || zones.some((z) => e.entered_zones.includes(z))) &&
-          (!(after > 0) || e.start_time >= after) &&
-          (!(before > 0) || e.start_time <= before),
-      )
-      .sort((a, b) => b.start_time - a.start_time)
-      .slice(0, limit);
-    return route.fulfill({ json: out });
+    const { out, total } = serverQuery(list, url, config);
+    return route.fulfill({
+      status: 200,
+      headers: { "Content-Type": "application/json", "X-Total-Count": String(total) },
+      body: JSON.stringify(out),
+    });
   });
 
-  return { listUrls, detailUrls, deleteUrls };
+  return {
+    listUrls,
+    detailUrls,
+    deleteUrls,
+    summaryUrls,
+    vodUrls,
+    clipUrls,
+    addEvent(e: EventItem) {
+      list = [...list, e];
+    },
+    setEvents(next: EventItem[]) {
+      list = [...next];
+    },
+  };
 }
+
+const OPTION = ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option";
 
 async function pickOption(page: Page, combobox: string, option: string | RegExp) {
   await page.getByRole("combobox", { name: combobox }).click();
   await page
-    .locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option")
+    .locator(OPTION)
     .filter({ hasText: option })
     .first()
     .click();
@@ -188,6 +317,12 @@ async function pickOption(page: Page, combobox: string, option: string | RegExp)
 
 function row(page: Page, text: string) {
   return page.locator(".ant-table-tbody tr.ant-table-row").filter({ hasText: text });
+}
+
+async function confirmPopconfirm(page: Page) {
+  const pop = page.locator(".ant-popconfirm");
+  await expect(pop).toBeVisible();
+  await pop.getByRole("button", { name: "Delete", exact: true }).click();
 }
 
 test("lists events, filters by camera and label, keeps the filter in the URL and clears it", async ({ page }) => {
@@ -204,14 +339,14 @@ test("lists events, filters by camera and label, keeps the filter in the URL and
   await expect(page.getByText("Camera: front")).toBeVisible();
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   await expect(row(page, "garage")).toHaveCount(0);
-  expect(mock.listUrls.at(-1)).toBe("/api/events?cameras=front&limit=100");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?cameras=front&limit=20");
 
   await pickOption(page, "Filter by label", /^person$/);
   await expect(page.getByText("Label: person")).toBeVisible();
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
   await expect(row(page, "garage")).toHaveCount(0);
   await expect(row(page, "front").filter({ hasText: "delivery" })).toHaveCount(0);
-  expect(mock.listUrls.at(-1)).toBe("/api/events?cameras=front&labels=person&limit=100");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?cameras=front&labels=person&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?cameras=front&labels=person");
 
   // The filters survive a refresh.
@@ -225,10 +360,10 @@ test("lists events, filters by camera and label, keeps the filter in the URL and
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
   await expect(page.getByText("Camera: front")).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("#/events");
-  expect(mock.listUrls.at(-1)).toBe("/api/events?limit=100");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?limit=20");
 });
 
-test("sorts from the table header and pages through events without refetching", async ({ page }) => {
+test("sorts from the table header and pages through events on the server", async ({ page }) => {
   const many: EventItem[] = Array.from({ length: 25 }, (_, i) => ({
     ...van,
     id: `ev-${i}`,
@@ -244,25 +379,115 @@ test("sorts from the table header and pages through events without refetching", 
   await expect(page.getByText("25 events", { exact: true })).toBeVisible();
   await expect(page.getByText("1–20 of 25 events")).toBeVisible();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
-  expect(mock.listUrls).toHaveLength(1);
+  expect(mock.listUrls).toEqual(["/api/events?limit=20"]);
 
   await page.getByRole("button", { name: "Page 2" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(5);
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?offset=20&limit=20");
   expect(new URL(page.url()).hash).toContain("page=2");
-  expect(mock.listUrls).toHaveLength(1);
+  await expect(page.getByText("21–25 of 25 events")).toBeVisible();
 
   await page.locator(".ant-table-thead th").filter({ hasText: "Score" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText("96%");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=score:desc&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?sort=score:desc");
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
-  expect(mock.listUrls).toHaveLength(1);
 
   await page.locator(".ant-table-thead th").filter({ hasText: "Score" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText("0%");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=score:asc&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?sort=score:asc");
 });
 
-test("opens the event detail drawer with snapshot, clip, metadata, downloads, prev/next and delete", async ({ page }) => {
+test("reaches the oldest event through server paging and clamps the page after deleting it", async ({ page }) => {
+  const many: EventItem[] = Array.from({ length: 241 }, (_, i) => ({
+    ...car,
+    id: `ev-${i}`,
+    camera: "garage",
+    label: i === 0 ? "oldest" : "car",
+    start_time: 1_700_000_000 + i,
+    top_score: 0.5,
+  }));
+  const mock = await mockEvents(page, { events: many });
+  await page.goto("/aerie/#/events?page=13");
+
+  await expect(page.getByText("241 events", { exact: true })).toBeVisible();
+  await expect(page.getByText("241–241 of 241 events")).toBeVisible();
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(1);
+  await expect(row(page, "oldest")).toBeVisible();
+  expect(mock.listUrls).toContain("/api/events?offset=240&limit=20");
+
+  // Deleting the only row on the last page clamps the URL to page 12.
+  await row(page, "oldest").getByRole("button", { name: "Delete" }).click();
+  await confirmPopconfirm(page);
+  await expect(page.getByText("240 events", { exact: true })).toBeVisible();
+  await expect(page.getByText("221–240 of 240 events")).toBeVisible();
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?page=12");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?offset=220&limit=20");
+});
+
+test("filters score range, sub-labels, clip and snapshot on the server so older events are reachable", async ({ page }) => {
+  const many: EventItem[] = Array.from({ length: 150 }, (_, i) => ({
+    ...person,
+    id: `ev-${i}`,
+    camera: "front",
+    label: "person",
+    sub_label: i === 30 ? "vip" : null,
+    start_time: 1_700_000_000 + i,
+    top_score: i === 30 ? 0.97 : 0.2 + (i % 10) / 100,
+    has_clip: i === 30,
+    has_snapshot: i !== 30,
+  }));
+  const mock = await mockEvents(page, { events: many, subLabels: ["vip"] });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("150 events", { exact: true })).toBeVisible();
+
+  // The 97% event is the 31st oldest, beyond the first page by time; the
+  // server filters bring it into reach.
+  await page.getByLabel("Minimum score").fill("90");
+  await page.getByLabel("Minimum score").press("Tab");
+  await expect(page.getByText("Score ≥ 90%")).toBeVisible();
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await expect(row(page, "vip")).toBeVisible();
+  await expect(row(page, "vip")).toContainText("97%");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?min_score=0.9&limit=20");
+
+  await page.getByLabel("Maximum score").fill("90");
+  await page.getByLabel("Maximum score").press("Tab");
+  await expect(page.getByText("Score ≤ 90%")).toBeVisible();
+  await expect(page.getByText("No events match the filters.")).toBeVisible();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?min_score=0.9&max_score=0.9&limit=20");
+  await page.getByLabel("Remove Score ≥ 90%").click();
+  await page.getByLabel("Remove Score ≤ 90%").click();
+  await expect(page.getByText("150 events", { exact: true })).toBeVisible();
+
+  await page
+    .getByRole("combobox", { name: "Filter by sub-label" })
+    .click();
+  await page.locator(OPTION).filter({ hasText: /^vip$/ }).click();
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await expect(row(page, "vip")).toBeVisible();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&limit=20");
+
+  await page.getByRole("combobox", { name: "Has clip" }).click();
+  await page.locator(OPTION).filter({ hasText: /^Yes$/ }).last().click();
+  await expect(page.getByText("Has clip: Yes")).toBeVisible();
+  await expect(row(page, "vip")).toBeVisible();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&has_clip=1&limit=20");
+
+  await page.getByRole("combobox", { name: "Has snapshot" }).click();
+  await page.locator(OPTION).filter({ hasText: /^No$/ }).last().click();
+  await expect(page.getByText("Has snapshot: No")).toBeVisible();
+  await expect(row(page, "vip")).toBeVisible();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&has_clip=1&has_snapshot=0&limit=20");
+
+  await page.getByRole("combobox", { name: "Has snapshot" }).click();
+  await page.locator(OPTION).filter({ hasText: /^Yes$/ }).last().click();
+  await expect(page.getByText("No events match the filters.")).toBeVisible();
+});
+
+test("opens the event detail drawer with snapshot, seekable clip fallback, metadata, downloads, prev/next and delete", async ({ page }) => {
   const mock = await mockEvents(page, { events: [person, car, van] });
   await page.goto("/aerie/#/events");
 
@@ -276,10 +501,16 @@ test("opens the event detail drawer with snapshot, clip, metadata, downloads, pr
   await expect(snapshot).toBeVisible();
   await expect(snapshot).toHaveAttribute("src", "/api/events/ev-1/snapshot.jpg");
 
-  const video = drawer.locator("video");
-  await expect(video).toBeVisible();
-  await expect(video).toHaveAttribute("src", "/api/events/ev-1/clip.mp4");
-  await expect(video).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
+  // The clip asks for the seekable VOD playlist first; with no recording it
+  // falls back to the MP4 stream and says seeking is unavailable.
+  await expect.poll(() => mock.vodUrls.some((u) => u.startsWith("/vod/front/start/1699999996.000/end/"))).toBe(true);
+  await expect(drawer.getByText("Seekable playback is not available for this clip.")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /Try seekable playback/ })).toBeVisible();
+  // The mocked download stream is empty, so the player reports that playing
+  // it failed instead of showing a silent black box.
+  await expect.poll(() => mock.clipUrls).toContain("/api/events/ev-1/clip.mp4");
+  await expect(drawer.getByText("The clip cannot be played")).toBeVisible();
+  await expect(drawer.getByText("The download stream could not be played.")).toBeVisible();
 
   const snapLink = drawer.getByRole("link", { name: /Download snapshot/ });
   await expect(snapLink).toHaveAttribute("href", "/api/events/ev-1/snapshot.jpg");
@@ -287,6 +518,10 @@ test("opens the event detail drawer with snapshot, clip, metadata, downloads, pr
   const clipLink = drawer.getByRole("link", { name: /Download clip/ });
   await expect(clipLink).toHaveAttribute("href", "/api/events/ev-1/clip.mp4");
   await expect(clipLink).toHaveAttribute("download", "event-ev-1-clip.mp4");
+  await expect(drawer.getByRole("link", { name: /Open in Playback/ })).toHaveAttribute(
+    "href",
+    /#\/playback\?camera=front&day=\d{4}-\d{2}-\d{2}&at=1699999996$/,
+  );
 
   const descriptions = drawer.locator(".ant-descriptions");
   await expect(descriptions).toContainText("front");
@@ -324,8 +559,41 @@ test("opens the event detail drawer with snapshot, clip, metadata, downloads, pr
   await expect(row(page, "garage")).toHaveCount(0);
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   expect(mock.deleteUrls).toEqual(["/api/events/ev-2"]);
-  expect(mock.listUrls).toHaveLength(2);
+  await expect.poll(() => mock.listUrls.length).toBe(2);
   expect(new URL(page.url()).hash).toBe("#/events");
+});
+
+test("copies the event link and opens the event in Playback", async ({ page }) => {
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    (window as unknown as { __copied: string[] }).__copied = copied;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+  });
+  await mockEvents(page, { events: [person, car] });
+  await page.goto("/aerie/#/events?event=ev-1");
+
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: /Copy link/ }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  const copied = await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+  expect(copied.at(-1)).toBe(page.url());
+  expect(copied.at(-1)).toContain("event=ev-1");
+
+  const playbackHref = await drawer.getByRole("link", { name: /Open in Playback/ }).getAttribute("href");
+  await drawer.getByRole("link", { name: /Open in Playback/ }).click();
+  await expect(page).toHaveURL(/#\/playback\?camera=front&day=\d{4}-\d{2}-\d{2}&at=1699999996$/);
+  await expect(page.locator(".ant-select-single")).toContainText("front");
+  const dayValue = await page
+    .locator(".ant-picker input")
+    .first()
+    .inputValue();
+  const dayParam = new URLSearchParams(playbackHref!.split("?")[1]).get("day");
+  expect(playbackHref).toContain(`day=${dayParam}`);
+  expect(dayValue).toContain(dayParam!);
 });
 
 test("reports a delete failure in the drawer and keeps the event", async ({ page }) => {
@@ -336,19 +604,19 @@ test("reports a delete failure in the drawer and keeps the event", async ({ page
   const drawer = page.locator(".ant-drawer-open");
   await expect(drawer).toBeVisible();
   await drawer.getByRole("button", { name: /Delete event/ }).click();
-  await page.locator(".ant-popconfirm").getByRole("button", { name: "Delete", exact: true }).click();
+  await confirmPopconfirm(page);
 
   await expect(drawer.getByText("The event could not be deleted")).toBeVisible();
   await expect(drawer.getByText("the event is locked")).toBeVisible();
   await expect(drawer).toBeVisible();
   await expect(row(page, "front")).toHaveCount(1);
 
-  await drawer.locator(".ant-drawer-footer").getByRole("button", { name: "Close" }).click();
+  await drawer.locator(".ant-drawer-footer").getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
 });
 
-test("shows the error state, retries, and clears an empty filtered list", async ({ page }) => {
+test("shows the error state and retries", async ({ page }) => {
   const mock = await mockEvents(page, { events: [person, car], failFirst: true });
   await page.goto("/aerie/#/events");
 
@@ -373,7 +641,7 @@ test("shows an empty filtered state and clears all filters", async ({ page }) =>
   await expect(row(page, "front")).toBeVisible();
   await expect(row(page, "garage")).toBeVisible();
   await expect(page.getByText("No events match the filters.")).toHaveCount(0);
-  expect(mock.listUrls.at(-1)).toBe("/api/events?limit=100");
+  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?limit=20");
   expect(new URL(page.url()).hash).toBe("#/events");
 });
 
@@ -409,6 +677,300 @@ test("opens a linked event from the address bar and reports a missing one", asyn
   await drawer.locator(".ant-alert").getByRole("button", { name: "Close" }).click();
   await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("#/events");
+});
+
+test("switches between table, grid and summary views, changes columns and persists them", async ({ page }) => {
+  const events = [person, { ...car, id: "ev-3", label: "person" }, car];
+  await mockEvents(page, { events });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+  await page.locator(".ant-segmented-item-label", { hasText: "Grid" }).click();
+  const grid = page.getByTestId("events-grid");
+  await expect(grid).toBeVisible();
+  await expect(page.getByTestId("event-grid-card")).toHaveCount(3);
+  expect(new URL(page.url()).hash).toBe("#/events?view=grid");
+  expect(await page.evaluate(() => localStorage.getItem("aerie-events-view"))).toBe("grid");
+
+  const columns = page.getByLabel("Grid columns");
+  await columns.fill("3");
+  await columns.press("Tab");
+  await expect(page.locator('[data-grid-column="3"]')).toHaveCount(3);
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?view=grid&columns=3");
+  expect(await page.evaluate(() => localStorage.getItem("aerie-events-columns"))).toBe("3");
+
+  // The persisted preference restores the grid on reload.
+  await page.goto("/aerie/#/events");
+  await expect(page.getByTestId("events-grid")).toHaveAttribute("data-columns", "3");
+  await expect(page.locator('[data-grid-column="3"]')).toHaveCount(3);
+
+  await page.locator(".ant-segmented-item-label", { hasText: "Summary" }).click();
+  await expect(page.getByTestId("events-summary-view")).toBeVisible();
+  await expect(page.getByTestId("summary-group-person")).toContainText("2 on this page");
+  await expect(page.getByTestId("summary-group-car")).toContainText("1 on this page");
+  await expect(page.getByTestId("summary-group-person").getByRole("button", { name: /Open person event/ })).toHaveCount(2);
+
+  await page.getByRole("button", { name: "View all person events" }).click();
+  await expect(page.getByText("Label: person")).toBeVisible();
+  await expect(row(page, "person")).toHaveCount(2);
+  await expect(row(page, "garage").filter({ hasText: "car" })).toHaveCount(0);
+});
+
+test("shows hover preview, metadata tooltip and score/label/time overlays on grid cards", async ({ page }) => {
+  const mock = await mockEvents(page, { events: [person, car] });
+  await page.goto("/aerie/#/events?view=grid");
+  const grid = page.getByTestId("events-grid");
+  await expect(grid).toBeVisible();
+
+  const frontCard = page.getByTestId("event-grid-card").filter({ hasText: "front" });
+  await expect(frontCard.locator('[data-overlay="label"]')).toHaveText("person · adult");
+  await expect(frontCard.locator('[data-overlay="score"]')).toHaveText("92%");
+  await expect(frontCard.locator('[data-overlay="time"]')).not.toBeEmpty();
+  await expect(frontCard.locator('[data-overlay="clip"]')).toBeVisible();
+
+  const thumb = frontCard.getByRole("button", { name: "Open person event on front" });
+  await thumb.hover();
+  await expect(page.getByTestId("event-thumbnail-tooltip")).toContainText("front · person (adult)");
+  await expect(page.getByTestId("event-thumbnail-tooltip")).toContainText("Top score 92%");
+  // Hovering a clip asks for its VOD preview; the mocked 404 falls back to the
+  // snapshot cleanly.
+  await expect.poll(() => mock.vodUrls.length).toBeGreaterThan(0);
+  await expect(frontCard.locator('[data-hover-preview="poster"]')).toBeVisible();
+
+  // An event without a clip starts no preview preview request.
+  const garageCard = page.getByTestId("event-grid-card").filter({ hasText: "garage" });
+  const before = mock.vodUrls.length;
+  await garageCard.getByRole("button", { name: "Open car event on garage" }).hover();
+  await expect(garageCard.locator("[data-hover-preview]")).toHaveCount(0);
+  expect(mock.vodUrls.length).toBe(before);
+});
+
+test("receives live updates over the events socket and shows a new-events pill", async ({ page }) => {
+  const mock = await mockEvents(page, { events: [person] });
+  const sockets: { send: (data: string) => void }[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    sockets.push({ send: (data) => ws.send(data) });
+  });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await expect.poll(() => sockets.length).toBe(1);
+
+  const newer: EventItem = { ...person, id: "ev-new", label: "car", start_time: person.start_time + 300 };
+  mock.addEvent(newer);
+  sockets[0].send(
+    JSON.stringify({
+      topic: "events",
+      payload: JSON.stringify({ type: "new", before: {}, after: newer }),
+    }),
+  );
+
+  const pill = page.getByTestId("new-events-pill");
+  await expect(pill).toHaveText("1 new event");
+  await expect(page.getByText("2 events", { exact: true })).toBeVisible();
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText("car");
+  await pill.click();
+  await expect(pill).toHaveCount(0);
+
+  // Pausing live ignores socket messages (the poll is off too).
+  await page.getByRole("switch", { name: "Refresh every 10 seconds" }).click();
+  const before = mock.listUrls.length;
+  mock.addEvent({ ...person, id: "ev-old", label: "dog", start_time: person.start_time - 300 });
+  sockets[0].send(
+    JSON.stringify({ topic: "events", payload: JSON.stringify({ type: "new", before: {}, after: {} }) }),
+  );
+  await page.waitForTimeout(600);
+  expect(mock.listUrls.length).toBe(before);
+  await expect(page.getByTestId("new-events-pill")).toHaveCount(0);
+});
+
+test("whole-day date range includes late events and clears back to all time", async ({ page }) => {
+  const dayStart = await page.evaluate(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return Math.floor(d.getTime() / 1000);
+  });
+  const dayEnd = dayStart + 86399;
+  const lateToday: EventItem = { ...person, id: "late", label: "late", start_time: dayStart + 23 * 3600 + 30 * 60 };
+  const earlyToday: EventItem = { ...person, id: "early", label: "early", start_time: dayStart + 10 };
+  const tomorrow: EventItem = { ...car, id: "tomorrow", label: "tomorrow", start_time: dayStart + 86400 + 600 };
+  const mock = await mockEvents(page, { events: [lateToday, earlyToday, tomorrow] });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+  await page.locator(".ant-picker-range").click();
+  const preset = page.locator(".ant-picker-presets").getByText("Today", { exact: true });
+  await expect(preset).toBeVisible();
+  await preset.click();
+
+  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+    `/api/events?after=${dayStart}&before=${dayEnd}&limit=20`,
+  );
+  await expect(page.getByText("2 events", { exact: true })).toBeVisible();
+  await expect(page.getByText("late")).toBeVisible();
+  await expect(page.getByText("early")).toBeVisible();
+  await expect(row(page, "tomorrow")).toHaveCount(0);
+  await expect(page.getByText(/^From /)).toBeVisible();
+  await expect(page.getByText(/^Until /)).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/events");
+});
+
+test("opens the activity calendar with day markers, day navigation and Last 24 hours / All time", async ({ page }) => {
+  const { dayStart, today } = await page.evaluate(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return {
+      dayStart: Math.floor(d.getTime() / 1000),
+      today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    };
+  });
+  const todayEvent: EventItem = { ...person, id: "today-ev", label: "today", start_time: dayStart + 60 };
+  const mock = await mockEvents(page, { events: [todayEvent] });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /Pick a day/ }).click();
+  const calendar = page.getByTestId("event-activity-calendar");
+  await expect(calendar).toBeVisible();
+  await expect.poll(() => calendar.locator(`[data-calendar-day="${today}"]`).getAttribute("data-calendar-events")).toBe("1");
+  await expect(calendar.locator(`[data-calendar-day="${today}"]`)).toHaveAttribute("data-calendar-recordings", "true");
+  await expect.poll(() => mock.summaryUrls.some((u) => u.startsWith("/api/events/summary?timezone="))).toBe(true);
+  await expect.poll(() => mock.summaryUrls.some((u) => u.startsWith("/api/recordings/summary?timezone="))).toBe(true);
+
+  // Pick today from the calendar: the list is filtered to the whole local day.
+  await calendar.locator(`[data-calendar-day="${today}"]`).click();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+    `/api/events?after=${dayStart}&before=${dayStart + 86399}&limit=20`,
+  );
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^From /)).toBeVisible();
+
+  // Previous day shifts the window by one day; the chip label follows.
+  await page.getByRole("button", { name: "Previous day" }).click();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+    `/api/events?after=${dayStart - 86400}&before=${dayStart - 1}&limit=20`,
+  );
+  await expect(page.getByText("No events match the filters.")).toBeVisible();
+  await page.getByRole("button", { name: "Next day" }).click();
+  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+    `/api/events?after=${dayStart}&before=${dayStart + 86399}&limit=20`,
+  );
+
+  // Last 24 hours and All time quick choices.
+  await page.getByRole("button", { name: /Pick a day/ }).click();
+  await calendar.getByRole("button", { name: "Last 24 hours" }).click();
+  await expect
+    .poll(() => mock.listUrls.at(-1))
+    .toMatch(/^\/api\/events\?after=\d+&before=\d+&limit=20$/);
+  const last24 = new URL("http://x" + mock.listUrls.at(-1)!).searchParams;
+  expect(Number(last24.get("before")) - Number(last24.get("after"))).toBe(86400);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Pick a day/ }).click();
+  await calendar.getByRole("button", { name: "All time" }).click();
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/events");
+});
+
+test("offers camera groups and sub-labels from config and the full lists", async ({ page }) => {
+  const mock = await mockEvents(page, {
+    events: [person, { ...car, label: "person" }],
+    subLabels: ["vip"],
+    config: {
+      cameras: { front: { zones: { porch: {} } }, garage: { zones: {} } },
+      camera_groups: { outside: { cameras: ["front", "garage"], order: 1 } },
+    },
+  });
+  await page.goto("/aerie/#/events?group=outside");
+  await expect(page.locator(".ant-tag").filter({ hasText: "Group: outside" })).toBeVisible();
+  await expect(page.getByText("2 events", { exact: true })).toBeVisible();
+  await expect.poll(() => mock.listUrls[0]).toBe("/api/events?groups=outside&limit=20");
+
+  await page.getByRole("combobox", { name: "Filter by camera" }).click();
+  await expect(page.locator(OPTION).filter({ hasText: "Group: outside" })).toBeVisible();
+  await expect(page.locator(OPTION).filter({ hasText: /^front$/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("combobox", { name: "Filter by sub-label" }).click();
+  await expect(page.locator(OPTION).filter({ hasText: /^vip$/ })).toBeVisible();
+});
+
+test("accepts static aliases, preserves unknown params and Back restores previous filters", async ({ page }) => {
+  await mockEvents(page, { events: [person, car] });
+  await page.goto("/aerie/#/events?event_id=ev-1");
+  await expect(page.locator(".ant-drawer-open")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?event=ev-1");
+
+  await page.goto("/aerie/#/events?id=ev-2");
+  await expect(page.locator(".ant-drawer-open")).toContainText("garage");
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?event=ev-2");
+
+  await page.goto("/aerie/#/events?foo=bar&cameras=front");
+  await expect(page.getByText("Camera: front")).toBeVisible();
+  await expect(page.getByLabel("Remove Camera: front")).toBeVisible();
+  await page.getByLabel("Remove Camera: front").click();
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?foo=bar");
+  await expect(page.getByText("2 events", { exact: true })).toBeVisible();
+
+  // Filter changes push history entries, so Back restores the prior view.
+  await page.goto("/aerie/#/events");
+  await pickOption(page, "Filter by camera", /^front$/);
+  await expect(page.getByText("Camera: front")).toBeVisible();
+  await pickOption(page, "Filter by label", /^person$/);
+  await expect(page.getByText("Label: person")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Camera: front")).toBeVisible();
+  await expect(page.getByText("Label: person")).toHaveCount(0);
+  expect(new URL(page.url()).hash).toBe("#/events?cameras=front");
+});
+
+test("navigates rows with the keyboard and restores focus after closing the drawer", async ({ page }) => {
+  await mockEvents(page, { events: [person, car, van] });
+  await page.goto("/aerie/#/events");
+  const rows = page.locator(".ant-table-tbody tr.ant-table-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toHaveAttribute("data-event-id", "ev-2");
+
+  await rows.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(rows.nth(2)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(rows.first()).toBeFocused();
+
+  const beforeScroll = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press("PageDown");
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThanOrEqual(beforeScroll);
+
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  expect(new URL(page.url()).hash).toContain("event=ev-3");
+
+  await drawer.locator(".ant-drawer-footer").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(rows.nth(1)).toBeFocused();
+  await expect(page.getByTestId("events-summary")).toHaveAttribute("role", "status");
+});
+
+test("formats times with the configured 24-hour clock and timezone", async ({ page }) => {
+  await mockEvents(page, {
+    events: [person],
+    config: {
+      ...DEFAULT_CONFIG,
+      ui: { time_format: "24hour", timezone: "UTC", date_style: "short", time_style: "medium" },
+    },
+  });
+  await page.goto("/aerie/#/events");
+  const timeCell = row(page, "person").locator("td").nth(1);
+  await expect(timeCell).toContainText("22:13:20");
+  await expect(timeCell).toContainText(/2023/);
 });
 
 // Events for the timeline workflows, laid out on the current local day so the
@@ -501,7 +1063,7 @@ test("Events timeline highlights event spans and a selected window filters the l
     "false",
   );
   // The window is a client-side timeline selection: the events query is unchanged.
-  expect(mock.listUrls.every((u) => u === "/api/events?limit=100")).toBe(true);
+  expect(mock.listUrls.every((u) => u === "/api/events?limit=20")).toBe(true);
 
   await page.getByRole("button", { name: /Clear selection/ }).click();
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
@@ -554,7 +1116,7 @@ test("Events timeline keyboard selects and clears a window and jumps to events",
 test.describe("Events on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("uses cards with a sort picker, opens the detail drawer and deletes with a confirm", async ({ page }) => {
+  test("uses cards with a sort picker, opens the detail drawer and deletes with a styled confirm", async ({ page }) => {
     const mock = await mockEvents(page, { events: [person, car] });
     await page.goto("/aerie/#/events");
 
@@ -569,6 +1131,7 @@ test.describe("Events on a phone", () => {
       .filter({ hasText: "Oldest first" })
       .click();
     await expect(page).toHaveURL(/sort=time:asc/);
+    await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=time:asc&limit=20");
 
     const frontCard = cards.filter({ hasText: "front" });
     await frontCard.getByRole("button", { name: "View" }).click();
@@ -576,14 +1139,14 @@ test.describe("Events on a phone", () => {
     await expect(drawer).toBeVisible();
     await expect(drawer.locator('img[alt="Snapshot of person on front"]')).toBeVisible();
     await expect(drawer.locator(".ant-descriptions")).toContainText("adult");
-    await drawer.locator(".ant-drawer-footer").getByRole("button", { name: "Close" }).click();
+    await drawer.locator(".ant-drawer-footer").getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
 
-    page.once("dialog", (dialog) => {
-      expect(dialog.message()).toBe("Delete this event? The recordings stay.");
-      void dialog.accept();
-    });
     await cards.filter({ hasText: "front" }).getByRole("button", { name: "Delete" }).click();
+    const pop = page.locator(".ant-popconfirm");
+    await expect(pop).toContainText("Delete this event?");
+    await expect(pop).toContainText("Its recordings stay.");
+    await pop.getByRole("button", { name: "Delete", exact: true }).click();
 
     await expect.poll(() => mock.deleteUrls.length).toBe(1);
     await expect(cards.filter({ hasText: "front" })).toHaveCount(0);

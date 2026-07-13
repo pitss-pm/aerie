@@ -278,10 +278,32 @@ function RecordingsCard({
   );
 }
 
+type PlaybackJump = { camera?: string; day?: string; at?: number };
+
+// playbackJumpFromHash reads the optional deep link from Events:
+// #/playback?camera=front&day=2026-12-22&at=1700000000
+function playbackJumpFromHash(): PlaybackJump {
+  if (typeof window === "undefined") return {};
+  const hash = window.location.hash;
+  const i = hash.indexOf("?");
+  if (i === -1) return {};
+  const p = new URLSearchParams(hash.slice(i + 1));
+  const dayRaw = p.get("day");
+  const day = dayRaw && /^\d{4}-\d{2}-\d{2}$/.test(dayRaw) && dayjs(dayRaw).isValid() ? dayRaw : undefined;
+  const atRaw = p.get("at");
+  const atNum = Number(atRaw);
+  const at = atRaw !== null && Number.isFinite(atNum) && atNum > 0 ? atNum : undefined;
+  return { camera: p.get("camera") || undefined, day, at };
+}
+
 export default function Playback() {
   const { token } = theme.useToken();
-  const [camera, setCamera] = useState<string>();
-  const [day, setDay] = useState<Dayjs>(() => dayjs());
+  const jump = useRef<PlaybackJump | null>(null);
+  if (jump.current === null) jump.current = playbackJumpFromHash();
+  const [camera, setCamera] = useState<string | undefined>(jump.current.camera);
+  const [day, setDay] = useState<Dayjs>(() => (jump.current?.day ? dayjs(jump.current.day) : dayjs()));
+  const jumpAt = jump.current.at;
+  const jumped = useRef(false);
   const [range, setRange] = useState<PlaybackRange | null>(null);
   const [clip, setClip] = useState<PlaybackRange | null>(null);
   const [selected, setSelected] = useState<string>();
@@ -294,13 +316,35 @@ export default function Playback() {
   const { data: cameras, error: camerasError } = usePolling(loadCameras, 30000);
 
   useEffect(() => {
-    if (!camera && cameras && cameras.length > 0) setCamera(cameras[0].name);
+    if (!cameras || cameras.length === 0) return;
+    if (!camera || !cameras.some((c) => c.name === camera)) setCamera(cameras[0].name);
   }, [camera, cameras]);
 
   const dayStr = day.format(DAY);
   const data = usePlaybackDay(camera, dayStr);
   const { from, before, recordings, summary, summaryError, days, motion, events, reload } = data;
   const recList = recordings.data;
+
+  // A jump from Events opens the named camera and day and seeks to the event's
+  // start once that day's recordings arrive.
+  useEffect(() => {
+    if (jumpAt === undefined || jumped.current || !camera || recList === undefined) return;
+    jumped.current = true;
+    const rec = recordingAt(recList, jumpAt);
+    setCursor(jumpAt);
+    if (!rec) {
+      setNotice(`No recording at ${timeOf(jumpAt)}.`);
+      return;
+    }
+    const recEnd = recordingEnd(rec);
+    const start = Math.max(rec.start_time, Math.min(jumpAt, recEnd));
+    setSelected(rec.id);
+    setRange({ from: start, to: recEnd });
+    setClip(clampSpan({ from: start, to: recEnd }));
+    setNotice(undefined);
+    // Only the first loaded recording list is used.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, recList]);
 
   const hours = useMemo(() => summaryForDay(summary, dayStr)?.hours ?? [], [summary, dayStr]);
   const hourTotals = useMemo(() => summaryTotals(hours), [hours]);
