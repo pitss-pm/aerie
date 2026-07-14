@@ -20,7 +20,7 @@ is "none". Switches that are not implemented show as off.
 | Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
 | Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
-| Events, snapshots | kept in memory, from motion boxes or a detection model; review and explore not started |
+| Events, snapshots | kept in memory, with camera/label/zone/sub-label/score/media/time filters, sorting, `offset`/`limit` paging and `X-Total-Count` on `/api/events`, filtered `/api/events/summary`, `/api/sub_labels`, and seekable HLS VOD event clips; review/severity/export and explore search are not started |
 | Exports, previews, birdseye | not started |
 | Audio detection | not started |
 | Semantic search, faces, plates, generated descriptions | not started |

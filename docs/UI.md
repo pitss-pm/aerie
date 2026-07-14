@@ -77,11 +77,24 @@ pages, not React routes: they leave the app and load a full page.
   fragmented MP4 over `/live/mse/api/ws?src=<camera>` and the browser plays it
   with Media Source Extensions. A camera running elsewhere shows who records
   it instead.
-- **Events** shows `GET /api/events?limit=100` in a table (time, thumbnail,
-  camera, label, score, state). The thumbnail is
-  `/api/events/{id}/thumbnail.jpg`; **View** opens a modal playing
-  `/api/events/{id}/clip.mp4`; **Delete** calls `DELETE /api/events/{id}` and
-  reloads the table.
+- **Events** lists events from `GET /api/events` with server-side filtering
+  (camera or camera group, label, zone, sub-label, min/max score, clip and
+  snapshot flags, time range), sorting and paging (`offset`/`limit` with
+  `X-Total-Count`), so every retained event is reachable. Filters, sort, page,
+  view (`table`/`grid`/`summary`), column count and the open event live in the
+  hash and the view preference is kept in `localStorage`. Thumbnails are
+  `/api/events/{id}/thumbnail.jpg` with metadata tooltips, score/label/time
+  overlays and a muted hover preview; the activity calendar reads
+  `/api/events/summary` and `/api/recordings/summary` for day markers, and
+  `/api/sub_labels` and `config.camera_groups` fill the filter choices. Live
+  updates arrive on the `/ws` `events` topic with focus refresh and a 10 second
+  poll as fallback, and a pill counts new events. **View** opens the detail
+  drawer: snapshot, a seekable HLS clip from
+  `/vod/{camera}/start/{from}/end/{to}/index.m3u8` (falling back to the MP4
+  download stream with a warning when VOD is unavailable), metadata,
+  downloads, copy link, **Open in Playback** (`#/playback?camera=&day=&at=`),
+  previous/next and a styled delete confirmation. Times follow `ui` in
+  `/api/config` (`time_format`, `timezone`, `date_style`, `time_style`).
 - **Playback**, **Review** and **System** are placeholders.
 
 ## Theming
@@ -97,9 +110,11 @@ value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
 |---|---|
 | Live | `GET /api/cameras` (polled every 15 s) |
 | Live | websocket `/live/mse/api/ws?src=<camera>` (fragmented MP4, not JSON) |
-| Events | `GET /api/events?limit=100` |
-| Events | `DELETE /api/events/{id}` |
-| Events | `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/clip.mp4` |
+| Events | `GET /api/events` (`cameras`/`groups`/`labels`/`zones`/`sub_labels`, `after`, `before`, `min_score`, `max_score`, `has_clip`, `has_snapshot`, `sort`, `offset`, `limit`; `X-Total-Count`) |
+| Events | `GET /api/events/{id}`, `/thumbnail.jpg`, `/snapshot.jpg`, `/clip.mp4`, `DELETE /api/events/{id}` |
+| Events | `GET /api/events/summary`, `/api/recordings/summary`, `/api/cameras`, `/api/labels`, `/api/sub_labels`, `/api/config` |
+| Events | `GET /vod/{camera}/start/{from}/end/{to}/index.m3u8` (plus `/media/...` segments) |
+| Events | websocket `/ws` (`events` topic) |
 | Playback, Review, System | none |
 
 All JSON requests go through `api()` in `api.ts`.
