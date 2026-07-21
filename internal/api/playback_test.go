@@ -2,11 +2,21 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"aerie/internal/config"
+	"aerie/internal/node"
+	"aerie/internal/track"
+	"aerie/internal/upload"
 )
 
 // A long recording is cut into short fragments that still cover all of it.
@@ -243,5 +253,64 @@ func TestPlaylistText(t *testing.T) {
 	}
 	if n := strings.Count(pl, "#EXT-X-DISCONTINUITY"); n != 1 {
 		t.Errorf("%d discontinuities", n)
+	}
+}
+
+// The hour summary counts events for the requested camera only, in the hour
+// they happened, and ignores events outside its recorded hours.
+func TestRecordingHoursCountsCameraEvents(t *testing.T) {
+	cfg, err := config.Parse([]byte("node: {id: n}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := node.New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
+	for _, cam := range []string{"cpplus_55", "cpplus_68"} {
+		n.Archive().Add(upload.Object{Camera: cam, Start: base, End: base.Add(10 * time.Minute), Size: 1 << 20, Ref: cam + "-rec"})
+	}
+	for i := range 3 {
+		n.Events().Start("cpplus_55", track.Track{ID: fmt.Sprintf("a%d", i), Label: "motion", Start: base.Add(time.Duration(i) * time.Minute)})
+	}
+	n.Events().Start("cpplus_68", track.Track{ID: "b0", Label: "motion", Start: base.Add(5 * time.Minute)})
+	// Outside the recorded hours, so it is not counted anywhere.
+	n.Events().Start("cpplus_55", track.Track{ID: "late", Label: "motion", Start: base.Add(3 * time.Hour)})
+
+	a := &nvrAPI{s: New(n), log: slog.New(slog.DiscardHandler)}
+	type hour struct {
+		Hour   string `json:"hour"`
+		Events int    `json:"events"`
+	}
+	type day struct {
+		Day    string `json:"day"`
+		Events int    `json:"events"`
+		Hours  []hour `json:"hours"`
+	}
+	summary := func(cam string) []day {
+		r := httptest.NewRequest("GET", "/api/"+cam+"/recordings/summary?timezone=UTC", nil)
+		w := httptest.NewRecorder()
+		a.recordingHours(w, r, cam)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", cam, w.Code, w.Body.String())
+		}
+		var out []day
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	front := summary("cpplus_55")
+	if len(front) != 1 || front[0].Day != base.Format("2006-01-02") || front[0].Events != 3 {
+		t.Fatalf("cpplus_55: %+v", front)
+	}
+	if len(front[0].Hours) != 1 || front[0].Hours[0].Hour != base.Format("15") || front[0].Hours[0].Events != 3 {
+		t.Fatalf("cpplus_55 hours: %+v", front[0].Hours)
+	}
+	back := summary("cpplus_68")
+	if len(back) != 1 || back[0].Events != 1 || len(back[0].Hours) != 1 || back[0].Hours[0].Events != 1 {
+		t.Fatalf("cpplus_68: %+v", back)
 	}
 }
