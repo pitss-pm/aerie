@@ -58,14 +58,16 @@ const events = [
   },
 ];
 
-function stubDay(options: { recordings?: Recording[]; error?: boolean } = {}) {
+function stubDay(options: { recordings?: Recording[]; error?: boolean; summary?: SummaryDay[] } = {}) {
   const list = options.recordings ?? [recA, recB];
   return stubFetch((url) => {
+    if (url === "/api/config") return jsonResponse({ ui: { time_format: "24hour" } });
     if (url === "/api/cameras") return jsonResponse(cameras);
     if (options.error && url.startsWith("/api/front/recordings?")) {
       return jsonResponse({ message: "storage is down" }, 500, "Internal Server Error");
     }
-    if (url.startsWith("/api/front/recordings/summary")) return jsonResponse(summary);
+    if (url.startsWith("/api/front/recordings/summary")) return jsonResponse(options.summary ?? summary);
+    if (url.startsWith("/api/events/summary")) return jsonResponse([]);
     if (url.startsWith("/api/front/recordings?")) return jsonResponse(list);
     if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [today]: true });
     if (url.startsWith("/api/review/activity/motion")) return jsonResponse(motion);
@@ -76,6 +78,8 @@ function stubDay(options: { recordings?: Recording[]; error?: boolean } = {}) {
 
 beforeEach(() => {
   stubAntdEnvironment();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
   vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
 });
 
@@ -88,7 +92,9 @@ afterEach(() => {
 describe("Playback", () => {
   it("shows the empty recordings of the first camera", async () => {
     stubFetch((url) => {
+      if (url === "/api/config") return jsonResponse({ ui: { time_format: "24hour" } });
       if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url.startsWith("/api/events/summary")) return jsonResponse([]);
       if (url.startsWith("/api/front/recordings/summary")) return jsonResponse([]);
       if (url.startsWith("/api/front/recordings")) return jsonResponse([]);
       if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
@@ -234,23 +240,27 @@ describe("Playback", () => {
     expect(screen.getByText("10:10:00 – 10:30:00 · 20m 0s")).toBeInTheDocument();
   });
 
-  it("navigates between days and back to today", async () => {
+  it("navigates to earlier days and back to today, never into the future", async () => {
     const fetchMock = stubDay();
     render(<Playback />);
     const picker = await screen.findByLabelText("Pick a day");
     expect(picker).toHaveValue(today);
     expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+    // Today is the last day that can be picked.
+    expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled();
 
-    const tomorrow = dayjs().add(1, "day");
-    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
-    await waitFor(() => expect(picker).toHaveValue(tomorrow.format(DAY)));
-    const [tFrom, tBefore] = dayBounds(tomorrow.format(DAY));
+    const yesterday = dayjs().subtract(1, "day");
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() => expect(picker).toHaveValue(yesterday.format(DAY)));
+    const [tFrom, tBefore] = dayBounds(yesterday.format(DAY));
     expect(fetchMock.mock.calls.some(([u]) => String(u) === `/api/front/recordings?after=${tFrom}&before=${tBefore}`)).toBe(true);
     expect(screen.getByRole("button", { name: "Today" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next day" })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
     await waitFor(() => expect(picker).toHaveValue(today));
     expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled();
   });
 
   it("jumps to now and reports when nothing is recording", async () => {

@@ -1,5 +1,8 @@
 // Playback page: watch a camera's recordings for a day, one recording or a
-// time range at a time, with a day overview, hour strip and 24 hour timeline.
+// time range at a time, with a day overview, hour strip and shared timeline.
+// Camera, day, range and filter live in the hash query so links, reloads and
+// Back/Forward restore the view; the clock format and timezone follow
+// /api/config.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
@@ -35,17 +38,24 @@ import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
 import { api } from "../api";
 import type { Camera } from "../types";
-import { clock, count, size } from "../lib/format";
+import { clock as formatClock, count, size } from "../lib/format";
 import { usePolling } from "../hooks/usePolling";
 import { usePlaybackDay } from "../hooks/usePlaybackDay";
 import {
   DAY,
+  DEFAULT_CLOCK,
   clampSpan,
+  clockFromConfig,
+  dayKey,
   filterRecordings,
   hourOf,
-  hourRange,
+  hourSpans,
   length,
+  nextRecording,
   overlaps,
+  pickerRange,
+  playbackHash,
+  playbackStateFromHash,
   rangeLabel,
   recordingAt,
   recordingEnd,
@@ -54,6 +64,7 @@ import {
   summaryTotals,
   timeOf,
   totals,
+  type PlaybackClock,
   type PlaybackRange,
   type Recording,
   type RecordingFilter,
@@ -65,6 +76,7 @@ import PlaybackTimeline from "../components/PlaybackTimeline";
 import type { TimelineEvent } from "../lib/timeline";
 
 type RangePickerValue = [Dayjs | null, Dayjs | null] | null;
+type PlaybackConfig = { ui?: { time_format?: string; timezone?: string } };
 
 // Field puts a visible name above one control.
 function Field({ label, children, style }: { label: string; children: ReactNode; style?: CSSProperties }) {
@@ -86,6 +98,7 @@ function RecordingsCard({
   day,
   selected,
   filter,
+  clock,
   onFilterChange,
   onPlay,
   recordings,
@@ -97,6 +110,7 @@ function RecordingsCard({
   day: Dayjs;
   selected?: string;
   filter: RecordingFilter;
+  clock: PlaybackClock;
   onFilterChange: (f: RecordingFilter) => void;
   onPlay: (r: Recording) => void;
   recordings: Recording[] | undefined;
@@ -113,7 +127,8 @@ function RecordingsCard({
 
   const all = recordings ?? [];
   const filtered = useMemo(() => filterRecordings(all, filter), [all, filter]);
-  const t = useMemo(() => totals(all), [all]);
+  const shown = filter === "all" ? all : filtered;
+  const t = useMemo(() => totals(shown), [shown]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / 20));
   const currentPage = Math.min(page, pageCount);
 
@@ -122,7 +137,7 @@ function RecordingsCard({
       title: "Start",
       dataIndex: "start_time",
       key: "start_time",
-      render: (v: number) => <span title={clock(v)}>{timeOf(v)}</span>,
+      render: (v: number) => <span title={formatClock(v)}>{timeOf(v, clock)}</span>,
       sorter: (a, b) => a.start_time - b.start_time,
       defaultSortOrder: "descend",
     },
@@ -158,16 +173,13 @@ function RecordingsCard({
       width: 104,
       render: (_: unknown, r: Recording) => {
         const active = r.id === selected;
+        const at = timeOf(r.start_time, clock);
         return (
           <Button
             type="link"
             size="small"
             icon={<PlayCircleOutlined />}
-            aria-label={
-              active
-                ? `Playing the recording at ${timeOf(r.start_time)}`
-                : `Play the recording at ${timeOf(r.start_time)}`
-            }
+            aria-label={active ? `Playing the recording at ${at}` : `Play the recording at ${at}`}
             onClick={(e) => {
               e.stopPropagation();
               onPlay(r);
@@ -216,8 +228,9 @@ function RecordingsCard({
         <Flex vertical gap={8}>
           {recordings && recordings.length > 0 && (
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-              {count(recordings.length, "recording")} · {length(t.duration)} · {size(t.bytes)}
+              {count(shown.length, "recording")} · {length(t.duration)} · {size(t.bytes)}
               {t.motion > 0 && ` · ${t.motion} with motion`}
+              {filter !== "all" ? " (filtered)" : ""}
             </Typography.Text>
           )}
           <Flex justify="space-between" align="center" wrap gap={8}>
@@ -280,28 +293,80 @@ function RecordingsCard({
 
 export default function Playback() {
   const { token } = theme.useToken();
-  const [camera, setCamera] = useState<string>();
-  const [day, setDay] = useState<Dayjs>(() => dayjs());
-  const [range, setRange] = useState<PlaybackRange | null>(null);
+  const initial = useMemo(() => playbackStateFromHash(typeof window === "undefined" ? "" : window.location.hash), []);
+  const [camera, setCamera] = useState<string | undefined>(initial.camera);
+  const [day, setDay] = useState<Dayjs>(() => {
+    if (!initial.day) return dayjs();
+    const d = dayjs(initial.day);
+    return d.isAfter(dayjs(), "day") ? dayjs() : d;
+  });
+  const [range, setRange] = useState<PlaybackRange | null>(initial.range);
   const [clip, setClip] = useState<PlaybackRange | null>(null);
-  const [selected, setSelected] = useState<string>();
-  const [cursor, setCursor] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<Recording[] | null>(null);
+  const [cursor, setCursor] = useState<number | null>(initial.range?.from ?? null);
+  const [playWall, setPlayWall] = useState<number | null>(initial.range?.from ?? null);
+  const [playback, setPlayback] = useState<{ playing: boolean; ended: boolean }>({ playing: false, ended: false });
   const [notice, setNotice] = useState<string>();
-  const [filter, setFilter] = useState<RecordingFilter>("all");
+  const [filter, setFilter] = useState<RecordingFilter>(initial.filter);
+  const [scrub, setScrub] = useState<number | null>(null);
+  const [pendingNow, setPendingNow] = useState<number | null>(null);
+  const [nextAfter, setNextAfter] = useState<Recording | null | undefined>(undefined);
+  const [nextChecked, setNextChecked] = useState(false);
   const playerRef = useRef<PlaybackPlayerHandle>(null);
+  const mountedRef = useRef(false);
+  const skipPushRef = useRef(false);
 
   const loadCameras = useCallback(() => api<Camera[]>("/api/cameras"), []);
-  const { data: cameras, error: camerasError } = usePolling(loadCameras, 30000);
+  const { data: cameras, error: camerasError, reload: reloadCameras } = usePolling(loadCameras, 30000);
 
+  const loadConfig = useCallback(() => api<PlaybackConfig>("/api/config"), []);
+  const configQuery = usePolling(loadConfig, 60000);
+  const clock = useMemo<PlaybackClock>(
+    () => (configQuery.data ? clockFromConfig(configQuery.data.ui) : DEFAULT_CLOCK),
+    [configQuery.data],
+  );
+  const timezone = clock.timezone;
+
+  // A camera from the link may be gone; fall back to the first camera.
   useEffect(() => {
-    if (!camera && cameras && cameras.length > 0) setCamera(cameras[0].name);
+    if (!cameras || cameras.length === 0) return;
+    if (!camera || !cameras.some((c) => c.name === camera)) {
+      setCamera(cameras[0].name);
+    }
   }, [camera, cameras]);
 
   const dayStr = day.format(DAY);
-  const data = usePlaybackDay(camera, dayStr);
-  const { from, before, recordings, summary, summaryError, days, motion, events, reload } = data;
+  const isToday = day.isSame(dayjs(), "day");
+  const data = usePlaybackDay(camera, dayStr, timezone);
+  const {
+    from,
+    before,
+    recordings,
+    summary,
+    summaryError,
+    summaryLoading,
+    summaryReload,
+    days,
+    daysError,
+    daysReload,
+    eventDays,
+    eventDaysError,
+    eventDaysReload,
+    motion,
+    motionError,
+    motionLoading,
+    motionReload,
+    events,
+    eventsError,
+    eventsLoading,
+    eventsReload,
+    eventsTruncated,
+    reload,
+  } = data;
   const recList = recordings.data;
+  const playerRecordings = pinned ?? recList;
 
+  const spans = useMemo(() => hourSpans(dayStr, timezone), [dayStr, timezone]);
   const hours = useMemo(() => summaryForDay(summary, dayStr)?.hours ?? [], [summary, dayStr]);
   const hourTotals = useMemo(() => summaryTotals(hours), [hours]);
   const hoursText = useMemo(() => {
@@ -322,23 +387,105 @@ export default function Playback() {
 
   const selectedHour = useMemo(() => {
     if (!range) return null;
-    for (let h = 0; h < 24; h++) {
-      const r = hourRange(dayStr, h);
-      if (range.from === r.from && range.to === r.to) return h;
-    }
-    return null;
-  }, [range, dayStr]);
+    const found = spans.find((s) => range.from === s.from && range.to === s.to);
+    return found ? found.index : null;
+  }, [range, spans]);
 
-  const rangePickerValue: RangePickerValue = range
-    ? [dayjs.unix(range.from), dayjs.unix(range.to)]
-    : null;
+  const rangePickerValue: RangePickerValue = range ? [dayjs.unix(range.from), dayjs.unix(range.to)] : null;
+
+  // Keep camera, day, range and filter in the hash query. The first write
+  // replaces the entry; later user actions push a history entry so Back and
+  // Forward walk through playback views.
+  const nextHash = useMemo(
+    () => playbackHash({ camera, day: dayStr, range, filter }),
+    [camera, dayStr, range, filter],
+  );
+  useEffect(() => {
+    if (!camera) return;
+    const current = typeof window === "undefined" ? "" : window.location.hash;
+    if (current === nextHash) {
+      mountedRef.current = true;
+      skipPushRef.current = false;
+      return;
+    }
+    const method = !mountedRef.current || skipPushRef.current ? "replaceState" : "pushState";
+    window.history[method](null, "", nextHash);
+    mountedRef.current = true;
+    skipPushRef.current = false;
+  }, [camera, nextHash]);
+
+  // Back/forward or a link changes the hash under us.
+  useEffect(() => {
+    const apply = () => {
+      const hash = typeof window === "undefined" ? "" : window.location.hash;
+      if (!hash.startsWith("#/playback")) return;
+      const parsed = playbackStateFromHash(hash);
+      skipPushRef.current = true;
+      const list = cameras ?? [];
+      const nextCam = parsed.camera && list.some((c) => c.name === parsed.camera) ? parsed.camera : list[0]?.name ?? parsed.camera;
+      setCamera(nextCam);
+      if (parsed.day) {
+        const d = dayjs(parsed.day);
+        setDay(d.isAfter(dayjs(), "day") ? dayjs() : d);
+      } else {
+        setDay(dayjs());
+      }
+      setFilter(parsed.filter);
+      setNotice(undefined);
+      setScrub(null);
+      setPendingNow(null);
+      setPlayback({ playing: false, ended: false });
+      setNextAfter(undefined);
+      setNextChecked(false);
+      setPinned(null);
+      if (parsed.range) {
+        setRange(parsed.range);
+        setCursor(parsed.range.from);
+        setPlayWall(parsed.range.from);
+        setClip(null);
+      } else {
+        setRange(null);
+        setClip(null);
+        setCursor(null);
+        setPlayWall(null);
+      }
+    };
+    window.addEventListener("popstate", apply);
+    window.addEventListener("hashchange", apply);
+    return () => {
+      window.removeEventListener("popstate", apply);
+      window.removeEventListener("hashchange", apply);
+    };
+  }, [cameras]);
+
+  // A selected range is validated once the day's recordings are loaded. A
+  // link or range picked while loading starts when the data arrives.
+  useEffect(() => {
+    if (!range || clip || !recList) return;
+    const span = clampSpan(range);
+    if (overlaps(recList, span.from, span.to)) {
+      setClip(span);
+      return;
+    }
+    setNotice("No recordings in the selected range.");
+  }, [range, clip, recList]);
+
+  const clearNext = () => {
+    setNextAfter(undefined);
+    setNextChecked(false);
+  };
 
   const reset = () => {
     setRange(null);
     setClip(null);
-    setSelected(undefined);
     setCursor(null);
+    setPlayWall(null);
     setNotice(undefined);
+    setScrub(null);
+    setPendingNow(null);
+    setPinned(null);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
   };
 
   const pickCamera = (name: string) => {
@@ -349,68 +496,139 @@ export default function Playback() {
 
   const pickDay = (d: Dayjs | null) => {
     if (!d) return;
+    if (d.isAfter(dayjs(), "day")) return; // no future days
     setDay(d);
     setFilter("all");
     reset();
   };
 
-  const shiftDay = (n: number) => pickDay(day.add(n, "day"));
+  const shiftDay = (n: number) => {
+    const target = day.add(n, "day");
+    if (target.isAfter(dayjs(), "day")) return;
+    pickDay(target);
+  };
 
   const goToday = () => pickDay(dayjs());
+
+  const resolveNow = useCallback(
+    (at: number, list: Recording[]) => {
+      setNotice(undefined);
+      setCursor(at);
+      const rec = recordingAt(list, at);
+      if (rec) {
+        const r = { from: Math.max(rec.start_time, at - 300), to: Math.min(recordingEnd(rec), at) };
+        if (r.to - r.from >= 1) {
+          setRange(r);
+          setClip(r);
+          setPlayWall(r.from);
+          setPlayback({ playing: false, ended: false });
+          setNextAfter(undefined);
+          setNextChecked(false);
+          return;
+        }
+      }
+      setRange(null);
+      setClip(null);
+      setPlayWall(null);
+      setNotice(`No recording at ${timeOf(at, clock)}.`);
+    },
+    [clock],
+  );
 
   const goNow = () => {
     const now = dayjs();
     const at = now.unix();
     const sameDay = now.format(DAY) === dayStr;
-    setDay(now);
-    setFilter("all");
-    setSelected(undefined);
-    setNotice(undefined);
-    setCursor(at);
-    const list = sameDay ? recList : undefined;
-    const rec = list ? recordingAt(list, at) : undefined;
-    if (rec) {
-      const r = { from: Math.max(rec.start_time, at - 300), to: Math.min(recordingEnd(rec), at) };
-      if (r.to - r.from >= 1) {
-        setRange(r);
-        setClip(r);
-        return;
-      }
+    if (!sameDay) {
+      setDay(now);
+      setFilter("all");
+      setRange(null);
+      setClip(null);
+      setCursor(at);
+      setPlayWall(null);
+      setNotice(undefined);
+      setScrub(null);
+      setPinned(null);
+      setPlayback({ playing: false, ended: false });
+      clearNext();
+      setPendingNow(at);
+      return;
     }
-    setRange(null);
-    setClip(null);
-    if (list) setNotice(`No recording at ${timeOf(at)}.`);
+    if (recList === undefined) {
+      if (recordings.error) setNotice("The recordings could not be read.");
+      else setNotice("Recordings are still loading.");
+      return;
+    }
+    setFilter("all");
+    setPendingNow(null);
+    resolveNow(at, recList);
   };
+
+  // Resolve Now once the recordings of its day arrive.
+  useEffect(() => {
+    if (pendingNow == null) return;
+    if (recordings.error) {
+      setPendingNow(null);
+      setNotice("The recordings could not be read.");
+      return;
+    }
+    if (recList === undefined) return;
+    if (dayKey(pendingNow, timezone) !== dayStr) {
+      setPendingNow(null);
+      return;
+    }
+    const at = pendingNow;
+    setPendingNow(null);
+    resolveNow(at, recList);
+  }, [pendingNow, recList, recordings.error, dayStr, timezone, resolveNow]);
 
   const clearSelection = () => {
     setRange(null);
     setClip(null);
-    setSelected(undefined);
     setNotice(undefined);
+    setScrub(null);
+    setPlayWall(null);
+    setPinned(null);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
   };
 
   const selectRange = (input: PlaybackRange) => {
     const ordered = snapRange(input.from, input.to);
     const span = clampSpan(ordered);
-    setSelected(undefined);
     setNotice(undefined);
+    setPinned(null);
     setRange(ordered);
     setCursor(ordered.from);
+    setPlayWall(ordered.from);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
     if (recList && !overlaps(recList, span.from, span.to)) {
       setClip(null);
       setNotice("No recordings in the selected range.");
       return;
     }
-    setClip(span);
+    setClip(recList ? span : null);
   };
 
   const playRecording = (r: Recording) => {
     const start = r.start_time;
     const end = recordingEnd(r);
+    const recDay = dayKey(start, timezone);
+    if (recDay !== dayStr) {
+      // A next recording can be on a later day: follow it there.
+      setDay(dayjs.unix(start));
+      setFilter("all");
+    }
+    setPinned(recDay !== dayStr ? [r] : null);
     setRange({ from: start, to: end });
-    setSelected(r.id);
     setCursor(start);
+    setPlayWall(start);
     setNotice(undefined);
+    setScrub(null);
+    setPendingNow(null);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
     setClip(clampSpan({ from: start, to: end }));
   };
 
@@ -419,39 +637,55 @@ export default function Playback() {
       clearSelection();
       return;
     }
-    const at = (t: Dayjs) =>
-      day
-        .startOf("day")
-        .add(t.hour(), "hour")
-        .add(t.minute(), "minute")
-        .add(t.second(), "second");
-    const start = at(v[0]);
-    let end = at(v[1]);
-    if (!end.isAfter(start)) end = end.add(1, "day");
-    selectRange({ from: start.unix(), to: end.unix() });
+    const asWall = (t: Dayjs) => ({
+      hour: t.hour(),
+      minute: t.minute(),
+      second: t.second(),
+      millisecond: t.millisecond(),
+    });
+    const picked = pickerRange(from, before, spans, asWall(v[0]), asWall(v[1]));
+    if (!picked.range) {
+      setNotice(picked.error);
+      return;
+    }
+    selectRange(picked.range);
   };
 
   const onTimelineSeek = (t: number) => {
-    setNotice(undefined);
-    setCursor(t);
-    if (clip && playerRef.current?.seekToWall(t)) return;
-    const rec = recList ? recordingAt(recList, t) : undefined;
+    setScrub(null);
+    if (clip && playerRef.current?.seekToWall(t)) {
+      setNotice(undefined);
+      setPlayWall(t);
+      return;
+    }
+    if (recList === undefined) {
+      // The day's recordings are still loading: do not start a clip that may not exist.
+      setNotice(recordings.error ? "The recordings could not be read." : "Recordings are still loading.");
+      return;
+    }
+    const rec = recordingAt(recList, t);
     if (rec) {
       const end = recordingEnd(rec);
-      setSelected(rec.id);
+      setNotice(undefined);
+      setPinned(null);
       setRange({ from: t, to: end });
+      setCursor(t);
+      setPlayWall(t);
+      setPlayback({ playing: false, ended: false });
+      clearNext();
       setClip(clampSpan({ from: t, to: end }));
       return;
     }
-    if (!recList) {
-      // The day's recordings are still loading: play from here to the day's end.
-      setSelected(undefined);
-      const span = clampSpan({ from: t, to: before });
-      setRange(span);
-      setClip(span);
-      return;
-    }
-    setNotice(`No recording at ${timeOf(t)}.`);
+    // Empty time: stop any old clip so it cannot keep playing or snap the
+    // cursor back, and leave the cursor where it was clicked.
+    setClip(null);
+    setRange(null);
+    setPinned(null);
+    setCursor(t);
+    setPlayWall(null);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
+    setNotice(`No recording at ${timeOf(t, clock)}.`);
   };
 
   const onTimelineMoveCursor = (t: number) => {
@@ -459,46 +693,136 @@ export default function Playback() {
     setCursor(t);
   };
 
+  const onScrubbing = useCallback((active: boolean, t: number | null) => {
+    setScrub(active && t != null ? t : null);
+  }, []);
+
   // Clicking an event span on the timeline plays that event's range: from its
   // start to its end when known, or to the end of the recording when ongoing.
   const playTimelineEvent = (event: TimelineEvent) => {
-    setNotice(undefined);
-    const rec = recList ? recordingAt(recList, event.start_time) : undefined;
+    setScrub(null);
+    if (recList === undefined) {
+      setNotice(recordings.error ? "The recordings could not be read." : "Recordings are still loading.");
+      return;
+    }
+    const rec = recordingAt(recList, event.start_time);
     if (!rec) {
       onTimelineSeek(event.start_time);
       return;
     }
+    setNotice(undefined);
     const recEnd = recordingEnd(rec);
     const start = event.start_time;
     const rawEnd = event.end_time != null ? Math.min(recEnd, Math.max(event.end_time, start + 1)) : recEnd;
     const end = rawEnd > start ? rawEnd : recEnd;
-    setSelected(rec.id);
+    setPinned(null);
     setCursor(start);
+    setPlayWall(start);
     setRange({ from: start, to: end });
+    setPlayback({ playing: false, ended: false });
+    clearNext();
     setClip(clampSpan({ from: start, to: Math.min(end, start + 25 * 3600) }));
   };
 
-  const pickHour = (hour: number) => {
-    const r = hourRange(dayStr, hour);
-    const info = hours.find((h) => h.hour === String(hour).padStart(2, "0"));
+  const pickHour = (index: number) => {
+    const span = spans[index];
+    if (!span) return;
+    if (summary === undefined) {
+      setNotice(summaryError ? "The hour summary is unavailable." : "The hours are still loading.");
+      return;
+    }
+    const info = hours.find((h) => h.hour === span.key);
     if (info && info.duration > 0) {
-      selectRange(r);
+      selectRange({ from: span.from, to: span.to });
     } else {
       setRange(null);
       setClip(null);
-      setSelected(undefined);
-      setCursor(r.from);
-      setNotice(`No recordings in ${hourOf(r.from)}–${hourOf(r.to)}.`);
+      setPinned(null);
+      setCursor(span.from);
+      setPlayWall(null);
+      setPlayback({ playing: false, ended: false });
+      clearNext();
+      setNotice(`No recordings in ${hourOf(span.from, clock)}–${hourOf(span.to, clock)}.`);
     }
   };
 
   const onPlayerTime = useCallback((wall: number) => {
+    setPlayWall(wall);
     setCursor((prev) => (prev === wall ? prev : wall));
   }, []);
 
-  if (camerasError) return <Alert type="error" showIcon title="The cameras cannot be read" description={camerasError} />;
+  const onPlaybackChange = useCallback((state: { playing: boolean; ended: boolean }) => {
+    setPlayback((prev) => (prev.playing === state.playing && prev.ended === state.ended ? prev : state));
+  }, []);
+
+  // The row marked Playing follows the recording the player is actually in,
+  // across gaps and multi-recording ranges, and clears when the clip ends.
+  const activeRecordingId = useMemo(() => {
+    if (!clip || playback.ended) return undefined;
+    const list = playerRecordings ?? recList;
+    if (!list || list.length === 0) return undefined;
+    const wall = playWall != null && playWall >= clip.from - 1 && playWall <= clip.to + 1 ? playWall : clip.from;
+    const rec = recordingAt(list, wall);
+    if (rec) return rec.id;
+    const upcoming = list
+      .filter((r) => r.start_time > wall && r.start_time < clip.to)
+      .sort((a, b) => a.start_time - b.start_time)[0];
+    return upcoming?.id;
+  }, [clip, playback.ended, playerRecordings, recList, playWall]);
+
+  // When a clip ends, look for the next recording: first in the loaded day,
+  // then across the following days, so Next works past midnight too.
+  useEffect(() => {
+    if (!playback.ended || !clip || !camera) return;
+    if (nextChecked) return;
+    const local = recList ? nextRecording(recList, clip.to) : undefined;
+    if (local) {
+      setNextAfter(local);
+      setNextChecked(true);
+      return;
+    }
+    let alive = true;
+    const after = clip.to;
+    const limit = after + 48 * 3600;
+    api<Recording[]>(`/api/${encodeURIComponent(camera)}/recordings?after=${after}&before=${limit}`)
+      .then((list) => {
+        if (!alive) return;
+        const found = [...list]
+          .filter((r) => r.start_time > after)
+          .sort((a, b) => a.start_time - b.start_time)[0];
+        setNextAfter(found ?? null);
+        setNextChecked(true);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setNextAfter(null);
+        setNextChecked(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [playback.ended, clip, camera, recList, nextChecked]);
+
+  if (camerasError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        title="The cameras cannot be read"
+        description={camerasError}
+        action={
+          <Button size="small" onClick={reloadCameras}>
+            Try again
+          </Button>
+        }
+      />
+    );
+  }
   if (!cameras) return <Skeleton active paragraph={{ rows: 4 }} />;
   if (cameras.length === 0) return <Empty description="No cameras in the pool." />;
+
+  const rangeFormat = clock.hour12 ? "hh:mm:ss A" : "HH:mm:ss";
+  const timelineLoading = recordings.loading || motionLoading || eventsLoading;
 
   return (
     <Flex vertical gap={16}>
@@ -524,36 +848,64 @@ export default function Playback() {
                   aria-label="Pick a day"
                   allowClear={false}
                   value={day}
+                  disabledDate={(d) => d.isAfter(dayjs(), "day")}
                   onChange={(d) => pickDay(d)}
                   style={{ width: 148 }}
                   cellRender={(current, info) => {
                     if (info.type !== "date") return info.originNode;
-                    if (!days[(current as Dayjs).format(DAY)]) return info.originNode;
+                    const key = (current as Dayjs).format(DAY);
+                    const hasRecordings = !!days[key];
+                    const eventCount = eventDays[key] ?? 0;
+                    if (!hasRecordings && eventCount === 0) return info.originNode;
                     return (
                       <span style={{ position: "relative", display: "inline-block" }}>
                         {info.originNode}
-                        <span
-                          aria-hidden
-                          style={{
-                            position: "absolute",
-                            left: "50%",
-                            bottom: -4,
-                            width: 4,
-                            height: 4,
-                            borderRadius: 2,
-                            background: token.colorPrimary,
-                            transform: "translateX(-50%)",
-                          }}
-                        />
+                        {hasRecordings && (
+                          <span
+                            aria-hidden
+                            data-marker="recording"
+                            style={{
+                              position: "absolute",
+                              left: "50%",
+                              bottom: -4,
+                              width: 4,
+                              height: 4,
+                              borderRadius: 2,
+                              background: token.colorPrimary,
+                              transform: "translateX(-50%)",
+                            }}
+                          />
+                        )}
+                        {eventCount > 0 && (
+                          <span
+                            aria-hidden
+                            data-marker="event"
+                            title={`${eventCount} ${eventCount === 1 ? "event" : "events"}`}
+                            style={{
+                              position: "absolute",
+                              right: -1,
+                              top: -1,
+                              width: 5,
+                              height: 5,
+                              borderRadius: "50%",
+                              background: token.colorError,
+                            }}
+                          />
+                        )}
                       </span>
                     );
                   }}
                 />
-                <Button icon={<RightOutlined />} aria-label="Next day" onClick={() => shiftDay(1)} />
+                <Button
+                  icon={<RightOutlined />}
+                  aria-label="Next day"
+                  onClick={() => shiftDay(1)}
+                  disabled={isToday}
+                />
               </Flex>
             </Field>
             <Space size={4} wrap>
-              <Button onClick={goToday} disabled={day.isSame(dayjs(), "day")}>
+              <Button onClick={goToday} disabled={isToday}>
                 Today
               </Button>
               <Tooltip title="Go to today at the current time">
@@ -562,15 +914,37 @@ export default function Playback() {
                 </Button>
               </Tooltip>
             </Space>
-            <Field label="Range (optional, plays at most 25 hours)" style={{ flex: "1 1 250px", minWidth: 210 }}>
+            <Field label="Range (same day, plays at most 25 hours)" style={{ flex: "1 1 250px", minWidth: 210 }}>
               <TimePicker.RangePicker
                 style={{ width: "100%" }}
                 value={rangePickerValue}
                 onChange={pickRangePicker}
-                format="HH:mm:ss"
+                format={rangeFormat}
+                use12Hours={clock.hour12}
+                order={false}
               />
             </Field>
           </Flex>
+
+          {(daysError || eventDaysError) && (
+            <Alert
+              type="warning"
+              showIcon
+              title="Calendar markers could not be read"
+              description={daysError || eventDaysError}
+              action={
+                <Button
+                  size="small"
+                  onClick={() => {
+                    if (daysError) daysReload();
+                    if (eventDaysError) eventDaysReload();
+                  }}
+                >
+                  Try again
+                </Button>
+              }
+            />
+          )}
 
           <div>
             <Flex justify="space-between" align="center" wrap gap={8} style={{ marginBottom: 6 }}>
@@ -584,7 +958,33 @@ export default function Playback() {
                 {day.format("dddd, MMMM D, YYYY")}
               </Typography.Text>
             </Flex>
-            <PlaybackHours hours={hours} selectedHour={selectedHour} onPick={pickHour} />
+            {summaryError && (
+              <Alert
+                type={summary === undefined ? "error" : "warning"}
+                showIcon
+                title={
+                  summary === undefined
+                    ? "The hour summary cannot be read"
+                    : "The hour summary may be out of date"
+                }
+                description={summaryError}
+                action={
+                  <Button size="small" onClick={summaryReload}>
+                    Try again
+                  </Button>
+                }
+                style={{ marginBottom: 8 }}
+              />
+            )}
+            <PlaybackHours
+              hours={hours}
+              spans={spans}
+              clock={clock}
+              timezone={timezone}
+              selectedHour={selectedHour}
+              onPick={pickHour}
+              loading={summaryLoading}
+            />
           </div>
         </Flex>
       </Card>
@@ -598,7 +998,7 @@ export default function Playback() {
               extra={
                 clip && camera ? (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {camera} · {rangeLabel(clip.from, clip.to)}
+                    {camera} · {rangeLabel(clip.from, clip.to, clock)}
                   </Typography.Text>
                 ) : undefined
               }
@@ -608,9 +1008,14 @@ export default function Playback() {
                 camera={camera ?? ""}
                 clip={clip}
                 playlist={playlist}
-                recordings={recList}
+                recordings={playerRecordings}
+                clock={clock}
+                nextAfter={nextAfter}
+                nextChecked={nextChecked}
+                scrubTarget={scrub}
                 onTime={onPlayerTime}
                 onPlayNext={playRecording}
+                onPlaybackChange={onPlaybackChange}
               />
             </Card>
 
@@ -623,14 +1028,41 @@ export default function Playback() {
                 events={events}
                 cursor={cursor}
                 selection={range}
+                clock={clock}
                 onSeek={onTimelineSeek}
                 onMoveCursor={onTimelineMoveCursor}
+                onScrubbing={onScrubbing}
                 onSelectRange={selectRange}
                 onClearSelection={clearSelection}
                 onEventActivate={playTimelineEvent}
-                loading={recordings.loading}
+                loading={timelineLoading}
                 emptyMessage="No motion or events on this day."
               />
+              {(motionError || eventsError) && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="Some timeline data could not be read"
+                  description={[motionError, eventsError].filter(Boolean).join(" · ")}
+                  action={
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        if (motionError) motionReload();
+                        if (eventsError) eventsReload();
+                      }}
+                    >
+                      Try again
+                    </Button>
+                  }
+                  style={{ marginTop: 8 }}
+                />
+              )}
+              {eventsTruncated && (
+                <Typography.Text type="secondary" style={{ display: "block", fontSize: 12, marginTop: 8 }}>
+                  Showing the newest {events.length} events kept by the node for this day.
+                </Typography.Text>
+              )}
               {notice && (
                 <Alert
                   type="info"
@@ -651,8 +1083,9 @@ export default function Playback() {
               key={`${camera}-${dayStr}`}
               camera={camera}
               day={day}
-              selected={selected}
+              selected={activeRecordingId}
               filter={filter}
+              clock={clock}
               onFilterChange={setFilter}
               onPlay={playRecording}
               recordings={recordings.data}
