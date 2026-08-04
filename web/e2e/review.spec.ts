@@ -1,4 +1,6 @@
-// Review: the day timeline, filters, event cards, detail drawer and mobile layout.
+// Review: the rolling Last 24 Hours default, day timeline, filters, event
+// cards, detail drawer, previews, multi-select, Motion mode, sharing/mobile
+// and accessibility. API routes are mocked so every state is deterministic.
 import { expect, test, type Page } from "@playwright/test";
 
 const now = new Date();
@@ -19,6 +21,11 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
 );
+// A real one second MP4 so hover previews and the drawer clip player can load
+// metadata and play in Chromium while has_clip stays false like live events.
+const CLIP_MP4 = Buffer.from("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", "base64");
+
+const DAY_ROUTE = `/aerie/#/review?range=day&day=${today}`;
 
 type ReviewEvent = {
   id: string;
@@ -93,12 +100,44 @@ const bins = [
   { start_time: at(5, 40), motion: 90, camera: "cam1" },
 ];
 
-type MockOptions = { empty?: boolean; errors?: boolean; deleteFails?: boolean };
+const CONFIG_24H = {
+  ui: { time_format: "24hour" },
+  cameras: { cam0: { zones: { porch: {} } }, cam1: { zones: { drive: {} } } },
+  camera_groups: {},
+  zones: {},
+};
+
+type MockOptions = {
+  empty?: boolean;
+  errors?: boolean;
+  deleteFails?: boolean;
+  events?: ReviewEvent[];
+  many?: number;
+  config?: unknown;
+  clip?: "missing" | "ok";
+  previews?: "missing" | "ok";
+  motionEmpty?: boolean;
+  linked?: Record<string, ReviewEvent>;
+};
 
 async function mockReview(page: Page, options: MockOptions = {}) {
+  const manyEvents = options.many
+    ? Array.from({ length: options.many }, (_, i): ReviewEvent => ({
+        ...motion,
+        id: `ev-many-${String(i).padStart(3, "0")}`,
+        label: i % 2 === 0 ? "person" : "motion",
+        sub_label: null,
+        start_time: dayStart + 60 + i * 45,
+        end_time: dayStart + 60 + i * 45 + 30,
+      }))
+    : null;
   const state = {
-    events: options.empty ? [] : [person, motion, car],
+    events: options.events ?? manyEvents ?? (options.empty ? [] : [person, motion, car]),
     eventsCalls: [] as string[],
+    motionCalls: [] as string[],
+    daysCalls: [] as string[],
+    previewCalls: [] as string[],
+    clipCalls: [] as string[],
     deleteCalls: [] as string[],
     failing: !!options.errors,
   };
@@ -108,14 +147,37 @@ async function mockReview(page: Page, options: MockOptions = {}) {
     const path = url.pathname;
     const method = req.method();
 
+    if (path === "/api/config") return route.fulfill({ json: options.config ?? CONFIG_24H });
     if (path === "/api/cameras") {
-      return route.fulfill({ json: options.empty ? [] : [{ name: "cam0", running_here: true }, { name: "cam1", running_here: true }] });
+      return route.fulfill({
+        json: options.empty ? [] : [{ name: "cam0", running_here: true }, { name: "cam1", running_here: true }],
+      });
     }
-    if (path === "/api/labels") return route.fulfill({ json: options.empty ? [] : ["person", "car", "motion"] });
-    if (path === "/api/recordings/summary") return route.fulfill({ json: { [today]: true } });
+    if (path === "/api/labels") return route.fulfill({ json: ["person", "car", "motion"] });
+    if (path === "/api/recordings/summary") {
+      state.daysCalls.push(url.search);
+      return route.fulfill({ json: { [today]: true } });
+    }
+    if (path.startsWith("/api/preview/")) {
+      state.previewCalls.push(path);
+      const parts = path.split("/");
+      const camera = decodeURIComponent(parts[3] ?? "");
+      const start = parts[5] ?? "0";
+      const end = parts[7] ?? "1";
+      if (options.previews === "ok") {
+        return route.fulfill({
+          json: [{ camera, src: `/vod/${camera}/start/${start}/end/${end}/master.m3u8`, type: "application/vnd.apple.mpegurl" }],
+        });
+      }
+      return route.fulfill({ status: 404, json: { message: "No previews found." } });
+    }
+    if (path.startsWith("/vod/")) {
+      return route.fulfill({ status: 200, contentType: "application/vnd.apple.mpegurl", body: "#EXTM3U\n" });
+    }
     if (path === "/api/review/activity/motion") {
+      state.motionCalls.push(url.search);
       if (state.failing) return route.fulfill({ status: 500, json: { message: "motion is down" } });
-      return route.fulfill({ json: options.empty ? [] : bins });
+      return route.fulfill({ json: options.motionEmpty || options.empty ? [] : bins });
     }
     if (path === "/api/events" && method === "GET") {
       state.eventsCalls.push(url.search);
@@ -126,11 +188,21 @@ async function mockReview(page: Page, options: MockOptions = {}) {
       return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
     }
     if (/^\/api\/events\/[^/]+\/clip\.mp4$/.test(path)) {
-      // The mocked flows do not carry video; the drawer shows its clip failure state.
+      state.clipCalls.push(path);
+      if (options.clip === "ok") {
+        return route.fulfill({ status: 200, contentType: "video/mp4", body: CLIP_MP4 });
+      }
       return route.fulfill({ status: 404, json: { message: "No clip" } });
     }
-    if (/^\/api\/events\/[^/]+$/.test(path) && method === "DELETE") {
-      const id = path.split("/").pop()!;
+    const one = /^\/api\/events\/([^/]+)$/.exec(path);
+    if (one && method === "GET") {
+      const id = decodeURIComponent(one[1]);
+      const found = options.linked?.[id] ?? state.events.find((e) => e.id === id);
+      if (found) return route.fulfill({ json: found });
+      return route.fulfill({ status: 404, json: { message: "Event not found." } });
+    }
+    if (one && method === "DELETE") {
+      const id = decodeURIComponent(one[1]);
       state.deleteCalls.push(id);
       if (options.deleteFails) return route.fulfill({ status: 500, json: { message: "delete failed" } });
       state.events = state.events.filter((e) => e.id !== id);
@@ -149,9 +221,69 @@ function xAt(box: { x: number; width: number }, t: number) {
   return box.x + ((t - dayStart) / DAY) * box.width;
 }
 
+async function setRangeValue(locator: import("@playwright/test").Locator, value: string) {
+  await locator.evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+}
+
+test("default view is the rolling Last 24 Hours window and day navigation resets to it", async ({ page }) => {
+  const state = await mockReview(page);
+  await page.goto("/aerie/#/review");
+
+  await expect(page.getByText("Last 24 Hours")).toBeVisible();
+  await expect(page.getByText("3 events")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reset to Last 24 Hours" })).toHaveCount(0);
+
+  // The first requests cover the rolling 24 hour window and ask for 500 events.
+  const firstEventQuery = new URLSearchParams(state.eventsCalls[0]);
+  const before = Number(firstEventQuery.get("before"));
+  const after = Number(firstEventQuery.get("after"));
+  const nowSec = Math.floor(Date.now() / 1000);
+  expect(Math.abs(before - nowSec)).toBeLessThan(15);
+  expect(after).toBe(before - 86400);
+  expect(firstEventQuery.get("limit")).toBe("500");
+  const firstMotionQuery = new URLSearchParams(state.motionCalls[0]);
+  expect(Math.abs(Number(firstMotionQuery.get("before")) - before)).toBeLessThan(15);
+  expect(Number(firstMotionQuery.get("after"))).toBe(Number(firstMotionQuery.get("before")) - 86400);
+
+  // Picking a day switches to that calendar day's bounds and shows day controls.
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayStart = Math.floor(yesterday.getTime() / 1000);
+  await page.getByRole("button", { name: "Previous day" }).click();
+  await expect(page.getByText(dayTitle(yesterday))).toBeVisible();
+  await expect(page.getByRole("button", { name: "Today" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Reset to Last 24 Hours" })).toBeVisible();
+  await expect.poll(() => new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]).get("after")).toBe(String(yesterdayStart));
+  expect(page.url()).toContain("range=day");
+  expect(page.url()).toContain("day=" + dayKey(yesterday));
+
+  // Reset returns to the rolling window.
+  await page.getByRole("button", { name: "Reset to Last 24 Hours" }).click();
+  await expect(page.getByText("Last 24 Hours")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reset to Last 24 Hours" })).toHaveCount(0);
+  await expect
+    .poll(() => {
+      const q = new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]);
+      return Number(q.get("before")) - Number(q.get("after"));
+    })
+    .toBe(86400);
+  expect(page.url()).not.toContain("range=day");
+
+  // Today selects today's calendar day; the next day is disabled.
+  await page.getByRole("button", { name: "Today" }).click();
+  await expect(page.getByText(dayTitle(now))).toBeVisible();
+  await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+});
+
 test("day view shows the motion timeline, event markers and event cards", async ({ page }) => {
   await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
 
   await expect(page.getByRole("heading", { name: "Events" })).toBeVisible();
   await expect(page.getByText("3 events")).toBeVisible();
@@ -224,7 +356,7 @@ test("day view shows the motion timeline, event markers and event cards", async 
 
 test("filters narrow events, show the active count and clear", async ({ page }) => {
   await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByText("3 events")).toBeVisible();
 
   // Text search.
@@ -255,31 +387,79 @@ test("filters narrow events, show the active count and clear", async ({ page }) 
   await expect(page.getByText("Filters", { exact: true })).toBeVisible();
 });
 
-test("day navigation asks for another day and returns to today", async ({ page }) => {
+test("filters offer configured zones and camera groups from /api/config", async ({ page }) => {
+  const config = {
+    ui: { time_format: "24hour" },
+    zones: { configzone: {} },
+    camera_groups: { front: { cameras: ["cam0"] } },
+    cameras: {
+      cam0: { zones: { porch: {}, yard: {} }, objects: { track: ["person", "dog"] }, review: { alerts: { required_zones: ["gate"] } } },
+      cam1: { zones: { drive: {} } },
+    },
+  };
+  await mockReview(page, { config, events: [person, motion, { ...car, zones: ["drive"], entered_zones: [] }] });
+  await page.goto(DAY_ROUTE);
+  await expect(page.getByText("3 events")).toBeVisible();
+
+  // Config-only zone appears even though no event has it.
+  await page.getByRole("combobox", { name: "Filter by zone" }).click();
+  await expect(page.locator('.ant-select-item-option[title="configzone"]')).toBeVisible();
+  await expect(page.locator('.ant-select-item-option[title="gate"]')).toBeVisible();
+  // A zones-only event (entered_zones empty) matches the zone filter too.
+  await page.locator('.ant-select-item-option[title="drive"]').click();
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  await expect(page.locator("#review-event-ev-car")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(page.getByText("3 events")).toBeVisible();
+
+  // Camera group quick filter narrows to its cameras and lands in the URL.
+  await page.getByRole("combobox", { name: "Filter by camera group" }).click();
+  await page.locator('.ant-select-item-option[title="front (1)"]').click();
+  await expect(page.getByText("2 of 3 events")).toBeVisible();
+  await expect(page.locator("#review-event-ev-person")).toBeVisible();
+  await expect(page.locator("#review-event-ev-car")).toHaveCount(0);
+  expect(page.url()).toContain("group=front");
+});
+
+test("all events beyond the old 100 limit load with limit=500", async ({ page }) => {
+  const state = await mockReview(page, { many: 150 });
+  await page.goto(DAY_ROUTE);
+  await expect(page.locator(".review-event-card")).toHaveCount(150);
+  await expect(page.getByText("150 events")).toBeVisible();
+  await expect(page.getByText(/newest 100/)).toHaveCount(0);
+  expect(state.eventsCalls.some((q) => q.includes("limit=500"))).toBe(true);
+});
+
+test("polling refreshes data and shows the New Items To Review banner", async ({ page }) => {
   const state = await mockReview(page);
-  await page.goto("/aerie/#/review");
-  await expect(page.getByText(dayTitle(now))).toBeVisible();
-  await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
-  expect(state.eventsCalls.some((q) => q.includes(`after=${dayStart}`))).toBe(true);
+  await page.goto(DAY_ROUTE);
+  await expect(page.getByText("3 events")).toBeVisible();
+  await expect(page.getByRole("button", { name: "View new review items" })).toHaveCount(0);
 
-  const yesterdayStart = Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime() / 1000);
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  await page.getByRole("button", { name: "Previous day" }).click();
-  await expect(page.getByText(dayTitle(yesterday))).toBeVisible();
-  await expect(page.getByRole("button", { name: "Today" })).toBeEnabled();
-  await expect.poll(() => state.eventsCalls.some((q) => q.includes(`after=${yesterdayStart}`))).toBe(true);
+  // A new event appears on the server; a visibility-triggered poll (the same
+  // refresh path the 30 second interval uses) picks it up.
+  const fresh: ReviewEvent = { ...motion, id: "ev-fresh", label: "person", start_time: at(4, 0), end_time: at(4, 1) };
+  state.events.push(fresh);
+  const callsBefore = state.eventsCalls.length;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => state.eventsCalls.length).toBeGreaterThan(callsBefore);
+  await expect(page.getByText("4 events")).toBeVisible();
+  await expect(page.locator("#review-event-ev-fresh")).toBeVisible();
+  const banner = page.getByRole("button", { name: "View new review items" });
+  await expect(banner).toBeVisible();
+  await expect(banner).toHaveText("New Items To Review");
 
-  await page.getByRole("button", { name: "Next day" }).click();
-  await expect(page.getByText(dayTitle(now))).toBeVisible();
-  await page.getByRole("button", { name: "Previous day" }).click();
-  await page.getByRole("button", { name: "Today" }).click();
-  await expect(page.getByText(dayTitle(now))).toBeVisible();
-  await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+  const beforeClick = state.eventsCalls.length;
+  await banner.click();
+  await expect(banner).toHaveCount(0);
+  await expect.poll(() => state.eventsCalls.length).toBeGreaterThan(beforeClick);
+  await expect(page.locator(".review-event-card")).toHaveCount(4);
 });
 
 test("event drawer shows snapshot, metadata, downloads, navigation and delete", async ({ page }) => {
   const state = await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await page.getByRole("button", { name: /person on cam0/ }).click();
 
   const dialog = page.getByRole("dialog");
@@ -300,13 +480,17 @@ test("event drawer shows snapshot, metadata, downloads, navigation and delete", 
   await expect(dialog.getByText("The clip cannot be played")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
 
-  // Next is the ongoing car without snapshot or clip.
+  // Next is the ongoing car without snapshot; has_clip is false yet the clip
+  // player and download are offered, and the honest error comes from the
+  // failed video request instead of the has_clip flag.
   await dialog.getByRole("button", { name: "Next event" }).click();
   await expect(dialog.getByText("3 of 3")).toBeVisible();
   await expect(dialog.getByText("No snapshot was kept for this event.")).toBeVisible();
-  await expect(dialog.getByText("No clip was kept for this event.")).toBeVisible();
+  await expect(dialog.getByText("No clip was kept for this event.")).toHaveCount(0);
+  await expect(dialog.locator('video[aria-label="Clip of car on cam1"]')).toHaveAttribute("src", "/api/events/ev-car/clip.mp4");
+  await expect(dialog.getByRole("link", { name: "Download clip" })).toHaveAttribute("href", "/api/events/ev-car/clip.mp4");
   await expect(dialog.getByRole("button", { name: "Download snapshot" })).toBeDisabled();
-  await expect(dialog.getByRole("button", { name: "Download clip" })).toBeDisabled();
+  await expect(dialog.getByText("The clip cannot be played")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Next event" })).toBeDisabled();
 
   // Previous goes back to the person, then to motion; delete person.
@@ -327,9 +511,262 @@ test("event drawer shows snapshot, metadata, downloads, navigation and delete", 
   await expect(page.locator(".review-marker")).toHaveCount(2);
 });
 
+test("clip player and download work for has_clip=false events when the clip exists", async ({ page }) => {
+  const state = await mockReview(page, { clip: "ok" });
+  await page.goto(DAY_ROUTE);
+  await page.getByRole("button", { name: /car on cam1/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+
+  // Live-like event: has_clip is false but the clip endpoint serves the file.
+  const clip = dialog.locator('video[aria-label="Clip of car on cam1"]');
+  await expect(clip).toHaveAttribute("src", "/api/events/ev-car/clip.mp4");
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  expect(await clip.evaluate((v: HTMLVideoElement) => v.duration)).toBeGreaterThan(0.5);
+  await expect(dialog.getByText("The clip cannot be played")).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "Download clip" })).toBeEnabled();
+  expect(state.clipCalls).toContain("/api/events/ev-car/clip.mp4");
+});
+
+test("open drawer stays fresh when the event changes on reload", async ({ page }) => {
+  const state = await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  await page.getByRole("button", { name: /person on cam0/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("80% now, 92% at most")).toBeVisible();
+
+  state.events = state.events.map((e) =>
+    e.id === "ev-person" ? { ...e, end_time: null, score: 0.5, top_score: 0.55, entered_zones: ["porch", "drive"] } : e,
+  );
+  const callsBefore = state.eventsCalls.length;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => state.eventsCalls.length).toBeGreaterThan(callsBefore);
+  await expect(dialog.getByText("50% now, 55% at most")).toBeVisible();
+  await expect(dialog.getByText("Still going")).toBeVisible();
+  await expect(dialog.getByText("Ongoing", { exact: true }).first()).toBeVisible();
+  await expect(dialog.getByText("drive", { exact: true })).toBeVisible();
+  await expect(page.locator("#review-event-ev-person")).toContainText("Ongoing");
+});
+
+test("deep links restore filters and the open event, and sync changes back", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockReview(page);
+  await page.goto(
+    `/aerie/#/review?range=day&day=${today}&cameras=cam0&labels=person&zones=porch&q=adult&event=ev-person`,
+  );
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("ev-person")).toBeVisible();
+  await expect(page.getByLabel("Search events")).toHaveValue("adult");
+  await expect(page.getByText("4 filters active")).toBeVisible();
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+
+  // Copy link copies the deep link with the filters and the event.
+  await dialog.getByRole("button", { name: "Copy link" }).click();
+  await expect(dialog.getByText("Link copied")).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain("#/review?");
+  expect(copied).toContain("event=ev-person");
+  expect(copied).toContain("cameras=cam0");
+
+  // Typing updates the hash; closing removes the event but keeps filters.
+  await page.getByLabel("Search events").fill("adult2");
+  await expect(page.getByText("No events on this day match the filters.")).toBeVisible();
+  await expect.poll(() => page.url()).toContain("q=adult2");
+  await page.getByLabel("Search events").fill("adult");
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain("event=");
+  expect(page.url()).toContain("cameras=cam0");
+
+  // Refreshing restores the filtered view from the address bar.
+  await page.reload();
+  await expect(page.getByLabel("Search events")).toHaveValue("adult");
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  expect(page.url()).toContain("zones=porch");
+
+  // A shared link to an event outside the list fetches it by id; a missing
+  // event shows an honest error.
+  await mockReview(page, { linked: { "ev-old": { ...person, id: "ev-old", camera: "cam9", start_time: at(1, 0), end_time: at(1, 1) } } });
+  await page.goto(`/aerie/#/review?range=day&day=${today}&event=ev-old`);
+  await expect(page.getByRole("dialog").getByText("ev-old")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("cam9").first()).toBeVisible();
+
+  await mockReview(page);
+  await page.goto(`/aerie/#/review?range=day&day=${today}&event=ev-missing`);
+  const missing = page.getByRole("dialog");
+  await expect(missing.getByText("The event cannot be read")).toBeVisible();
+  await expect(missing.getByText("Event not found.")).toBeVisible();
+  await missing.getByRole("button", { name: "Close event details" }).click();
+  await expect(page.getByText("The event cannot be read")).toHaveCount(0);
+});
+
+test("drawer shows 12-hour times in the configured timezone", async ({ page }) => {
+  const config = { ui: { time_format: "12hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+  const utcPerson: ReviewEvent = {
+    ...person,
+    start_time: Date.UTC(2026, 11, 22, 8, 45, 0) / 1000,
+    end_time: Date.UTC(2026, 11, 22, 8, 46, 0) / 1000,
+  };
+  const state = await mockReview(page, { config, events: [utcPerson] });
+  await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+
+  const card = page.getByRole("button", { name: "person on cam0 at 8:45:00 AM" });
+  await expect(card).toBeVisible();
+  await expect(page.getByText("8:00 AM – 9:00 AM")).toBeVisible();
+  await expect(card.getByText("8:45:00 AM")).toBeVisible();
+  const query = new URLSearchParams(state.eventsCalls[0]);
+  expect(query.get("after")).toBe(String(Date.UTC(2026, 11, 22, 0, 0, 0) / 1000));
+  expect(query.get("before")).toBe(String(Date.UTC(2026, 11, 23, 0, 0, 0) / 1000));
+  expect(state.daysCalls[0]).toContain("timezone=UTC");
+
+  await card.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/Dec 22, 2026, 8:45:00 AM – Dec 22, 2026, 8:46:00 AM/)).toBeVisible();
+});
+
+test("open in playback links to Playback with camera, day and padded start", async ({ page }) => {
+  await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  await page.getByRole("button", { name: /person on cam0/ }).click();
+  const dialog = page.getByRole("dialog");
+  const link = dialog.getByRole("link", { name: "Open in playback" });
+  await expect(link).toHaveAttribute(
+    "href",
+    `#/playback?camera=cam0&day=${today}&at=${person.start_time - 4}`,
+  );
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`#/playback\\?camera=cam0&day=${today}&at=${person.start_time - 4}$`));
+});
+
+test("hover plays one muted preview clip and clip badges show for has_clip=false events", async ({ page }) => {
+  await mockReview(page, { clip: "ok" });
+  await page.goto(DAY_ROUTE);
+  // The car reports has_clip false yet shows the clip affordance.
+  await expect(page.locator("#review-event-ev-car .review-thumb-badge")).toBeVisible();
+
+  const personCard = page.locator("#review-event-ev-person");
+  await personCard.hover();
+  const preview = page.getByLabel("Preview of person on cam0");
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveAttribute("src", "/api/events/ev-person/clip.mp4");
+  await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  expect(await preview.evaluate((v: HTMLVideoElement) => v.muted && v.loop)).toBe(true);
+
+  // Hovering another card replaces the preview: only one plays at a time.
+  await page.locator("#review-event-ev-motion").hover();
+  await expect(page.getByLabel("Preview of motion on cam0")).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator(".review-thumb[data-previewing='true']")).toHaveCount(1);
+
+  await page.mouse.move(4, 4);
+  await expect(page.locator(".review-thumb[data-previewing='true']")).toHaveCount(0);
+});
+
+test("reduced motion disables hover previews", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await mockReview(page, { clip: "ok" });
+  await page.goto(DAY_ROUTE);
+  await page.locator("#review-event-ev-person").hover();
+  await page.waitForTimeout(750);
+  await expect(page.getByLabel("Preview of person on cam0")).toHaveCount(0);
+});
+
+test("multi-select supports Ctrl-click, Ctrl+A, Escape and bulk delete", async ({ page }) => {
+  const state = await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  const personCard = page.getByRole("button", { name: /person on cam0/ });
+  const motionCard = page.getByRole("button", { name: /motion on cam0/ });
+  await expect(personCard).toBeVisible();
+
+  // Ctrl-click selects two cards without opening the drawer.
+  await personCard.click({ modifiers: ["ControlOrMeta"] });
+  await motionCard.click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Mark reviewed" })).toBeDisabled();
+  await expect(page.locator(".review-event-card[data-selected='true']")).toHaveCount(2);
+
+  // Cancelling makes no delete calls; confirming deletes both selected events.
+  await page.getByRole("button", { name: "Delete selected" }).click();
+  await expect(page.getByText("Delete 2 selected events?")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(state.deleteCalls).toHaveLength(0);
+  await page.getByRole("button", { name: "Delete selected" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(() => state.deleteCalls).toEqual(["ev-person", "ev-motion"]);
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  await expect(page.getByRole("toolbar", { name: "Bulk actions" })).toHaveCount(0);
+
+  // Ctrl+A selects all visible events; Escape clears the selection.
+  await page.locator(".review-events h4").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("toolbar", { name: "Bulk actions" })).toHaveCount(0);
+});
+
+test("Motion mode shows per-camera tiles, honest states, controls and playback links", async ({ page }) => {
+  const state = await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  await expect(page.locator(".review-event-card")).toHaveCount(3);
+  const mode = page.getByRole("radiogroup", { name: "Review mode" });
+  await mode.getByText("Motion").click();
+
+  await expect(page.locator(".review-motion-tile")).toHaveCount(2);
+  await expect(page.getByText("No Preview Found")).toHaveCount(2);
+  expect(state.motionCalls.some((q) => q.includes("scale=15"))).toBe(true);
+
+  // Seek to the end of the day, then step backwards to the 05:40 motion and
+  // then to 03:10; tiles follow the playhead.
+  await setRangeValue(page.getByLabel("Seek motion time"), String(at(23, 59, 30)));
+  await expect(page.locator(".review-motion-controls")).toContainText("23:59");
+  await expect(page.getByRole("button", { name: "Next motion" })).toBeDisabled();
+  await page.getByRole("button", { name: "Previous motion" }).click();
+  await expect(page.locator(".review-motion-controls")).toContainText("05:40");
+  await page.getByRole("button", { name: "Previous motion" }).click();
+  await expect(page.locator(".review-motion-controls")).toContainText("03:10");
+  await expect(page.getByRole("button", { name: "Next motion" })).toBeEnabled();
+
+  // Play/pause and playback rates are real controls.
+  await page.getByRole("button", { name: "Play motion" }).click();
+  await expect(page.getByRole("button", { name: "Pause motion" })).toBeVisible();
+  await page.getByRole("button", { name: "Pause motion" }).click();
+  const speed = page.getByRole("radiogroup", { name: "Motion playback speed" });
+  await expect(speed.getByText("4×")).toBeVisible();
+  await expect(speed.getByText("16×")).toBeVisible();
+  await speed.getByText("16×").click();
+  await expect(speed.locator(".ant-segmented-item-selected")).toContainText("16×");
+
+  // Motion only keeps the camera with motion in this 30 second segment.
+  await page.getByRole("switch", { name: "Motion only" }).click();
+  await expect(page.locator(".review-motion-tile")).toHaveCount(1);
+  await expect(page.locator('.review-motion-tile[data-camera="cam0"]')).toBeVisible();
+
+  await page.getByRole("button", { name: /Open cam0 in playback at 03:10/ }).click();
+  await expect(page).toHaveURL(new RegExp(`#/playback\\?camera=cam0&day=${today}&at=${at(3, 10)}$`));
+});
+
+test("Motion mode renders a preview tile when the preview endpoint has a recording", async ({ page }) => {
+  await mockReview(page, { previews: "ok" });
+  await page.goto(DAY_ROUTE);
+  await page.getByRole("radiogroup", { name: "Review mode" }).getByText("Motion").click();
+  await expect(page.getByLabel("Preview of cam0")).toBeVisible();
+  await expect(page.getByLabel("Preview of cam1")).toBeVisible();
+});
+
+test("Motion mode shows an honest empty state when there is no motion", async ({ page }) => {
+  await mockReview(page, { empty: true });
+  await page.goto(DAY_ROUTE);
+  await page.getByRole("radiogroup", { name: "Review mode" }).getByText("Motion").click();
+  await expect(page.getByText("No motion data found.")).toBeVisible();
+});
+
 test("delete failure keeps the drawer open with an error", async ({ page }) => {
   await mockReview(page, { deleteFails: true });
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await page.getByRole("button", { name: /person on cam0/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Delete event" }).click();
@@ -342,7 +779,7 @@ test("delete failure keeps the drawer open with an error", async ({ page }) => {
 
 test("empty day shows the motion and event empty states", async ({ page }) => {
   await mockReview(page, { empty: true });
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByText("No motion was recorded on this day.")).toBeVisible();
   await expect(page.getByText("No events were recorded on this day.")).toBeVisible();
   await expect(page.getByText("0 events")).toBeVisible();
@@ -352,7 +789,7 @@ test("empty day shows the motion and event empty states", async ({ page }) => {
 test("reduced motion turns off timeline and selection animations", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByText("3 events")).toBeVisible();
 
   const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
@@ -376,12 +813,15 @@ test("reduced motion turns off timeline and selection animations", async ({ page
   expect(styles.pageAnimation).toBe("none");
 });
 
-test("motion and event errors show alerts that can be retried", async ({ page }) => {
+test("motion and event errors show alerts without skeletons and can be retried", async ({ page }) => {
   const state = await mockReview(page, { errors: true });
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByText("The motion cannot be read")).toBeVisible();
   await expect(page.getByText("The events cannot be read")).toBeVisible();
   await expect(page.getByText("events are down")).toBeVisible();
+  // REVIEW-6: no skeleton cards under the error state.
+  await expect(page.locator(".review-events .ant-skeleton")).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Loading events" })).toHaveCount(0);
 
   // Once the API recovers, trying again fills the timeline and list.
   state.failing = false;
@@ -392,9 +832,39 @@ test("motion and event errors show alerts that can be retried", async ({ page })
   await expect(page.getByText("The events cannot be read")).toHaveCount(0);
 });
 
+test("keyboard navigation, recorded-day labels and live regions", async ({ page }) => {
+  await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  await expect(page.getByText("3 events")).toBeVisible();
+  await expect(page.getByText("3 events")).toHaveAttribute("aria-live", "polite");
+  await expect(page.locator(".review-header-card .ant-tag")).toHaveAttribute("aria-live", "polite");
+
+  // Recorded days carry an accessible label in the calendar.
+  await page.getByLabel("Pick a day").click();
+  await expect(page.getByLabel(`Recordings available on ${today}`)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Keyboard-only: Enter opens the drawer, arrows move, Esc closes and focus returns.
+  const personCard = page.getByRole("button", { name: /person on cam0/ });
+  await personCard.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("2 of 3")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.getByText("3 of 3")).toBeVisible();
+  await dialog.locator('video[aria-label="Clip of car on cam1"]').focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByText("3 of 3")).toBeVisible();
+  await page.locator(".ant-drawer-body").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(personCard).toBeFocused();
+});
+
 test("timeline highlights event spans, zooms, pans and seeks through the minimap", async ({ page }) => {
   await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
 
   // Events are drawn across their whole duration, coloured by label, with an
@@ -441,8 +911,7 @@ test("timeline highlights event spans, zooms, pans and seeks through the minimap
   const minimap = page.locator(".timeline-minimap");
   const minimapBox = (await minimap.boundingBox())!;
   const viewport = page.getByTestId("timeline-viewport");
-  const zoomedViewport = (await viewport.boundingBox())!;
-  expect(zoomedViewport.width).toBeLessThan(minimapBox.width * 0.1);
+  await expect.poll(async () => (await viewport.boundingBox())!.width).toBeLessThan(minimapBox.width * 0.1);
   await page.getByRole("button", { name: "Pan later" }).click();
   await expect(page.locator(".timeline-view-range")).toHaveText("11:45 – 12:45");
   await page.getByRole("button", { name: "Pan earlier" }).click();
@@ -469,7 +938,7 @@ test("timeline highlights event spans, zooms, pans and seeks through the minimap
 
 test("timeline handlebar drags to seek and the keyboard selects, jumps and clears", async ({ page }) => {
   await mockReview(page);
-  await page.goto("/aerie/#/review");
+  await page.goto(DAY_ROUTE);
   await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
   const slider = page.locator(".review-track");
   const box = (await slider.boundingBox())!;
@@ -479,12 +948,17 @@ test("timeline handlebar drags to seek and the keyboard selects, jumps and clear
   // release seeks and selects that bin.
   await page.mouse.click(xAt(box, at(3, 12, 30)), box.y + 30);
   await expect(page.locator(".timeline-cursor-pill")).toHaveText("03:12:30");
+  // Selecting adds the selection chip; read the track and handle again at
+  // their current position before dragging.
+  const box2 = (await slider.boundingBox())!;
   const handle = page.locator(".timeline-handlebar");
   const handleBox = (await handle.boundingBox())!;
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  // Grab the knob about a pixel left of centre so the 5 minute drag clears
+  // the 3px threshold on this track width and stays in the 03:15–03:20 bin.
+  await page.mouse.move(handleBox.x + 11, handleBox.y + handleBox.height / 2);
   await page.mouse.down();
-  await page.mouse.move(xAt(box, at(3, 17, 30)), handleBox.y + handleBox.height / 2, { steps: 6 });
-  await expect(page.locator(".timeline-cursor-pill")).toHaveText(/^03:1[5-9]:\d\d$/);
+  await page.mouse.move(xAt(box2, at(3, 17, 30)), handleBox.y + handleBox.height / 2, { steps: 6 });
+  await expect(page.locator(".timeline-cursor-pill")).toHaveText(/^03:1[7-9]:\d\d$/);
   await page.mouse.up();
   await expect(page.getByText("03:15 – 03:20").first()).toBeVisible();
   await expect(page.locator(".review-event-card")).toHaveCount(1);
@@ -515,21 +989,55 @@ test("timeline handlebar drags to seek and the keyboard selects, jumps and clear
 test.describe("Review on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("timeline, filters, cards and the drawer fit a 390px screen", async ({ page }) => {
+  test("filters live in a sheet while the timeline and first card stay above the fold", async ({ page }) => {
     await mockReview(page);
-    await page.goto("/aerie/#/review");
+    await page.goto(DAY_ROUTE);
 
     await expect(page.getByRole("button", { name: "Menu" })).toBeVisible();
     await expect(page.getByRole("slider", { name: /Motion and events timeline/i })).toBeVisible();
     await expect(page.locator(".review-marker")).toHaveCount(3);
     await expect(page.getByRole("button", { name: /motion on cam0/ })).toBeVisible();
 
-    // Filters stack without horizontal overflow.
-    const search = page.getByLabel("Search events");
-    await expect(search).toBeVisible();
-    const searchBox = (await page.locator(".review-search").boundingBox())!;
-    expect(searchBox.width).toBeGreaterThan(300);
-    expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(390);
+    // Search is on the compact row, selects are inside the filter sheet.
+    await expect(page.getByLabel("Search events")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Filter by camera" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Events" })).toBeVisible();
+    const fold = await page.evaluate(() => {
+      const heading = document.querySelector(".review-events h4")!.getBoundingClientRect();
+      const firstCard = document.querySelector(".review-event-card")!.getBoundingClientRect();
+      const timeline = document.querySelector(".review-timeline-card")!.getBoundingClientRect();
+      return {
+        headingTop: heading.top,
+        cardTop: firstCard.top,
+        timelineBottom: timeline.bottom,
+        innerHeight: window.innerHeight,
+      };
+    });
+    expect(fold.headingTop).toBeLessThan(fold.innerHeight);
+    expect(fold.cardTop).toBeLessThan(fold.innerHeight);
+    expect(fold.timelineBottom).toBeLessThan(fold.innerHeight);
+
+    // Open the filter sheet, pick cam1, close with Done and clear filters.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole("combobox", { name: "Filter by camera" }).click();
+    await page.locator('.ant-select-item-option[title="cam1"]').click();
+    await expect(page.locator(".review-event-card")).toHaveCount(1);
+    await expect(page.locator("#review-event-ev-car")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filters, 1 filter active" })).toBeVisible();
+    await sheet.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Clear filters" }).first().click();
+    await expect(page.locator(".review-event-card")).toHaveCount(3);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test("timeline, cards and the drawer fit a 390px screen", async ({ page }) => {
+    await mockReview(page);
+    await page.goto(DAY_ROUTE);
 
     // Selecting a range works by touch-style pointer drag too, then clear.
     const slider = page.locator(".review-track");
@@ -552,12 +1060,26 @@ test.describe("Review on a phone", () => {
     await expect(dialog.getByRole("button", { name: "Previous event" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Next event" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Delete event" })).toBeVisible();
-    // The gallery has no unit toggle.
+    await expect(dialog.getByRole("link", { name: "Open in playback" })).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test("Motion mode tiles and controls stay usable at 390px", async ({ page }) => {
+    await mockReview(page);
+    await page.goto(DAY_ROUTE);
+    await page.getByRole("radiogroup", { name: "Review mode" }).getByText("Motion").click();
+    await expect(page.locator(".review-motion-tile")).toHaveCount(2);
+    await expect(page.getByText("No Preview Found")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Previous motion" })).toBeVisible();
+    await expect(page.getByRole("slider", { name: /Motion timeline/i }).or(page.getByRole("slider", { name: /timeline/i })).first()).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 
   test("timeline spans, zoom, pan, minimap and the seek handlebar stay usable at 390px", async ({ page }) => {
     await mockReview(page);
-    await page.goto("/aerie/#/review");
+    await page.goto(DAY_ROUTE);
     await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
     const slider = page.locator(".review-track");
     await expect(slider).toBeVisible();
@@ -570,8 +1092,9 @@ test.describe("Review on a phone", () => {
     await expect(page.locator(".timeline-zoom-level")).toHaveText("6h");
     const minimap = page.locator(".timeline-minimap");
     const minimapBox = (await minimap.boundingBox())!;
-    const viewportBox = (await page.getByTestId("timeline-viewport").boundingBox())!;
-    expect(viewportBox.width).toBeLessThan(minimapBox.width * 0.4);
+    await expect
+      .poll(async () => (await page.getByTestId("timeline-viewport").boundingBox())!.width)
+      .toBeLessThan(minimapBox.width * 0.4);
     await page.getByRole("button", { name: "Reset zoom" }).click();
     await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
 
