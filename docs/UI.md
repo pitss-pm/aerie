@@ -24,7 +24,7 @@ same Go binary as the API, under `/aerie/`.
 | `src/pages/Live.tsx` | The camera grid; live video for cameras running on this node. |
 | `src/pages/Events.tsx` | The event table, with clip playback and delete. |
 | `src/pages/Playback.tsx` | Placeholder ("This page is being built."). |
-| `src/pages/Review.tsx` | Placeholder ("This page is being built."). |
+| `src/pages/Review.tsx` | Review: rolling Last 24 Hours or a chosen day, filters, timeline, event cards, Motion mode, detail drawer, share/deep links, multi-select and bulk delete. Components live in `src/components/review/`, polling in `src/hooks/useReviewDay.ts`, pure helpers in `src/lib/review.ts`. |
 | `src/pages/System.tsx` | Placeholder ("This page is being built."). |
 | `src/hooks/usePolling.ts` | Loads once and then every N milliseconds (0 = once), keeps the last value while reloading, and returns `{data, error, loading, reload}`. |
 | `src/hooks/useMsePlayer.ts` | Opens the MSE websocket for a camera, feeds the fragmented MP4 into a `SourceBuffer`, trims buffered video older than ~30 s, and reconnects 2 s after a close. |
@@ -82,7 +82,29 @@ pages, not React routes: they leave the app and load a full page.
   `/api/events/{id}/thumbnail.jpg`; **View** opens a modal playing
   `/api/events/{id}/clip.mp4`; **Delete** calls `DELETE /api/events/{id}` and
   reloads the table.
-- **Playback**, **Review** and **System** are placeholders.
+- **Review** opens on a rolling **Last 24 Hours** window (a day can be picked
+  from the calendar, with a reset back to the rolling window). It loads all
+  events up to the node's 500 event limit, polls events and motion every 30 s
+  while visible, and shows **New Items To Review** when new event ids arrive.
+  Filters (cameras, labels, zones, search, camera groups) come from
+  `/api/config`, `/api/cameras`, `/api/labels` and observed events; zones match
+  either entered or current zones client-side. The shared timeline shows motion
+  bins and event spans with zoom, minimap, selection and a draggable handlebar.
+  Cards show a loading thumbnail, clip affordance, 500 ms hover preview (a
+  right swipe on touch) and multi-select for bulk delete; Export and Mark
+  reviewed are disabled with an honest note because the node answers 501 for
+  those endpoints. **Motion** mode shows per-camera preview tiles from
+  `/api/preview` ("No Preview Found" when no recording covers the segment),
+  playback controls (play/pause, 4–16× speed, next/previous motion, seek,
+  motion-only) and opens Playback URLs. The event drawer probes the clip
+  endpoint instead of trusting `has_clip`, and offers downloads, Open in
+  playback, Copy link and Prev/Next (also with arrow keys, Esc closes and
+  focus returns to the card). Filtering, range, mode and the open event live in
+  the `#/review?...` hash for sharing and refresh. Settings from `/api/config`
+  (`ui.timezone`, `ui.time_format`, camera zones and groups) drive day bounds,
+  clock format and options. Alerts/Detections severity counts, reviewed state
+  and exports remain API-limited (see `docs/FEATURES.md`).
+- **Playback** and **System** are placeholders.
 
 ## Theming
 
@@ -100,6 +122,9 @@ value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
 | Events | `GET /api/events?limit=100` |
 | Events | `DELETE /api/events/{id}` |
 | Events | `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/clip.mp4` |
-| Playback, Review, System | none |
+| Playback, System | none |
+| Review | `GET /api/events?limit=500&after=&before=` (cameras/labels filters), `GET /api/events/{id}`, `DELETE /api/events/{id}` |
+| Review | `GET /api/review/activity/motion?scale=300` and `scale=15`, `GET /api/recordings/summary?timezone=`, `GET /api/config`, `GET /api/cameras`, `GET /api/labels` |
+| Review | `GET /api/preview/{camera}/start/{start}/end/{end}`, `GET /api/events/{id}/clip.mp4`, `snapshot.jpg`, `thumbnail.jpg` |
 
 All JSON requests go through `api()` in `api.ts`.
