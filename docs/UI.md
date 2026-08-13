@@ -72,11 +72,24 @@ pages, not React routes: they leave the app and load a full page.
 
 ## Pages
 
-- **Live** polls `GET /api/cameras` every 15 s and lays the cameras out in
-  cards. A camera that is `running_here` gets an `MsePlayer`: the server sends
-  fragmented MP4 over `/live/mse/api/ws?src=<camera>` and the browser plays it
-  with Media Source Extensions. A camera running elsewhere shows who records
-  it instead.
+- **Live** polls `GET /api/cameras` every 10 s and `GET /api/aerie/overview`
+  every 4 s (both pause in hidden tabs) and lays the cameras out in cards.
+  With auto-live on (persisted `aerie-live-auto`, default on) an idle camera
+  shows a cache-busted `latest.jpg` still and only opens its stream while
+  `overview.motion` is true plus a 15 s grace; tiles off screen or in hidden
+  tabs also fall back to stills. A camera that is `running_here` gets an
+  `MsePlayer`: the server sends fragmented MP4 over
+  `/live/mse/api/ws?src=<camera>` and the browser plays it with Media Source
+  Extensions (codecs negotiated with `isTypeSupported`, `ManagedMediaSource`
+  preferred). Audio controls appear only when
+  `GET /api/go2rtc/streams/<camera>` advertises an audio track; Aerie's
+  streams are video only. Cameras that are disabled, elsewhere or unassigned
+  show honest placeholders, and only cameras recording on this node can take
+  a snapshot. Clicking a tile opens `#/?camera=<name>` (deep-linkable, with
+  document title and Back/Forward), right-click or `⋯` opens the context menu
+  (stream stats, reload, snapshot, expand), and the expanded dialog adds
+  fullscreen/fullscreen lock, PiP, zoom/pan and a link to the camera's Events.
+  The empty pool links to the SPA Settings cameras tab.
 - **Events** shows `GET /api/events?limit=100` in a table (time, thumbnail,
   camera, label, score, state). The thumbnail is
   `/api/events/{id}/thumbnail.jpg`; **View** opens a modal playing
@@ -95,7 +108,10 @@ value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
 
 | Page | Endpoint |
 |---|---|
-| Live | `GET /api/cameras` (polled every 15 s) |
+| Live | `GET /api/cameras` (polled every 10 s) |
+| Live | `GET /api/aerie/overview` (polled every 4 s) |
+| Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached) |
+| Live | `GET /api/cameras/<camera>/latest.jpg` (stills and snapshots) |
 | Live | websocket `/live/mse/api/ws?src=<camera>` (fragmented MP4, not JSON) |
 | Events | `GET /api/events?limit=100` |
 | Events | `DELETE /api/events/{id}` |
