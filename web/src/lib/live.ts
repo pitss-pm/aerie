@@ -1,4 +1,5 @@
 // Helpers shared by the Live page and its camera views.
+import { redirectToLogin } from "../api";
 import type { Camera } from "../types";
 
 // OverviewCamera is one entry of /api/aerie/overview's cameras.
@@ -71,7 +72,7 @@ export function snapshotFilename(camera: string, now = new Date()) {
 export async function downloadSnapshot(camera: string): Promise<string> {
   const res = await fetch(snapshotUrl(camera));
   if (res.status === 401) {
-    location.href = "/login";
+    redirectToLogin();
     throw new Error("Signed out");
   }
   if (!res.ok) {

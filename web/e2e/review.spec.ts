@@ -191,8 +191,10 @@ test("day view shows the motion timeline, event markers and event cards", async 
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
 
   // Hover shows the crosshair tooltip with time, motion and event count.
+  // Aim inside the bin, not at its edge: a fractional pixel at the boundary
+  // can round into the previous bin when the content width changes.
   const box = (await slider.boundingBox())!;
-  await page.mouse.move(xAt(box, at(3, 10)), box.y + 30);
+  await page.mouse.move(xAt(box, at(3, 12, 30)), box.y + 30);
   const tooltip = page.getByRole("tooltip");
   await expect(tooltip).toContainText("03:10 – 03:15");
   await expect(tooltip).toContainText("motion on cam0");
@@ -200,10 +202,12 @@ test("day view shows the motion timeline, event markers and event cards", async 
   await page.mouse.move(box.x + 1, box.y - 20);
   await expect(page.getByRole("tooltip")).toBeHidden();
 
-  // Dragging a time range filters the event list and shows a persistent chip and band.
-  await page.mouse.move(xAt(box, at(3, 0)), box.y + 30);
+  // Dragging a time range filters the event list and shows a persistent chip
+  // and band. Aim just inside the boundaries so pixel rounding stays in the
+  // same minute (the shell's 52px rail makes the content wider).
+  await page.mouse.move(xAt(box, at(3, 0, 45)), box.y + 30);
   await page.mouse.down();
-  await page.mouse.move(xAt(box, at(3, 30)), box.y + 30, { steps: 8 });
+  await page.mouse.move(xAt(box, at(3, 30, 45)), box.y + 30, { steps: 8 });
   await expect(page.getByRole("tooltip")).toContainText("03:00 – 03:30");
   await page.mouse.up();
   await expect(page.getByText("2 of 3 events")).toBeVisible();

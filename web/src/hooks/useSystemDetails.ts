@@ -1,7 +1,7 @@
 // useSystemDetails polls the optional system endpoints. Each one is allowed to
 // fail on its own (an older node or a node without the extended API), and the
 // page shows what is missing honestly instead of failing as a whole.
-import { api } from "../api";
+import { api, redirectToLogin } from "../api";
 import { usePolling } from "./usePolling";
 
 export type NvrCameraStats = {
@@ -59,7 +59,7 @@ function settle<T>(p: Promise<T>): Promise<Settled<T>> {
 async function getText(path: string): Promise<string> {
   const r = await fetch(path);
   if (r.status === 401) {
-    location.href = "/login";
+    redirectToLogin();
     throw new Error("Signed out");
   }
   const text = await r.text().catch(() => "");

@@ -275,8 +275,9 @@ test("a two-node mesh shows tiles, the interactive map and every table", async (
   await page.getByRole("img", { name: "cam0, Recorded by lab, Motion now" }).hover();
   await expect(page.getByRole("tooltip")).toContainText("Recorded by lab");
 
-  // Node cards and their charts.
-  await expect(page.getByText("CPU 12%", { exact: true })).toBeVisible();
+  // Node cards and their charts. Scope to the page: the shell's status bar
+  // also shows "CPU 12%" on every page.
+  await expect(page.locator(".mesh-page").getByText("CPU 12%", { exact: true })).toBeVisible();
   await expect(page.getByText("⚠ Short of memory")).toBeVisible();
   await expect(page.getByRole("img", { name: "Network" })).toHaveCount(2);
 
