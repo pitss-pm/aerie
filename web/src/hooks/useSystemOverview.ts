@@ -1,5 +1,5 @@
 // useSystemOverview polls the node overview: mesh nodes, cameras, storage and uploads.
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { api } from "../api";
 import { usePolling } from "./usePolling";
 
@@ -159,7 +159,15 @@ export type Overview = {
 // useSystemOverview loads the overview once and then every `every`
 // milliseconds (5 s while live, 0 to load once).
 export function useSystemOverview(every: number) {
-  const load = useCallback(() => api<Overview>("/api/aerie/overview"), []);
+  const [pending, setPending] = useState(0);
+  const load = useCallback(async () => {
+    setPending((n) => n + 1);
+    try {
+      return await api<Overview>("/api/aerie/overview");
+    } finally {
+      setPending((n) => n - 1);
+    }
+  }, []);
   const { data, error, loading, reload } = usePolling(load, every);
-  return { overview: data, error, loading, reload };
+  return { overview: data, error, loading, refreshing: pending > 0, reload };
 }

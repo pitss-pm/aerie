@@ -14,7 +14,7 @@ is "none". Switches that are not implemented show as off.
 | Web UI | serves the static UI from `nvr.ui_dir`; React UI at `/aerie/` |
 | Sign in | one `admin` user, password = `api.token`; users and roles not started |
 | Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
-| Stats, system page | camera fps and memory. Aerie adds a status bar with storage, CPU, network and disk traffic, and a mesh page (`/aerie/mesh`); GPU and process figures not started |
+| Stats, system page | the TS System page shows node status and overview, memory/upload/archive/buffer cards, resource history sparklines, cameras (active recorder and Off/Moving/Recording state, queue failures, per-camera FPS history), mesh summary, storage with quota share and Other/Unused rows, local-timezone recording days and logs. `/api/stats` answers shape with only camera/process FPS populated: detectors, processes, GPU/NPU, temperatures, embeddings and per-camera CPU are empty, `/api/logs/*` is a placeholder and `/api/ffprobe` is not implemented. On standalone nodes without `nvr.config` the extended endpoints are off and the page says so. The static `/aerie/mesh` page remains as a separate surface; the status bar is a separate shell gap |
 | Recording | Aerie's memory buffer and cloud upload |
 | Playback, history, calendar, downloads | implemented, from memory and from `s3`, `gdrive` or `disk`; no audio |
 | Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
@@ -43,7 +43,13 @@ nvr:
 ```
 
 With `nvr.config` set, `/api/stats` answers in the extended format. Aerie's own is
-always at `/api/aerie/stats`.
+always at `/api/aerie/stats`. Without it the extended stats, history,
+recordings and logs routes are not registered, and the System page shows
+"Not available – extended stats API is off" states instead of raw 404s.
+Whole-machine CPU, network and disk counters, detectors, processes, GPU/NPU
+and embeddings depend on backend collectors that are not implemented yet; on
+non-Linux platforms network and disk counters are unknown and the page falls
+back to Aerie's own camera + upload traffic for network.
 
 `internal/nvr/defaults.json` and `testdata/golden.json` were written by
 Aerie's configuration model (MIT, see LICENSE).

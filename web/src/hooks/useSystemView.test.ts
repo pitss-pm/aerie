@@ -1,5 +1,5 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseSystemHash, systemHash, useSystemView } from "./useSystemView";
 
 beforeEach(() => {
@@ -8,6 +8,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
 
@@ -85,5 +86,33 @@ describe("useSystemView", () => {
     act(() => result.current.setView("cameras"));
     expect(result.current.view).toBe("cameras");
     expect(window.location.hash).toBe("");
+  });
+
+  it("pushes a history entry for user view changes so Back walks the sections", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system");
+    const push = vi.spyOn(window.history, "pushState");
+    const { result } = renderHook(() => useSystemView());
+    act(() => result.current.setView("storage"));
+    act(() => result.current.setView("logs"));
+    expect(push).toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/system?view=logs");
+
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => expect(result.current.view).toBe("storage"));
+    expect(window.location.hash).toBe("#/system?view=storage");
+  });
+
+  it("canonicalises the URL with replaceState without adding a history entry", () => {
+    window.history.replaceState(null, "", "/aerie/#/system?view=mesh");
+    const push = vi.spyOn(window.history, "pushState");
+    const replace = vi.spyOn(window.history, "replaceState");
+    const { result } = renderHook(() => useSystemView());
+    act(() => result.current.replaceQuery({ view: "overview" }));
+    expect(push).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalled();
+    expect(result.current.view).toBe("overview");
+    expect(window.location.hash).toBe("#/system");
   });
 });
