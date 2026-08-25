@@ -20,6 +20,7 @@ import {
   StepForwardOutlined,
 } from "@ant-design/icons";
 import { useHlsPlayer } from "../hooks/useHlsPlayer";
+import { readDefaultPlaybackRate } from "../lib/uiPreferences";
 import {
   downloadSnapshot,
   formatPlaybackTime,
@@ -56,6 +57,8 @@ const SPEED_OPTIONS = [
   { label: "1×", value: "1" },
   { label: "2×", value: "2" },
   { label: "4×", value: "4" },
+  { label: "8×", value: "8" },
+  { label: "16×", value: "16" },
 ];
 
 export default function PlaybackPlayer({ ref, camera, clip, playlist, recordings, onTime, onPlayNext }: Props) {
@@ -66,7 +69,7 @@ export default function PlaybackPlayer({ ref, camera, clip, playlist, recordings
   const [ended, setEnded] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [rate, setRate] = useState(1);
+  const [rate, setRate] = useState(readDefaultPlaybackRate);
   const [muted, setMuted] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [snapshot, setSnapshot] = useState<{ loading: boolean; saved?: boolean; error?: string }>({ loading: false });

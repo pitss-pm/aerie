@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import MemoryTab, { TogetherSummary, needText } from "./MemoryTab";
+import MemoryTab, { needText } from "./MemoryTab";
+import TogetherSummary from "./TogetherSummary";
 import { MB, makeSettings } from "./testData";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../../test/helpers";
 
@@ -163,6 +164,57 @@ describe("MemoryTab", () => {
       expect(calls(fetchMock, "/api/aerie/settings/recording", "PUT")).toEqual([{ segment: 10, hot_window: 300 }]),
     );
     expect(await screen.findByText("Saved. The cameras are reconnecting.")).toBeInTheDocument();
+  });
+
+  it("places the lowering hint above the chunk size row", () => {
+    render(<MemoryTab settings={makeSettings()} onSaved={async () => {}} />);
+    const hint = screen.getByText(
+      "Lowering these uploads what is waiting in memory first, so no video is lost to the smaller buffer.",
+    );
+    const percent = screen.getByLabelText("Share of free memory");
+    const chunk = screen.getByLabelText("Chunk size");
+    expect(percent.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(hint.compareDocumentPosition(chunk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("submits the memory, recording and per-camera cards with Enter", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch((url, init) => {
+      if (url === "/api/aerie/settings/memory" && init?.method === "PUT") return jsonResponse({ success: true });
+      if (url === "/api/aerie/settings/recording" && init?.method === "PUT") return jsonResponse({ success: true });
+      if (url === "/api/aerie/settings/cameras" && init?.method === "PUT") return jsonResponse({ success: true });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const onSaved = vi.fn(async () => {});
+    render(<MemoryTab settings={makeSettings()} onSaved={onSaved} />);
+
+    const min = screen.getByLabelText("Always allow");
+    await user.clear(min);
+    await user.type(min, "32{enter}");
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/settings/memory", "PUT")).toEqual([
+        { min: 32 * MB, max: 256 * MB, percent: 50, chunk: 1024 * 1024 },
+      ]),
+    );
+    expect(await screen.findByText("Saved and in use.")).toBeInTheDocument();
+
+    const segment = screen.getByLabelText("Length of one recording");
+    await user.clear(segment);
+    await user.type(segment, "10{enter}");
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/settings/recording", "PUT")).toEqual([{ segment: 10, hot_window: 120 }]),
+    );
+    expect(await screen.findByText("Saved. The cameras are reconnecting.")).toBeInTheDocument();
+
+    const keep = screen.getByLabelText("Seconds to keep for front");
+    await user.clear(keep);
+    await user.type(keep, "200{enter}");
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/settings/cameras", "PUT")).toEqual([
+        [{ name: "front", hot_window: 200, max_pending: 0 }],
+      ]),
+    );
+    expect(await screen.findByText("Saved.", { exact: true })).toBeInTheDocument();
   });
 
   it("shows per-camera usage and sends only changed rows", async () => {

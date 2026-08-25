@@ -112,3 +112,90 @@ export function makeDiscovery(overrides: Partial<DiscoveryData> = {}): Discovery
     ...overrides,
   };
 }
+
+export function makeConfig() {
+  return {
+    cameras: {
+      cam0: {
+        name: "cam0",
+        enabled: true,
+        enabled_in_config: true,
+        detect: { enabled: true, width: 1280, height: 720, fps: 5 },
+        motion: {
+          enabled: true,
+          threshold: 30,
+          contour_area: 10,
+          improve_contrast: true,
+          frame_height: 100,
+          lightning_threshold: 0.8,
+          delta_alpha: 0.2,
+          frame_alpha: 0.01,
+          mask: "",
+        },
+        record: { enabled: true, retain: { days: 7, mode: "motion" } },
+        snapshots: { enabled: true, clean_copy: true, bounding_box: true, timestamp: false, quality: 70 },
+        review: {
+          alerts: { enabled: true, labels: ["person", "car"], required_zones: [] },
+          detections: { enabled: true, required_zones: [] },
+        },
+        audio: { enabled: false, listen: ["bark", "speech"] },
+        objects: { track: ["person"], mask: "" },
+        zones: {
+          driveway: {
+            objects: ["person", "car"],
+            color: [255, 0, 0],
+            coordinates: [
+              [0, 0],
+              [1, 0],
+              [1, 1],
+              [0, 1],
+            ],
+          },
+          yard: {
+            objects: [],
+            color: [0, 255, 0],
+            coordinates: [
+              [0, 0],
+              [1, 1],
+            ],
+          },
+        },
+        ffmpeg: { inputs: [{ path: "rtsp://127.0.0.1:8554/cam0", roles: ["record", "detect"] }] },
+        live: { streams: { cam0: "cam0" } },
+      },
+      cam1: {
+        name: "cam1",
+        enabled: false,
+        enabled_in_config: true,
+        detect: { enabled: false, width: 640, height: 360, fps: 2 },
+        motion: {
+          enabled: true,
+          threshold: 25,
+          contour_area: 12,
+          improve_contrast: false,
+          frame_height: 80,
+          mask: "0,0,100,0,100,100",
+        },
+        record: { enabled: false, retain: { days: 0, mode: "all" } },
+        snapshots: { enabled: false, clean_copy: false },
+        review: {
+          alerts: { enabled: false, required_zones: [] },
+          detections: { enabled: false, required_zones: [] },
+        },
+        audio: { enabled: false },
+        objects: { track: [], mask: [["0.1,0.1", "0.5,0.1", "0.5,0.5"]] },
+        zones: {},
+        ffmpeg: { inputs: [{ path: "rtsp://127.0.0.1:8554/cam1", roles: ["record"] }] },
+      },
+    },
+    detectors: { cpu1: {}, cpu2: {} },
+    model: { model_type: "ssd", width: 320, height: 320 },
+    semantic_search: { enabled: false, model: "jinav1", model_size: "small" },
+    face_recognition: { enabled: false, model_size: "small" },
+    lpr: { enabled: false, model_size: "small" },
+    classification: { bird: { enabled: false, threshold: 0.9 } },
+    genai: { enabled: false, provider: "openai", model: "gpt-4o" },
+    plus: { enabled: false },
+    notifications: { enabled: false, enabled_in_config: false, cooldown: 0 },
+  };
+}
