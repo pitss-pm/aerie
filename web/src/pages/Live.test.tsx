@@ -146,6 +146,10 @@ describe("Live", () => {
     render(<Live />);
 
     expect(await screen.findByText("No cameras in the pool.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Add cameras in Settings" })).toHaveAttribute(
+      "href",
+      "/aerie/#/settings?tab=cameras",
+    );
   });
 
   it("filters cameras by name and where they run, and changes grid density", async () => {

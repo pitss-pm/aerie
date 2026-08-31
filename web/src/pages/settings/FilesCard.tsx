@@ -1,19 +1,14 @@
 // File size card: the smallest file uploaded and how long a camera waits for
 // it to fill, with a live explanation of what that means at the current rate.
 
-import { useEffect, useState } from "react";
+import { useState, type FormEvent } from "react";
 import { Button, Card } from "antd";
 import { request } from "./api";
+import { filesDraftFrom, useFilesDraft } from "./drafts";
 import { MB, sizeLabel } from "./format";
 import { EffectBox, FeedbackAlert, NumberField, SettingRow } from "./ui";
+import { useUnsavedChanges } from "./unsaved";
 import type { Feedback, SettingsData } from "./types";
-
-type Draft = { minSize: number | null; maxWait: number | null };
-
-const draftFrom = (settings: SettingsData): Draft => ({
-  minSize: settings.files.min_size ? Math.round(settings.files.min_size / MB) : null,
-  maxWait: Math.round(settings.files.max_wait),
-});
 
 export function filesEffectText(settings: SettingsData, minSize: number | null, maxWait: number | null): string {
   const min = (minSize ?? 0) * MB;
@@ -40,15 +35,14 @@ export default function FilesCard({
   settings: SettingsData;
   onSaved: () => Promise<unknown>;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(settings));
+  const [draft, setDraft] = useFilesDraft(settings);
   const [feedback, setFeedback] = useState<Feedback>();
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setDraft(draftFrom(settings));
-  }, [settings]);
+  const savedDraft = filesDraftFrom(settings);
+  useUnsavedChanges("files", draft.minSize !== savedDraft.minSize || draft.maxWait !== savedDraft.maxWait);
 
   const save = async () => {
+    if (saving) return;
     setFeedback(undefined);
     let minMB = 0;
     if (draft.minSize !== null) {
@@ -75,56 +69,63 @@ export default function FilesCard({
     }
   };
 
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void save();
+  };
+
   return (
     <Card className="settings-section-card" title="File size">
-      <SettingRow
-        id="min-size"
-        label="Smallest file to upload"
-        help="A camera’s short recordings are joined until they reach this. Empty uploads each one by itself. Up to 256 MB."
-        why="Larger means fewer files, but video reaches storage later, stays only in memory longer, and takes longer to start playing. Each camera holds up to this much memory while its file fills."
-      >
-        <NumberField
+      <form onSubmit={submit} noValidate>
+        <SettingRow
           id="min-size"
-          ariaLabel="Smallest file to upload"
-          value={draft.minSize}
-          onChange={(v) => {
-            setDraft((d) => ({ ...d, minSize: v }));
-            setFeedback(undefined);
-          }}
-          min={1}
-          max={256}
-          unit="MB"
-        />
-      </SettingRow>
+          label="Smallest file to upload"
+          help="A camera’s short recordings are joined until they reach this. Empty uploads each one by itself. Up to 256 MB."
+          why="Larger means fewer files, but video reaches storage later, stays only in memory longer, and takes longer to start playing. Each camera holds up to this much memory while its file fills."
+        >
+          <NumberField
+            id="min-size"
+            ariaLabel="Smallest file to upload"
+            value={draft.minSize}
+            onChange={(v) => {
+              setDraft((d) => ({ ...d, minSize: v }));
+              setFeedback(undefined);
+            }}
+            min={1}
+            max={256}
+            unit="MB"
+          />
+        </SettingRow>
 
-      <SettingRow
-        id="max-wait"
-        label="But wait at most"
-        help="Upload what there is after this long, even if the file is still small. 5 to 3600 seconds."
-        why="This is the most video a crash or power cut can lose. A shorter wait wins over the smallest size for slow cameras."
-      >
-        <NumberField
+        <SettingRow
           id="max-wait"
-          ariaLabel="But wait at most"
-          value={draft.maxWait}
-          onChange={(v) => {
-            setDraft((d) => ({ ...d, maxWait: v }));
-            setFeedback(undefined);
-          }}
-          min={5}
-          max={3600}
-          unit="seconds"
-        />
-      </SettingRow>
+          label="But wait at most"
+          help="Upload what there is after this long, even if the file is still small. 5 to 3600 seconds."
+          why="This is the most video a crash or power cut can lose. A shorter wait wins over the smallest size for slow cameras."
+        >
+          <NumberField
+            id="max-wait"
+            ariaLabel="But wait at most"
+            value={draft.maxWait}
+            onChange={(v) => {
+              setDraft((d) => ({ ...d, maxWait: v }));
+              setFeedback(undefined);
+            }}
+            min={5}
+            max={3600}
+            unit="seconds"
+          />
+        </SettingRow>
 
-      <EffectBox text={filesEffectText(settings, draft.minSize, draft.maxWait)} />
-      <FeedbackAlert feedback={feedback} />
+        <EffectBox text={filesEffectText(settings, draft.minSize, draft.maxWait)} />
+        <FeedbackAlert feedback={feedback} />
 
-      <div className="settings-actions">
-        <Button type="primary" loading={saving} disabled={saving} onClick={() => void save()}>
-          Save
-        </Button>
-      </div>
+        <div className="settings-actions">
+          <Button type="primary" htmlType="submit" loading={saving} disabled={saving}>
+            Save
+          </Button>
+        </div>
+      </form>
     </Card>
   );
 }

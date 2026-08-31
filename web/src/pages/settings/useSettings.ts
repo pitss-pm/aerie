@@ -1,5 +1,7 @@
 // useSettings loads GET /api/aerie/settings once and can reload it after a
-// save. The last loaded settings are kept if a reload fails.
+// save. The last loaded settings are kept if a reload fails. refreshSystem
+// takes only the measured system figures back after the camera rates become
+// known, so nothing typed into a form is lost.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "./api";
@@ -33,9 +35,22 @@ export function useSettings() {
     }
   }, []);
 
+  // refreshSystem silently refreshes the measured system figures. It never
+  // sets the page error and never touches the editable settings.
+  const refreshSystem = useCallback(async () => {
+    try {
+      const next = await request<SettingsData>("/api/aerie/settings");
+      if (!alive.current) return undefined;
+      setData((prev) => (prev ? { ...prev, system: next.system } : next));
+      return next.system;
+    } catch {
+      return undefined;
+    }
+  }, []);
+
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  return { data, error, loading, reload };
+  return { data, error, loading, reload, refreshSystem };
 }

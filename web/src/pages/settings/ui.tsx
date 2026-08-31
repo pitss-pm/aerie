@@ -55,6 +55,7 @@ export function NumberField({
   ariaLabel,
   placeholder,
   disabled,
+  inputMode = "numeric",
 }: {
   id?: string;
   value: number | null;
@@ -68,6 +69,7 @@ export function NumberField({
   ariaLabel?: string;
   placeholder?: string;
   disabled?: boolean;
+  inputMode?: "numeric" | "decimal";
 }) {
   return (
     <span className="setting-unit">
@@ -77,6 +79,7 @@ export function NumberField({
         onChange={(v) => onChange(typeof v === "number" ? v : null)}
         aria-valuemin={min}
         aria-valuemax={max}
+        inputMode={inputMode}
         step={step}
         controls={false}
         status={status}
