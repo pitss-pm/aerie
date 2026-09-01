@@ -224,7 +224,6 @@ All other JSON writes still need `api.token` on the server (403 otherwise).
 | System | `GET /api/health`, `GET /api/aerie/stats`, `GET /api/aerie/overview` (polled every 5 s while Live; paused = once) |
 | System (extended API, optional) | `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary?timezone=<IANA>`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Playback, Review | none |
-
 | Settings | `GET/PUT /api/aerie/settings*`, `/api/aerie/retention*`, `/api/aerie/discovery` |
 | Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
