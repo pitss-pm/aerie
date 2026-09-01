@@ -143,7 +143,7 @@ export default function Live() {
         {contextHolder}
         {error && <Alert type="error" showIcon title="The last refresh failed" description={error} style={{ marginBottom: 16 }} />}
         <Empty description="No cameras in the pool." style={{ padding: "48px 0" }}>
-          <Button href="/aerie/settings">Add cameras in Settings</Button>
+          <Button href="/aerie/#/settings?tab=cameras">Add cameras in Settings</Button>
         </Empty>
       </div>
     );

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeAloneOverview, makeOverview, NOW } from "./fixtures";
 import Mesh from "./Mesh";
+import { Sparkline } from "./NodeCards";
 import { fileName, truncate } from "./format";
+import type { Sample } from "./tracking";
 import type { Overview } from "./types";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../../test/helpers";
 
@@ -19,7 +21,7 @@ afterEach(() => {
 });
 
 function cardByTitle(title: string): HTMLElement {
-  const heading = screen.getByText(title, { selector: ".ant-card-head-title" });
+  const heading = screen.getByRole("heading", { level: 2, name: title });
   const card = heading.closest(".ant-card");
   if (!card) throw new Error(`no card titled ${title}`);
   return card as HTMLElement;
@@ -65,8 +67,15 @@ describe("Mesh page with a two-node mesh", () => {
     expect(within(lab).getByText("Mac")).toBeInTheDocument();
     expect(within(lab).getByText("this device")).toBeInTheDocument();
     expect(within(lab).getByText("leader")).toBeInTheDocument();
-    expect(within(lab).queryByText("no ffmpeg")).not.toBeInTheDocument();
+    expect(within(lab).queryByText("no motion detection")).not.toBeInTheDocument();
     expect(within(lab).queryByText("handing over its cameras")).not.toBeInTheDocument();
+
+    // Single-series processor chart has no colour swatch; the network chart has two.
+    const labCharts = lab.querySelectorAll(".mesh-chart");
+    expect(labCharts).toHaveLength(2);
+    expect(labCharts[0].querySelectorAll("i")).toHaveLength(0);
+    expect(labCharts[0].querySelectorAll(".mesh-key i")).toHaveLength(0);
+    expect(labCharts[1].querySelectorAll(".mesh-key i")).toHaveLength(2);
 
     expect(within(lab).getByText("Download (Aerie)")).toBeInTheDocument();
     expect(within(lab).getByText("Upload (Aerie)")).toBeInTheDocument();
@@ -95,7 +104,7 @@ describe("Mesh page with a two-node mesh", () => {
     const phone = nodeCard("phone");
     expect(within(phone).getByText("Android")).toBeInTheDocument();
     expect(within(phone).getByText("handing over its cameras")).toBeInTheDocument();
-    expect(within(phone).getByText("no ffmpeg")).toBeInTheDocument();
+    expect(within(phone).getByText("no motion detection")).toBeInTheDocument();
     expect(within(phone).queryByText("this device")).not.toBeInTheDocument();
     expect(within(phone).queryByText("leader")).not.toBeInTheDocument();
     expect(within(phone).getByText("Battery")).toBeInTheDocument();
@@ -196,6 +205,129 @@ describe("Mesh page with a two-node mesh", () => {
     expect(within(map).getByRole("button", { name: /, lab \(this one\), Mac, 1 stream · CPU 12%, / })).toBeInTheDocument();
     expect(within(map).getByText("Mesh link, with latency")).toBeInTheDocument();
   });
+
+  it("uses one h1, h2 section headings and an h3 node id inside a labelled region", async () => {
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+
+    expect(screen.getByRole("heading", { level: 1, name: "Mesh" })).toBeInTheDocument();
+    for (const name of ["Wire map", "Devices", "Links", "Cameras", "Queues by camera", "Uploads in progress", "Upload log"]) {
+      expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
+    }
+    const lab = screen.getByRole("region", { name: "lab" });
+    expect(within(lab).getByRole("heading", { level: 3, name: "lab" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "phone" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Wire map" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Cameras" })).toBeInTheDocument();
+  });
+});
+
+describe("Mesh node badges", () => {
+  it("omits the platform tag when the platform is missing or empty", async () => {
+    for (const platform of [undefined, ""]) {
+      const o = makeOverview();
+      o.nodes = [{ ...structuredClone(o.nodes[0]), platform }];
+      stubFetch(() => jsonResponse(o));
+      const { unmount } = render(<Mesh />);
+      await screen.findByText("Wire map");
+      const lab = nodeCard("lab");
+      expect(within(lab).queryByText("unknown")).not.toBeInTheDocument();
+      expect(within(lab).queryByText("Mac")).not.toBeInTheDocument();
+      expect(within(lab).queryByText("this device")).toBeInTheDocument();
+      expect(within(lab).queryByText("leader")).toBeInTheDocument();
+      const tags = [...lab.querySelectorAll(".mesh-badges .ant-tag")].map((t) => t.textContent);
+      expect(tags).toEqual(["this device", "leader"]);
+      unmount();
+    }
+  });
+
+  it("keeps unknown non-empty platform ids and maps known ones", async () => {
+    const o = makeOverview();
+    o.nodes = [{ ...structuredClone(o.nodes[0]), platform: "plan9" }];
+    stubFetch(() => jsonResponse(o));
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+    expect(within(nodeCard("lab")).getByText("plan9")).toBeInTheDocument();
+  });
+
+  it("shows a mesh leader on a single-node mesh", async () => {
+    const o = makeOverview();
+    o.nodes = [structuredClone(o.nodes[0])];
+    stubFetch(() => jsonResponse(o));
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+    const lab = nodeCard("lab");
+    expect(within(lab).getByText("leader")).toBeInTheDocument();
+    expect(within(lab).getByText("Mac")).toBeInTheDocument();
+  });
+});
+
+describe("Sparkline hover readout", () => {
+  it("recomputes the readout from the current points when a later poll updates them", () => {
+    const points: Sample[] = [
+      { at: NOW - 20_000, cpu: 10, in: 0, out: 0 },
+      { at: NOW, cpu: 20, in: 0, out: 0 },
+    ];
+    const series = [{ key: "cpu" as const, color: "var(--m-in)", name: "CPU 20%" }];
+    const readout = (p: Sample) => `${(p.cpu ?? 0).toFixed(0)}%`;
+    const { rerender } = render(
+      <Sparkline label="Processor use" series={series} points={points} top={100} readout={readout} now={NOW} />,
+    );
+    const svg = screen.getByRole("img", { name: "Processor use" });
+    vi.spyOn(svg, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 44,
+      right: 300,
+      bottom: 44,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    fireEvent.pointerMove(svg, { clientX: 300, clientY: 10 });
+    expect(screen.getByText(/ · 20%$/)).toBeInTheDocument();
+
+    const next: Sample[] = [
+      { at: NOW - 20_000, cpu: 10, in: 0, out: 0 },
+      { at: NOW, cpu: 20, in: 0, out: 0 },
+      { at: NOW + 2000, cpu: 75, in: 0, out: 0 },
+    ];
+    rerender(
+      <Sparkline
+        label="Processor use"
+        series={[{ key: "cpu", color: "var(--m-in)", name: "CPU 75%" }]}
+        points={next}
+        top={100}
+        readout={readout}
+        now={NOW + 2000}
+      />,
+    );
+    expect(screen.getByText(/ · 75%$/)).toBeInTheDocument();
+    expect(screen.queryByText(/ · 20%$/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Mesh page loading state", () => {
+  it("announces Loading… and marks the page busy until the first overview arrives", async () => {
+    let resolve!: (r: Response) => void;
+    const pending = new Promise<Response>((res) => {
+      resolve = res;
+    });
+    stubFetch(() => pending);
+    const { container } = render(<Mesh />);
+
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Loading…");
+    expect(container.querySelector(".mesh-page")).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => {
+      resolve(jsonResponse(makeOverview()));
+    });
+    await screen.findByText("Wire map");
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(container.querySelector(".mesh-page")).toHaveAttribute("aria-busy", "false");
+  });
 });
 
 describe("Mesh page alone and empty states", () => {
@@ -214,8 +346,9 @@ describe("Mesh page alone and empty states", () => {
     const solo = nodeCard("solo");
     expect(within(solo).getByText("Linux")).toBeInTheDocument();
     expect(within(solo).getByText("this device")).toBeInTheDocument();
-    expect(within(solo).getByText("leader")).toBeInTheDocument();
-    expect(within(solo).getByText("no ffmpeg")).toBeInTheDocument();
+    // Alone (mesh:false), the static page never shows the leader tag.
+    expect(within(solo).queryByText("leader")).not.toBeInTheDocument();
+    expect(within(solo).getByText("no motion detection")).toBeInTheDocument();
     expect(within(solo).getByText("Download (Aerie)")).toBeInTheDocument();
     expect(within(solo).getByText("Upload (Aerie)")).toBeInTheDocument();
     expect(within(solo).getByText("None")).toBeInTheDocument();
@@ -234,7 +367,7 @@ describe("Mesh page alone and empty states", () => {
     expect(within(cams).getByRole("columnheader", { name: "Camera" })).toBeInTheDocument();
     expect(within(cams).getAllByText("No data").length).toBeGreaterThan(0);
     for (const title of ["Links", "Queues by camera", "Uploads in progress", "Upload log"]) {
-      expect(screen.queryByText(title, { selector: ".ant-card-head-title" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 2, name: title })).not.toBeInTheDocument();
     }
 
     // The map says nothing is kept and has no mesh link legend entry.
@@ -261,7 +394,7 @@ describe("Mesh page alone and empty states", () => {
     expect(cardByTitle("Links")).toBeInTheDocument();
     expect(cardByTitle("Cameras")).toBeInTheDocument();
     for (const title of ["Queues by camera", "Uploads in progress", "Upload log"]) {
-      expect(screen.queryByText(title, { selector: ".ant-card-head-title" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { level: 2, name: title })).not.toBeInTheDocument();
     }
   });
 });

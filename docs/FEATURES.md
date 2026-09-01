@@ -21,11 +21,40 @@ is "none". Switches that are not implemented show as off.
 | Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
 | Events, snapshots | kept in memory, from motion boxes or a detection model; review and explore not started |
+| Settings (new UI) | `/aerie/#/settings` covers Cameras, Storage, Memory, Features plus client UI preferences and read-only views of `GET /api/config`, labels, users/profile, health and version. Writes for NVR config/enrichment/mask/motion/user/notification/Plus surfaces remain 501 or absent (see below) |
 | Exports, previews, birdseye | not started |
 | Audio detection | not started |
 | Semantic search, faces, plates, generated descriptions | not started |
 | PTZ, autotracking | not started |
 | MQTT, web push notifications | not started |
+
+## Settings coverage
+
+The deployed settings page exposes settings surfaces (UI,
+Enrichments, Camera Settings, Masks / Zones, Motion Tuner, Debug, Users,
+Notifications, Plus) alongside Aerie's Cameras, Storage and Memory tabs.
+The new UI at `/aerie/#/settings` now reaches all of them with URL deep links
+(`?tab=cameras|storage|memory|features`, `?page=ui|enrichments|camera-settings|masks-zones|motion-tuner|debug|users|notifications|plus`, and
+`?camera=<name>` for camera-scoped pages).
+
+- **Fully functional**: Aerie Cameras, Storage (backend, file size,
+  retention), Memory (memory, recording, per-camera), Features; the shared
+  "What these settings add up to" summary with live drafts; UI preferences
+  (`localStorage`: `autoLiveView`, `alertVideos`, `playbackRate`,
+  `weekStartsOn`; Default Playback Rate applied in Playback; Clear All
+  Layouts / Streaming Settings clear browser storage).
+- **Read-only (GET only)**: Enrichments, Camera settings, Masks & zones,
+  Motion tuner, Debug, Users, Notifications, Plus. They show values from
+  `GET /api/config`, `GET /api/labels`, `GET /api/users`, `GET /api/profile`,
+  `GET /api/health` and `GET /api/version`, labelled "Aerie backend does not
+  support editing this yet".
+- **API limitations**: `PUT /api/config`, `config/set`, user
+  management writes, notification registration and Plus service calls are
+  not implemented (`PUT /api/config` answers 501 "Aerie does not support this
+  yet"). Detection and motion tuner editing, face/plate/semantic enrichments,
+  multi-user auth (single `admin` whose password is `api.token`) and web push
+  are not implemented. The static `/aerie/settings` page stays untouched and
+  `/aerie/storage` redirects to `/aerie/#/settings?tab=storage`.
 
 ## Order of work
 

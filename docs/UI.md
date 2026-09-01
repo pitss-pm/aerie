@@ -67,11 +67,14 @@ The app uses `HashRouter`, so the route lives in the URL fragment
 | `/playback` | Playback |
 | `/review` | Review |
 | `/system` | System |
+| `/settings` | Settings |
 | `*` | "Nothing here." |
 
-The header menu lists those five, then **Mesh** (`/aerie/mesh`) and
-**Settings** (`/aerie/settings`). Mesh and Settings are links to Aerie's Go
-pages, not React routes: they leave the app and load a full page.
+The header menu lists Live, Events, Playback, Review, System, Mesh and
+Settings. Mesh (`/aerie/mesh`) and the static Settings page
+(`/aerie/settings`) are still Go pages; the native Settings page is the
+React route `/aerie/#/settings` described below. `/aerie/storage` redirects
+to `/aerie/#/settings?tab=storage`.
 
 System sections are addressable in the hash query:
 `#/system?view=overview|cameras|mesh|storage|logs` (and `&camera=<name>` to
@@ -111,14 +114,103 @@ the overview with `replaceState`. Each view sets a document title such as
   camera/upload traffic and say so. Optional extended endpoints are probed;
   on a standalone node without `nvr.config` the page shows one honest
   "Not available – extended stats API is off" notice instead of raw 404s.
-- **Playback** and **Review** are placeholders.
+- **Settings** (`/settings`) is described in its own section below. The
+  static page at `/aerie/settings` (Cameras/Storage/Memory/Features) stays
+  served unchanged for embedded links.
 
-## Theming
+## Settings
 
-`main.tsx` picks dark or light in this order: `localStorage["aerie-ui-theme"]`,
-then the `aerie-ui-theme` key, then `prefers-color-scheme`. The
-value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
-`defaultAlgorithm`, with `colorPrimary` set to `#0aac8b`.
+`web/src/pages/Settings.tsx` is a single page with a wrapping tab strip.
+`web/src/pages/settings/useSettingsTab.ts` keeps the active view in the URL
+hash (replacing state, listening to `hashchange`/`popstate`):
+
+| View | URL | Content |
+|---|---|---|
+| Cameras | `?tab=cameras` | network discovery (`/api/aerie/discovery`) |
+| Storage (default) | no query, or `?tab=storage` | backend, file size and retention |
+| Memory | `?tab=memory` | memory budget, recording length, per-camera memory |
+| Features | `?tab=features` | motion, detection and events switches |
+| UI | `?page=ui` | client-only browser preferences |
+| Enrichments | `?page=enrichments` | read-only values from `GET /api/config` |
+| Camera settings | `?page=camera-settings&camera=<name>` | read-only camera values from `GET /api/config` |
+| Masks & zones | `?page=masks-zones&camera=<name>` | read-only zones and masks from `GET /api/config` |
+| Motion tuner | `?page=motion-tuner&camera=<name>` | read-only motion values from `GET /api/config` |
+| Debug | `?page=debug&camera=<name>` | version, health, labels, detectors and camera values |
+| Users | `?page=users` | read-only `GET /api/users` and `GET /api/profile` |
+| Notifications | `?page=notifications` | read-only notification config |
+| Plus | `?page=plus` | read-only service state and snapshot configuration |
+
+static trailing fragments (`#cameras`, `#storage`, `#memory`, `#features`)
+are also parsed. A default `storage` view omits `tab` from the hash; every
+other view appears in the URL so reload and deep links keep the view. The
+four camera-scoped pages keep `?camera=<name>` and share a camera selector.
+
+### Aerie tabs
+
+- **Storage**: usage, backend select/fields, Test and save with switch
+  confirmation, File size and Retention. `TogetherSummary` ("What these
+  settings add up to") sits at the top of Storage, Memory and Features
+  (hidden on Cameras) and renders live from the shared file-size and
+  recording drafts in `settings/drafts.tsx`.
+- **Retention is independent of the settings read**: when
+  `GET /api/aerie/settings` fails, Storage still renders the retention card
+  from `GET /api/aerie/retention`. 501 shows unsupported-storage guidance;
+  503 (archive still listing) shows its message with Try again and retries
+  every 3 s; other statuses show only the server message.
+- **Camera-rate refresh**: while `settings.system.rate <= 0`, the page calls
+  `refreshSystem()` every 4 s, merging only `system` and staying silent on
+  errors. Draft-reset effects depend on the saved data slices
+  (`files`, `memory`, `recording`, `cameras`, `extras`, storage fields) so
+  system-only merges keep typed drafts; a full reload still resets them.
+- **Forms**: every editable card is a native `<form>`; Enter submits it,
+  primary buttons use `htmlType="submit"`, and validation/loading states are
+  unchanged. Number fields pass `inputmode="numeric"` to AntD InputNumber.
+  Backend missing-field validation focuses the missing input and clears
+  `aria-invalid`/error status when edited.
+- **Unsaved changes**: editable forms register dirty state through
+  `settings/unsaved.tsx`; switching to another view asks before discarding
+  the changes.
+
+### UI preferences (`?page=ui`)
+
+Stored only in this browser's `localStorage` with the same key names and
+JSON values (defaults from the static UI):
+
+| Key | Default | Control |
+|---|---|---|
+| `autoLiveView` | `true` | Automatic Live View switch |
+| `alertVideos` | `true` | Play Alert Videos switch |
+| `playbackRate` | `1` (options 0.5, 1, 2, 4, 8, 16) | Default Playback Rate |
+| `weekStartsOn` | `0` (Sunday; 1 = Monday) | First Weekday |
+
+`Default Playback Rate` is applied by `PlaybackPlayer` and its speed options
+include 8× and 16×. The Live and Review views do not yet use automatic live
+switching, alert videos or the calendar week start; those preferences are
+persisted for when they do. **Clear All Layouts** removes
+`*-draggable-layout` keys (and best-effort matching keys from the shared
+browser IndexedDB store); **Clear All Streaming Settings** removes
+`streaming-settings` the same way.
+
+### Read-only / API-limited views
+
+The remaining settings surfaces are read-only: they render what existing
+Aerie APIs return and state "Aerie backend does not support editing this
+yet". No view shows a save control for an unsupported mutation.
+
+| View | Data read | Not supported yet |
+|---|---|---|
+| Enrichments | `GET /api/config` (`semantic_search`, `classification.bird`, `face_recognition`, `lpr`, `genai`) | enrichment models and config writes; `PUT /api/config` is 501 |
+| Camera settings | `GET /api/config` (`cameras[...]` streams, detection, review, recording, snapshots, audio) | editing camera config |
+| Masks & zones | `GET /api/config` (`zones`, `motion.mask`, `objects.mask`) | polygon editor and saving masks/zones |
+| Motion tuner | `GET /api/config` (`cameras[...] .motion`) | tuning motion values from the UI |
+| Debug | `GET /api/version`, `/api/health`, `/api/labels`, `/api/config` | live tracked objects/object detection |
+| Users | `GET /api/users`, `GET /api/profile` | adding/removing users or changing passwords; one admin whose password is `api.token` |
+| Notifications | `GET /api/config` (`notifications`) | web push registration, test notifications, notification settings |
+| Plus | `GET /api/config` (`plus`, `model`, camera snapshots) | Plus service connection, API key validation or model selection |
+
+Read-only views load `GET /api/config` only while active, share the loaded
+configuration across them, and show an error with Try again if it fails.
+All other JSON writes still need `api.token` on the server (403 otherwise).
 
 ## Endpoints used
 
@@ -133,7 +225,10 @@ value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
 | System (extended API, optional) | `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary?timezone=<IANA>`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Playback, Review | none |
 
-All JSON requests go through `api()` in `api.ts`.
+| Settings | `GET/PUT /api/aerie/settings*`, `/api/aerie/retention*`, `/api/aerie/discovery` |
+| Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
+
+All JSON requests go through `api()` in `api.ts`. The settings pages use the settings `request()` helper, which keeps the HTTP status for 501/503 handling.
 
 System API limitations:
 

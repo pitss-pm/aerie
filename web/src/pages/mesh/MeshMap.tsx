@@ -1,16 +1,34 @@
 // The interactive wire map: camera boxes, node boxes, storage and the wires
 // between them. Nodes can be focused by click or keyboard to highlight their
 // wires; every item shows a tooltip on hover or focus.
-import { useCallback, useEffect, useMemo, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { Button } from "antd";
 import { flowDuration } from "./format";
-import { buildMap, isFaded } from "./mapModel";
+import { buildMap, isFaded, type MapModel } from "./mapModel";
 import type { LostNode, Overview } from "./types";
 import { useElementWidth } from "./useElementWidth";
 
 const aria = (s: string) => s.replaceAll("\n", ", ");
 
-type Tip = { text: string; x: number; y: number };
+type TipKind = "wire" | "camera" | "node" | "storage";
+type TipTarget = { kind: TipKind; id: string };
+type Tip = TipTarget & { x: number; y: number };
+
+function tipLabel(model: MapModel, target: TipTarget): string | undefined {
+  if (target.kind === "wire") return model.wires.find((w) => w.id === target.id)?.label;
+  if (target.kind === "camera") return model.cameras.find((c) => c.id === target.id)?.label;
+  if (target.kind === "node") return model.nodes.find((n) => n.id === target.id)?.label;
+  return model.storage.label;
+}
 
 export type MeshMapProps = {
   overview: Overview;
@@ -21,36 +39,37 @@ export type MeshMapProps = {
 export default function MeshMap({ overview, lost, now }: MeshMapProps) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
+  const [tipPos, setTipPos] = useState({ left: 0, top: 0 });
+  const tipRef = useRef<HTMLDivElement>(null);
   const [canvasRef, canvasWidth] = useElementWidth<HTMLDivElement>(960);
 
   const liveIds = useMemo(() => new Set(overview.nodes.map((n) => n.id)), [overview.nodes]);
+  // A chosen node keeps its focus while it is gone (for the lost-node TTL), so
+  // the fade and highlight return as soon as it comes back.
   const activeChosen = chosen && liveIds.has(chosen) ? chosen : null;
-
-  useEffect(() => {
-    if (chosen && !liveIds.has(chosen)) setChosen(null);
-  }, [chosen, liveIds]);
 
   const at = now ?? Date.now();
   const model = buildMap(overview, lost, canvasWidth, at);
+  const tipText = tip ? tipLabel(model, tip) : undefined;
 
   const pick = useCallback((id: string) => {
     setChosen((prev) => (prev === id ? null : id));
   }, []);
 
-  const showAt = useCallback((text: string, clientX?: number, clientY?: number, el?: Element | null) => {
+  const showAt = useCallback((target: TipTarget, clientX?: number, clientY?: number, el?: Element | null) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const box = canvas.getBoundingClientRect();
     const r = el?.getBoundingClientRect();
     const px = clientX !== undefined ? clientX : r ? r.left + r.width / 2 : 0;
     const py = clientY !== undefined ? clientY : r ? r.top + r.height / 2 : 0;
-    setTip({ text, x: px - box.left, y: py - box.top });
+    setTip({ ...target, x: px - box.left, y: py - box.top });
   }, [canvasRef]);
 
-  const handlers = (label: string) => ({
-    onPointerMove: (e: PointerEvent<SVGGElement>) => showAt(label, e.clientX, e.clientY),
+  const handlers = (target: TipTarget) => ({
+    onPointerMove: (e: PointerEvent<SVGGElement>) => showAt(target, e.clientX, e.clientY),
     onPointerLeave: () => setTip(null),
-    onFocus: (e: FocusEvent<SVGGElement>) => showAt(label, undefined, undefined, e.currentTarget),
+    onFocus: (e: FocusEvent<SVGGElement>) => showAt(target, undefined, undefined, e.currentTarget),
     onBlur: () => setTip(null),
   });
 
@@ -63,8 +82,20 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
 
   const faded = (ids: string[]) => isFaded(ids, activeChosen, liveIds);
 
-  const tipLeft = tip ? Math.max(4, Math.min(tip.x + 14, Math.max(4, model.width - 250))) : 0;
-  const tipTop = tip ? Math.max(4, Math.min(tip.y + 14, Math.max(4, model.height - 96))) : 0;
+  // Clamp the tooltip inside the map using its measured size and the canvas
+  // box, the way the static page does, rather than a guessed size.
+  useLayoutEffect(() => {
+    if (!tip || tipText === undefined || !tipRef.current) return;
+    const el = tipRef.current;
+    const tw = el.offsetWidth || 250;
+    const th = el.offsetHeight || 96;
+    const box = canvasRef.current?.getBoundingClientRect();
+    const cw = box && box.width ? box.width : model.width;
+    const ch = box && box.height ? box.height : model.height;
+    const left = Math.max(4, Math.min(tip.x + 14, Math.max(4, cw - tw - 6)));
+    const top = Math.max(4, Math.min(tip.y + 14, Math.max(4, ch - th - 6)));
+    setTipPos({ left, top });
+  }, [tip, tipText, model.width, model.height, canvasRef]);
 
   return (
     <div className="mesh-map">
@@ -93,7 +124,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
               tabIndex={0}
               role="img"
               aria-label={aria(w.label)}
-              {...handlers(w.label)}
+              {...handlers({ kind: "wire", id: w.id })}
             >
               <path d={w.d} className={`mesh-wire ${w.kind}`} strokeWidth={w.strokeWidth} />
               {w.flow !== null && (
@@ -114,7 +145,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
               tabIndex={0}
               role="img"
               aria-label={aria(c.label)}
-              {...handlers(c.label)}
+              {...handlers({ kind: "camera", id: c.id })}
             >
               <rect x={c.x} y={c.y} width={c.w} height={c.h} rx={8} className="mesh-box" />
               <text x={c.titleX} y={c.titleY} className="mesh-title">
@@ -135,7 +166,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
                 tabIndex={0}
                 role="img"
                 aria-label={aria(n.label)}
-                {...handlers(n.label)}
+                {...handlers({ kind: "node", id: n.id })}
               >
                 <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={10} className="mesh-box" />
                 <text x={n.titleX} y={n.titleY} className="mesh-title">
@@ -155,7 +186,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
                 aria-label={aria(n.label)}
                 onClick={() => pick(n.id)}
                 onKeyDown={(e) => onKeyDown(e, n.id)}
-                {...handlers(n.label)}
+                {...handlers({ kind: "node", id: n.id })}
               >
                 <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={10} className="mesh-box" />
                 <text x={n.titleX} y={n.titleY} className="mesh-title">
@@ -199,7 +230,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
             tabIndex={0}
             role="img"
             aria-label={aria(model.storage.label)}
-            {...handlers(model.storage.label)}
+            {...handlers({ kind: "storage", id: "storage" })}
           >
             <rect x={model.storage.x} y={model.storage.y} width={model.storage.w} height={model.storage.h} rx={10} className="mesh-box" />
             <text x={model.storage.titleX} y={model.storage.titleY} className="mesh-title">
@@ -234,9 +265,9 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
             </g>
           ))}
         </svg>
-        {tip && (
-          <div className="mesh-tip" role="tooltip" style={{ left: tipLeft, top: tipTop }}>
-            {tip.text}
+        {tip && tipText !== undefined && (
+          <div ref={tipRef} className="mesh-tip" role="tooltip" style={{ left: tipPos.left, top: tipPos.top }}>
+            {tipText}
           </div>
         )}
       </div>
@@ -250,7 +281,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
           Uploads
         </span>
         <span>
-          <i style={{ background: "var(--m-accent)" }} />
+          <i style={{ background: "var(--m-accent-bar)" }} />
           CPU bar
         </span>
         <span>

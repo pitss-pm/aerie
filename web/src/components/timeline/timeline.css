@@ -1,0 +1,125 @@
+/* Shared timeline styles: focus rings, tactile controls, smooth hover and
+   reduced-motion behaviour. Colours come from the Ant Design theme tokens
+   inline so light and dark themes agree with the rest of the app. */
+
+.timeline {
+  --timeline-accent: #14b8a6;
+  width: 100%;
+  min-width: 0;
+}
+
+.timeline-stage {
+  position: relative;
+}
+
+.timeline-track,
+.timeline-track.review-track {
+  outline: none;
+  transition: box-shadow 0.15s ease;
+}
+.timeline-track:focus-visible,
+.timeline-track.review-track:focus-visible {
+  box-shadow: 0 0 0 2px var(--timeline-accent) !important;
+}
+
+.timeline-bar {
+  transition: opacity 0.15s ease;
+}
+
+.timeline-event {
+  transition: opacity 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  line-height: 0;
+}
+.timeline-event:hover {
+  filter: brightness(1.08);
+}
+
+.timeline-selection,
+.timeline-tooltip,
+.timeline-live-range,
+.timeline-cursor-pill,
+.timeline-handlebar {
+  animation: timeline-fade-in 0.12s ease-out;
+}
+@keyframes timeline-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.timeline-handlebar,
+.timeline-cursor-pill {
+  touch-action: none;
+}
+.timeline-handlebar:hover,
+.timeline-cursor-pill:hover {
+  filter: brightness(1.15);
+}
+
+.timeline-minimap {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.timeline-minimap:focus-visible {
+  box-shadow: 0 0 0 2px var(--timeline-accent);
+  border-color: transparent !important;
+}
+.timeline-minimap-viewport {
+  transition: left 0.08s linear, width 0.08s linear;
+}
+
+.timeline-zoom-level {
+  display: inline-block;
+  min-width: 30px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-empty,
+.timeline-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 9;
+  font-size: 12px;
+}
+
+.timeline-tick-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-legend-visual::after {
+  content: attr(data-legend-label);
+}
+
+@media (max-width: 575px) {
+  .timeline-tooltip {
+    max-width: calc(100vw - 48px) !important;
+    white-space: normal !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline *,
+  .timeline *::before,
+  .timeline *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .timeline-event:hover {
+    filter: none;
+  }
+  .timeline-minimap-viewport {
+    transition: none !important;
+  }
+}

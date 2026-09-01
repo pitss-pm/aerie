@@ -95,7 +95,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /aerie/settings", a.page(web.SettingsPage)},
 		{"GET /aerie/mesh", a.page(web.MeshPage)},
 		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/settings#storage", http.StatusFound) // where it used to be
+			http.Redirect(w, r, "/aerie/#/settings?tab=storage", http.StatusFound)
 		}},
 		{"GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8")},
 		{"GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8")},
