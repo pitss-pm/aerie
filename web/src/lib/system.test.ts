@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   cameraFps,
+  cameraHistoryFps,
+  cameraState,
   formatDuration,
   formatTime,
   formatWhen,
   historyFps,
+  historyTimes,
   known,
   metric,
   ownerText,
   percent,
   recordingDaysOf,
+  recordingNode,
   relativeTime,
   stateColor,
   storageOldest,
@@ -136,10 +140,39 @@ describe("state and owner helpers", () => {
     expect(stateColor(undefined)).toBe("default");
   });
 
-  it("says where a camera records", () => {
+  it("says where a camera records, preferring the node that is active", () => {
     expect(ownerText(camera({ running_here: true }), { owner: "other", active: "x" })).toBe("here");
-    expect(ownerText(camera({ owner: "node-b" }), { owner: "node-c", active: "node-d" })).toBe("node-b");
+    expect(ownerText(camera({ owner: "node-b" }), { owner: "node-c", active: "node-d" })).toBe("node-d");
+    expect(ownerText(camera({ owner: "node-b" }), { owner: "node-c" })).toBe("node-b");
     expect(ownerText(camera({}), { active: "node-d" })).toBe("node-d");
     expect(ownerText(camera({}))).toBe("another device");
+    expect(recordingNode(camera({ owner: "edge-2" }), { active: "edge" })).toBe("edge");
+    expect(recordingNode(camera({ owner: "edge-2" }))).toBe("edge-2");
+  });
+
+  it("classifies off, moving, recording, offline and unknown cameras", () => {
+    expect(cameraState(camera({ running_here: true }), { owner: "lab", active: "lab", on: true })).toBe("recording");
+    expect(cameraState(camera({ owner: "edge-2" }), { owner: "edge-2", active: "edge", on: true })).toBe("moving");
+    expect(cameraState(camera({ owner: "edge-2" }), { owner: "edge-2", active: "edge-2", on: true })).toBe("recording");
+    expect(cameraState(camera({ owner: "edge-2" }), { owner: "edge-2", active: "edge", on: false })).toBe("off");
+    expect(cameraState(camera({ owner: "edge-2" }), { owner: "edge-2", active: "edge", on: false })).toBe("off");
+    expect(cameraState(camera({}), { owner: "edge", on: true })).toBe("offline");
+    expect(cameraState(camera({}), { on: true })).toBe("offline");
+    expect(cameraState(camera({}), undefined)).toBe("unknown");
+    expect(cameraState(camera({ running_here: true }), { on: false })).toBe("off");
+  });
+
+  it("pulls per-camera FPS and motion history for one camera only", () => {
+    const history: { cameras?: Record<string, { camera_fps?: number; process_fps?: number }> }[] = [
+      { cameras: { cam0: { camera_fps: 25, process_fps: 2 }, cam1: { camera_fps: 10, process_fps: 1 } } },
+      { cameras: { cam0: { camera_fps: 24, process_fps: 1.5 } } },
+      {},
+      { cameras: { cam0: { camera_fps: 0, process_fps: 0 } } },
+    ];
+    expect(cameraHistoryFps(history, "cam0")).toEqual({ camera: [25, 24, null, 0], motion: [2, 1.5, null, 0] });
+    expect(cameraHistoryFps(history, "cam1")).toEqual({ camera: [10, null, null, null], motion: [1, null, null, null] });
+    expect(cameraHistoryFps(history, "missing")).toEqual({ camera: [null, null, null, null], motion: [null, null, null, null] });
+    expect(cameraHistoryFps(undefined, "cam0")).toEqual({ camera: [], motion: [] });
+    expect(historyTimes([{ service: { last_updated: 100 } }, {}, { service: { last_updated: 0 } }])).toEqual([100_000, undefined, undefined]);
   });
 });

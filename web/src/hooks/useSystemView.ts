@@ -42,17 +42,23 @@ export function useSystemView() {
     };
   }, []);
 
-  const apply = useCallback((next: SystemQuery) => {
+  // User-initiated section and camera changes push a history entry so Back
+  // walks through the views; replaceQuery is for canonicalising a URL.
+  const apply = useCallback((next: SystemQuery, mode: "push" | "replace") => {
     setQuery(next);
     if (typeof window === "undefined" || !window.location.hash.startsWith("#/")) return;
     try {
       const base = window.location.hash.split("?")[0] || "#/system";
       const hash = systemHash(base, next);
-      window.history.replaceState(
-        window.history.state,
-        "",
-        `${window.location.pathname}${window.location.search}${hash}`,
-      );
+      const origin = `${window.location.pathname}${window.location.search}`;
+      const url = `${origin}${hash}`;
+      const current = `${origin}${window.location.hash}`;
+      if (url === current) return;
+      if (mode === "push") {
+        window.history.pushState(window.history.state, "", url);
+      } else {
+        window.history.replaceState(window.history.state, "", url);
+      }
     } catch {
       // history can be unavailable in sandboxed frames; the view still changes.
     }
@@ -61,26 +67,33 @@ export function useSystemView() {
   const setView = useCallback(
     (view: SystemView) => {
       const camera = view === "cameras" ? query.camera : undefined;
-      apply(camera ? { view, camera } : { view });
+      apply(camera ? { view, camera } : { view }, "push");
     },
     [apply, query.camera],
   );
 
   const setCamera = useCallback(
     (camera?: string) => {
-      if (camera) apply({ view: "cameras", camera });
-      else apply({ view: query.view });
+      if (camera) apply({ view: "cameras", camera }, "push");
+      else apply({ view: query.view }, "push");
     },
     [apply, query.view],
   );
 
   const toggleCamera = useCallback(
     (camera: string) => {
-      if (query.camera === camera) apply({ view: "cameras" });
-      else apply({ view: "cameras", camera });
+      if (query.camera === camera) apply({ view: "cameras" }, "push");
+      else apply({ view: "cameras", camera }, "push");
     },
     [apply, query.camera],
   );
 
-  return { view: query.view, camera: query.camera, setView, setCamera, toggleCamera };
+  const replaceQuery = useCallback(
+    (next: SystemQuery) => {
+      apply(next, "replace");
+    },
+    [apply],
+  );
+
+  return { view: query.view, camera: query.camera, setView, setCamera, toggleCamera, replaceQuery };
 }

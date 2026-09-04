@@ -1,12 +1,23 @@
 // CamerasPanel lists every camera of the pool with where it records, its
 // runtime state, memory buffer and pending upload, and expands into detail.
-import { Button, Card, Empty, Grid, Space, Table, Tag, Typography } from "antd";
+import { Button, Card, Empty, Grid, Space, Table, Tag, Typography, theme } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { count, rate, size } from "../../lib/format";
-import { formatTime, formatWhen, known, ownerText, percent, stateColor } from "../../lib/system";
+import {
+  cameraHistoryFps,
+  cameraState,
+  formatTime,
+  formatWhen,
+  historyTimes,
+  known,
+  percent,
+  recordingNode,
+  stateColor,
+} from "../../lib/system";
 import type { ArchiveUse, CameraStatus } from "../../hooks/useSystemStatus";
 import type { Overview, OverviewCamera } from "../../hooks/useSystemOverview";
-import type { NvrCameraStorage } from "../../hooks/useSystemDetails";
+import type { NvrCameraStorage, NvrStats } from "../../hooks/useSystemDetails";
+import Sparkline from "./Sparkline";
 import { DetailBox, Facts, SectionHead } from "./parts";
 import type { Fact } from "./parts";
 
@@ -21,9 +32,44 @@ type Props = {
   overview?: Overview;
   archive?: Record<string, ArchiveUse>;
   storage?: Record<string, NvrCameraStorage>;
+  quotaTotal?: number;
+  history?: NvrStats[];
+  historyNote?: string;
   expanded?: string;
   onToggle: (name: string) => void;
 };
+
+function stateInfo(camera: CameraStatus, overview?: OverviewCamera): { label: string; color?: string } {
+  switch (cameraState(camera, overview)) {
+    case "off":
+      return { label: "Off" };
+    case "moving":
+      return { label: `Moving to ${overview?.owner || camera.owner || "another device"}`, color: "warning" };
+    case "recording":
+      return { label: "Recording", color: "success" };
+    case "offline":
+      return {
+        label: overview?.error ? `Not connected: ${overview.error}` : "Not connected",
+        color: "error",
+      };
+    default:
+      return { label: "unknown" };
+  }
+}
+
+function cameraErrors(row: CameraRow): string[] {
+  const seen = new Set<string>();
+  const values = [row.camera.runtime?.last_error, row.overview?.error, row.overview?.queue?.last_error];
+  return values.filter((v): v is string => {
+    if (!v || seen.has(v)) return false;
+    seen.add(v);
+    return true;
+  });
+}
+
+function queueFailures(row: CameraRow): number {
+  return row.overview?.queue?.failures ?? 0;
+}
 
 function MotionTag({ overview }: { overview?: OverviewCamera }) {
   if (!overview) return <Typography.Text type="secondary">–</Typography.Text>;
@@ -40,13 +86,126 @@ function PendingText({ camera }: { camera: CameraStatus }) {
   );
 }
 
-function CameraDetail({ row, archiveTotal, storage }: { row: CameraRow; archiveTotal: number; storage?: NvrCameraStorage }) {
+function QueueWaiting({ row }: { row: CameraRow }) {
+  const q = row.overview?.queue;
+  const parts: string[] = [];
+  if (q) {
+    if (q.ready_files) parts.push(`${count(q.ready_files, "file")} ready`);
+    if (q.inflight_files) parts.push(`${q.inflight_files} sending`);
+    if (q.staged_files) parts.push(`${count(q.staged_files, "file")} staged`);
+  }
+  const failures = queueFailures(row);
+  return (
+    <Space direction="vertical" size={2}>
+      <PendingText camera={row.camera} />
+      {parts.length > 0 && (
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          {parts.join(" · ")}
+        </Typography.Text>
+      )}
+      {failures > 0 && (
+        <Tag color="warning" style={{ marginInlineEnd: 0 }} title={q?.last_error}>
+          {count(failures, "failure")}
+        </Tag>
+      )}
+    </Space>
+  );
+}
+
+function ErrorCell({ row }: { row: CameraRow }) {
+  const errors = cameraErrors(row);
+  if (errors.length === 0) return <Typography.Text type="secondary">none</Typography.Text>;
+  return (
+    <Space direction="vertical" size={0}>
+      {errors.map((err) => (
+        <Typography.Text
+          key={err}
+          type="danger"
+          className="sys-obj-key"
+          title={err}
+          style={{ maxWidth: 200, fontSize: 12 }}
+        >
+          {err}
+        </Typography.Text>
+      ))}
+    </Space>
+  );
+}
+
+function FpsHistoryBox({
+  name,
+  history,
+  historyNote,
+}: {
+  name: string;
+  history?: NvrStats[];
+  historyNote?: string;
+}) {
+  const { token } = theme.useToken();
+  const fps = cameraHistoryFps(history, name);
+  const times = historyTimes(history);
+  return (
+    <DetailBox title="FPS history">
+      {!history || history.length === 0 ? (
+        <Typography.Text type="secondary">{historyNote || "No server stats history yet."}</Typography.Text>
+      ) : (
+        <Space direction="vertical" size={10} style={{ width: "100%" }}>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 11, display: "block", marginBottom: 2 }}>
+              Camera FPS history
+            </Typography.Text>
+            <Sparkline
+              series={[{ name: "Camera fps", values: fps.camera, color: token.colorSuccess }]}
+              height={36}
+              ariaLabel="Camera FPS history"
+              formatValue={(n) => `${n.toFixed(1)} fps`}
+              times={times}
+              emptyText="Not measured for this camera"
+            />
+          </div>
+          <div>
+            <Typography.Text type="secondary" style={{ fontSize: 11, display: "block", marginBottom: 2 }}>
+              Motion FPS history
+            </Typography.Text>
+            <Sparkline
+              series={[{ name: "Motion fps", values: fps.motion, color: token.colorInfo }]}
+              height={36}
+              ariaLabel="Motion FPS history"
+              formatValue={(n) => `${n.toFixed(1)} fps`}
+              times={times}
+              emptyText="Not measured for this camera"
+            />
+          </div>
+        </Space>
+      )}
+    </DetailBox>
+  );
+}
+
+function CameraDetail({
+  row,
+  archiveTotal,
+  quotaTotal,
+  storage,
+  history,
+  historyNote,
+}: {
+  row: CameraRow;
+  archiveTotal: number;
+  quotaTotal?: number;
+  storage?: NvrCameraStorage;
+  history?: NvrStats[];
+  historyNote?: string;
+}) {
   const c = row.camera;
   const o = row.overview;
   const r = c.runtime;
   const b = c.buffer;
   const arc = row.archive;
   const q = o?.queue;
+  const state = stateInfo(c, o);
+  const shareBasis = quotaTotal && quotaTotal > 0 ? quotaTotal : archiveTotal;
+  const shareLabel = quotaTotal && quotaTotal > 0 ? "Share of quota" : "Share of archive";
 
   const streamFacts: Fact[] = [
     { label: "Source", value: r?.source || "–" },
@@ -54,7 +213,8 @@ function CameraDetail({ row, archiveTotal, storage }: { row: CameraRow; archiveT
     { label: "Since", value: formatWhen(r?.since) },
     { label: "Restarts", value: r ? r.restarts : "–" },
     { label: "FPS", value: r ? `${r.fps.toFixed(1)} fps` : "–" },
-    { label: "Recording", value: c.running_here ? "here" : `on ${ownerText(c, o)}` },
+    { label: "Recording", value: c.running_here ? "here" : `on ${recordingNode(c, o)}` },
+    { label: "Camera state", value: <Tag color={state.color}>{state.label}</Tag> },
     { label: "Assigned owner", value: o?.owner || c.owner || "–" },
     { label: "Active on", value: o?.active || "–" },
     { label: "Motion", value: o ? (o.motion ? "motion" : "quiet") : "–" },
@@ -139,7 +299,7 @@ function CameraDetail({ row, archiveTotal, storage }: { row: CameraRow; archiveT
               { label: "Recordings", value: arc.recordings },
               { label: "Stored", value: size(arc.bytes) },
               { label: "Oldest", value: formatWhen(arc.oldest) },
-              { label: "Share of archive", value: `${percent(arc.bytes, archiveTotal).toFixed(1)}%` },
+              { label: shareLabel, value: `${percent(arc.bytes, shareBasis).toFixed(1)}%` },
               { label: "Avg bandwidth", value: storage ? `${storage.bandwidth.toFixed(1)} MB/h` : "–" },
             ]}
           />
@@ -147,11 +307,22 @@ function CameraDetail({ row, archiveTotal, storage }: { row: CameraRow; archiveT
           <Typography.Text type="secondary">No archived recordings are known for this camera.</Typography.Text>
         )}
       </DetailBox>
+      <FpsHistoryBox name={c.name} history={history} historyNote={historyNote} />
     </div>
   );
 }
 
-export default function CamerasPanel({ cameras, overview, archive, storage, expanded, onToggle }: Props) {
+export default function CamerasPanel({
+  cameras,
+  overview,
+  archive,
+  storage,
+  quotaTotal,
+  history,
+  historyNote,
+  expanded,
+  onToggle,
+}: Props) {
   const wide = !!Grid.useBreakpoint().md;
   const byName = new Map((overview?.cameras ?? []).map((c) => [c.name, c]));
   const rows: CameraRow[] = [...cameras]
@@ -180,31 +351,30 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
     {
       title: "Recording",
       key: "recording",
-      render: (_, row) =>
-        row.camera.running_here ? (
-          <Tag color="success">here</Tag>
-        ) : (
-          <Tag>on {ownerText(row.camera, row.overview)}</Tag>
-        ),
+      render: (_, row) => {
+        if (row.camera.running_here) return <Tag color="success">here</Tag>;
+        return <Tag>on {recordingNode(row.camera, row.overview)}</Tag>;
+      },
     },
     {
       title: "State",
       key: "state",
       render: (_, row) => {
+        const info = stateInfo(row.camera, row.overview);
         const r = row.camera.runtime;
-        if (!r) return <Typography.Text type="secondary">not running here</Typography.Text>;
         return (
           <Space direction="vertical" size={2}>
             <Space size={4} wrap>
-              <Tag color={stateColor(r.state)}>{r.state}</Tag>
-              {r.restarts > 0 && (
+              <Tag color={info.color}>{info.label}</Tag>
+              {r && <Tag color={stateColor(r.state)}>{r.state}</Tag>}
+              {r && r.restarts > 0 && (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {count(r.restarts, "restart")}
                 </Typography.Text>
               )}
             </Space>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {r.source || "source"} · since {formatTime(r.since)}
+              {r ? `${r.source || "source"} · since ${formatTime(r.since)}` : "not running here"}
             </Typography.Text>
           </Space>
         );
@@ -255,24 +425,12 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
     {
       title: "Waiting to upload",
       key: "pending",
-      render: (_, row) => <PendingText camera={row.camera} />,
+      render: (_, row) => <QueueWaiting row={row} />,
     },
     {
       title: "Error",
       key: "error",
-      render: (_, row) => {
-        const err = row.camera.runtime?.last_error || row.overview?.error;
-        if (!err) return <Typography.Text type="secondary">–</Typography.Text>;
-        return (
-          <Typography.Text
-            type="danger"
-            title={err}
-            style={{ display: "inline-block", maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" }}
-          >
-            {err}
-          </Typography.Text>
-        );
-      },
+      render: (_, row) => <ErrorCell row={row} />,
     },
     {
       title: "",
@@ -324,7 +482,14 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
               expandedRowKeys: expanded ? [expanded] : [],
               onExpand: (_, row) => onToggle(row.camera.name),
               expandedRowRender: (row) => (
-                <CameraDetail row={row} archiveTotal={archiveTotal} storage={storage?.[row.camera.name]} />
+                <CameraDetail
+                  row={row}
+                  archiveTotal={archiveTotal}
+                  quotaTotal={quotaTotal}
+                  storage={storage?.[row.camera.name]}
+                  history={history}
+                  historyNote={historyNote}
+                />
               ),
             }}
           />
@@ -341,7 +506,9 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
             const r = c.runtime;
             const b = c.buffer;
             const open = expanded === c.name;
-            const err = r?.last_error || o?.error;
+            const errors = cameraErrors(row);
+            const failures = queueFailures(row);
+            const info = stateInfo(c, o);
             return (
               <Card
                 key={c.name}
@@ -350,7 +517,7 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
                   <Space size={6} wrap>
                     <Typography.Text strong>{c.name}</Typography.Text>
                     <Tag color={c.running_here ? "success" : "default"}>
-                      {c.running_here ? "here" : `on ${ownerText(c, o)}`}
+                      {c.running_here ? "here" : `on ${recordingNode(c, o)}`}
                     </Tag>
                   </Space>
                 }
@@ -367,6 +534,7 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
                 }
               >
                 <Space wrap size={4} style={{ marginBottom: 10 }}>
+                  <Tag color={info.color}>{info.label}</Tag>
                   {r ? <Tag color={stateColor(r.state)}>{r.state}</Tag> : <Tag>not running here</Tag>}
                   {r && r.restarts > 0 && <Tag color="warning">{count(r.restarts, "restart")}</Tag>}
                   <MotionTag overview={o} />
@@ -377,18 +545,52 @@ export default function CamerasPanel({ cameras, overview, archive, storage, expa
                     { label: "Stream", value: o && known(o.rate) ? rate(o.rate) : "–" },
                     { label: "In memory", value: b ? `${size(b.memory_bytes)} · ${count(b.segments, "segment")}` : "–" },
                     { label: "Waiting to upload", value: <PendingText camera={c} /> },
+                    {
+                      label: "Upload failures",
+                      value:
+                        failures > 0 ? (
+                          <Tag color="warning" style={{ marginInlineEnd: 0 }} title={o?.queue?.last_error}>
+                            {count(failures, "failure")}
+                          </Tag>
+                        ) : (
+                          "none"
+                        ),
+                    },
                     { label: "Source", value: r?.source || "–" },
                     { label: "Restarts", value: r ? r.restarts : "–" },
                   ]}
                 />
-                {err && (
-                  <Typography.Paragraph type="danger" className="sys-error-text" style={{ margin: "10px 0 0" }}>
-                    {err}
-                  </Typography.Paragraph>
-                )}
+                <div style={{ marginTop: 10 }}>
+                  <Facts
+                    items={[
+                      {
+                        label: "Error",
+                        value:
+                          errors.length > 0 ? (
+                            errors.map((err) => (
+                              <div key={err}>
+                                <Typography.Text type="danger" className="sys-error-text" title={err}>
+                                  {err}
+                                </Typography.Text>
+                              </div>
+                            ))
+                          ) : (
+                            "none"
+                          ),
+                      },
+                    ]}
+                  />
+                </div>
                 {open && (
                   <div style={{ marginTop: 12 }}>
-                    <CameraDetail row={row} archiveTotal={archiveTotal} storage={storage?.[c.name]} />
+                    <CameraDetail
+                      row={row}
+                      archiveTotal={archiveTotal}
+                      quotaTotal={quotaTotal}
+                      storage={storage?.[c.name]}
+                      history={history}
+                      historyNote={historyNote}
+                    />
                   </div>
                 )}
               </Card>

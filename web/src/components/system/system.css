@@ -43,9 +43,15 @@
   display: flex; align-items: center; justify-content: center; text-align: center;
   font-size: 12px; border-radius: 8px; padding: 0 8px;
 }
-.sys-spark-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; margin-bottom: 2px; }
+.sys-spark-head { display: flex; align-items: center; justify-content: space-between; gap: 2px 8px; flex-wrap: wrap; font-size: 11px; margin-bottom: 2px; min-height: 15px; }
+.sys-spark-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; font-size: 11px; }
 .sys-spark-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .sys-spark-key i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.sys-spark-span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sys-spark-readout { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sys-spark-summary { font-size: 10.5px; line-height: 1.35; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sys-spark svg:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; border-radius: 4px; }
+.sys-spark-active-dot { width: 6px; height: 6px; margin: -3px 0 0 -3px; }
 
 .sys-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
 .sys-kv { min-width: 0; }
@@ -74,8 +80,12 @@
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+.sys-log-pre:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
 .sys-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sys-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
 .sys-section-head h4.ant-typography { margin: 0; }
-.sys-obj-key { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sys-obj-key {
+  display: inline-block; max-width: min(320px, 100%); vertical-align: bottom;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 @media (prefers-reduced-motion: reduce) { .sys-nav { scroll-behavior: auto; } }

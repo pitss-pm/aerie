@@ -1,7 +1,7 @@
 // The System page: this node's health, memory, upload, archive, buffer,
 // resource history, cameras, mesh, storage and logs, with deep-linkable
 // sections (see useSystemView).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, Button, Card, Col, Progress, Row, Segmented, Skeleton, Space, Switch, Tag, Typography, theme } from "antd";
 import {
@@ -14,10 +14,10 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { clock, count, rate, size } from "../lib/format";
-import { cameraFps, formatDuration, formatWhen, historyFps, known, percent, storageOldest } from "../lib/system";
+import { cameraFps, formatDuration, formatWhen, historyFps, historyTimes, known, percent, storageOldest } from "../lib/system";
 import { useSystemStatus } from "../hooks/useSystemStatus";
 import { useSystemOverview } from "../hooks/useSystemOverview";
-import { useSystemDetails } from "../hooks/useSystemDetails";
+import { STATS_API_OFF, useSystemDetails } from "../hooks/useSystemDetails";
 import { useSystemSeries } from "../hooks/useSystemSeries";
 import type { SystemSample } from "../hooks/useSystemSeries";
 import { useSystemView } from "../hooks/useSystemView";
@@ -38,12 +38,16 @@ function ChartTile({
   sub,
   series,
   emptyText,
+  times,
+  formatValue,
 }: {
   label: string;
   value: ReactNode;
   sub?: string;
   series: SparkSeries[];
   emptyText?: string;
+  times?: number[];
+  formatValue?: (n: number) => string;
 }) {
   const { token } = theme.useToken();
   return (
@@ -52,7 +56,15 @@ function ChartTile({
         <span className="sys-chart-label">{label}</span>
         <span className="sys-chart-value">{value}</span>
       </div>
-      <Sparkline series={series} height={44} ariaLabel={`${label} over time`} emptyText={emptyText} />
+      <Sparkline
+        series={series}
+        height={44}
+        ariaLabel={`${label} over time`}
+        emptyText={emptyText}
+        times={times}
+        formatValue={formatValue}
+        spanLabel="last 5 min"
+      />
       {sub && (
         <div className="sys-chart-sub" style={{ color: token.colorTextTertiary }}>
           {sub}
@@ -85,6 +97,14 @@ function rangeLine(latest: number | null | undefined, knownRate: number | null |
   return n !== null && n !== undefined ? format(n) : "–";
 }
 
+const VIEW_TITLES: Record<SystemView, string> = {
+  overview: "General Stats - Aerie",
+  cameras: "Cameras Stats - Aerie",
+  mesh: "Mesh - Aerie",
+  storage: "Storage Stats - Aerie",
+  logs: "Logs - Aerie",
+};
+
 export default function System() {
   const { token } = theme.useToken();
   const [live, setLive] = useState(true);
@@ -95,20 +115,39 @@ export default function System() {
     updatedAt,
     error,
     loading,
+    refreshing: statusRefreshing,
     reload: reloadStatus,
   } = useSystemStatus(every);
   const {
     overview,
     error: overviewError,
     loading: overviewLoading,
+    refreshing: overviewRefreshing,
     reload: reloadOverview,
   } = useSystemOverview(every);
-  const { details, loading: detailsLoading, reload: reloadDetails } = useSystemDetails(every);
-  const { view, camera, setView, toggleCamera } = useSystemView();
-  const samples = useSystemSeries(status, overview);
+  const {
+    details,
+    loading: detailsLoading,
+    refreshing: detailsRefreshing,
+    reload: reloadDetails,
+  } = useSystemDetails(every);
+  const { view, camera, setView, toggleCamera, replaceQuery } = useSystemView();
+  const samples = useSystemSeries(status, overview, 60, overviewError);
 
   const ready = !!status;
   const meshOn = !!status?.mesh;
+  const activeView: SystemView = view === "mesh" && !meshOn ? "overview" : view;
+  const originalTitle = useRef<string | undefined>(undefined);
+
+  const scrollToSection = (target: SystemView) => {
+    const el = document.getElementById(`system-${target}`);
+    if (!el?.scrollIntoView) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  };
 
   // The shared header is transparent at the top of a page; on this long page
   // give it a solid surface while System is mounted so scrolled content does
@@ -121,10 +160,25 @@ export default function System() {
 
   useEffect(() => {
     if (!ready) return;
-    const target = view === "mesh" && !meshOn ? "overview" : view;
-    const el = document.getElementById(`system-${target}`);
-    el?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  }, [view, ready, meshOn]);
+    scrollToSection(activeView);
+  }, [activeView, ready]);
+
+  // A standalone node has no Mesh view: canonicalise a deep link to it.
+  useEffect(() => {
+    if (ready && !meshOn && view === "mesh") replaceQuery({ view: "overview" });
+  }, [ready, meshOn, view, replaceQuery]);
+
+  // Per-view document title, restoring the shell's title on unmount.
+  useEffect(() => {
+    if (originalTitle.current === undefined) originalTitle.current = document.title;
+    document.title = VIEW_TITLES[activeView];
+  }, [activeView]);
+  useEffect(
+    () => () => {
+      if (originalTitle.current !== undefined) document.title = originalTitle.current;
+    },
+    [],
+  );
 
   if (!status) {
     return (
@@ -156,7 +210,7 @@ export default function System() {
   const selfDraining = !!self?.draining || !!members.find((m) => m.self)?.draining;
   const version = details.version || details.stats?.service?.version || undefined;
   const uptimeSeconds = details.stats?.service?.uptime ?? self?.up;
-  const busy = loading || overviewLoading || detailsLoading;
+  const busy = loading || overviewLoading || detailsLoading || statusRefreshing || overviewRefreshing || detailsRefreshing;
   const latest = samples.length ? samples[samples.length - 1] : undefined;
   const lastUpload = overview?.storage?.last_upload || up.last_upload;
   const fpsHistory = historyFps(details.history);
@@ -169,6 +223,14 @@ export default function System() {
     reloadDetails();
   };
 
+  const times = samples.map((s) => s.at);
+  const cameraHistoryNote =
+    details.statsApiAvailable === false
+      ? STATS_API_OFF
+      : details.historyError && details.history.length === 0
+        ? `Server stats history is unavailable: ${details.historyError}`
+        : undefined;
+
   const views: { key: SystemView; icon: ReactNode; label: ReactNode }[] = [
     { key: "overview", icon: <DashboardOutlined />, label: "Overview" },
     { key: "cameras", icon: <VideoCameraOutlined />, label: `Cameras ${status.cameras.length}` },
@@ -176,8 +238,6 @@ export default function System() {
     { key: "storage", icon: <DatabaseOutlined />, label: `Storage ${arc.recordings}` },
     { key: "logs", icon: <FileTextOutlined />, label: "Logs" },
   ];
-  const activeView: SystemView = view === "mesh" && !meshOn ? "overview" : view;
-
   const nodeFacts: Fact[] = overview
     ? [
         { label: "Platform", value: self?.platform || "unknown" },
@@ -191,7 +251,15 @@ export default function System() {
         },
         { label: "Discovery", value: `${overview.discovery.auto ? "auto" : "manual"} · ${overview.discovery.found} found · ${overview.discovery.added} added` },
         { label: "API version", value: version || "unavailable" },
-        { label: "Stats history", value: details.historyError ? "unavailable" : details.history.length ? count(details.history.length, "sample") : "none yet" },
+        {
+          label: "Stats history",
+          value:
+            details.statsApiAvailable === false || details.historyError
+              ? "unavailable"
+              : details.history.length
+                ? count(details.history.length, "sample")
+                : "none yet",
+        },
         {
           label: "System disk",
           value:
@@ -210,6 +278,7 @@ export default function System() {
   const cpu = cpuHeadline(latest, known(selfLoad?.cpu) ? selfLoad!.cpu! : null, known(selfLoad?.own) ? selfLoad!.own! : null, samples.length > 0);
   const netIn = latest?.netIn ?? null;
   const netOut = latest?.netOut ?? null;
+  const netWhole = latest?.netWhole ?? true;
   const netKnown = netIn !== null || netOut !== null;
   const diskRead = latest?.diskRead ?? null;
   const diskWrite = latest?.diskWrite ?? null;
@@ -243,7 +312,7 @@ export default function System() {
             {meshOn && leaderId && <Tag color="gold">leader: {leaderId}</Tag>}
             {meshOn && selfDraining && <Tag color="warning">draining</Tag>}
             <Typography.Text type="secondary" className="sys-updated">
-              {updatedAt ? `Updated ${clock(updatedAt.getTime() / 1000)}` : "Waiting for the first update"}
+              {updatedAt ? `Last refreshed: ${clock(updatedAt.getTime() / 1000)}` : "Waiting for the first update"}
             </Typography.Text>
             <Space wrap style={{ marginLeft: "auto" }}>
               <Switch
@@ -253,7 +322,14 @@ export default function System() {
                 onChange={setLive}
                 aria-label="Refresh every 5 seconds"
               />
-              <Button icon={<ReloadOutlined />} loading={busy} onClick={reloadAll} aria-label="Refresh now" />
+              <Button
+                icon={<ReloadOutlined />}
+                loading={busy}
+                disabled={busy}
+                aria-busy={busy}
+                onClick={reloadAll}
+                aria-label="Refresh now"
+              />
               <Button href="/metrics" target="_blank" rel="noreferrer">
                 Prometheus
               </Button>
@@ -266,6 +342,14 @@ export default function System() {
       {overviewError && (
         <Alert type="warning" showIcon message="The node overview cannot be read" description={overviewError} />
       )}
+      {details.statsApiAvailable === false && (
+        <Alert
+          type="info"
+          showIcon
+          message="extended stats API is off on this node"
+          description="Not available – extended stats API is off for version, server stats history, recording days, per-camera storage and the node log. Aerie's own status and overview are unaffected."
+        />
+      )}
 
       <nav className="sys-nav" aria-label="System sections" style={{ background: token.colorBgLayout }}>
         <Segmented
@@ -274,7 +358,12 @@ export default function System() {
           options={views.map((v) => ({
             value: v.key,
             label: (
-              <span className="sys-seg-label">
+              <span
+                className="sys-seg-label"
+                onClick={() => {
+                  if (activeView === v.key) scrollToSection(v.key);
+                }}
+              >
                 {v.icon} {v.label}
               </span>
             ),
@@ -342,6 +431,9 @@ export default function System() {
                 height={40}
                 ariaLabel="Memory usage trend"
                 emptyText="Waiting for samples"
+                times={times}
+                formatValue={(n) => `${n.toFixed(1)}%`}
+                spanLabel="last 5 min"
               />
             </div>
           </Card>
@@ -398,6 +490,9 @@ export default function System() {
                 height={40}
                 ariaLabel="Upload rate trend"
                 emptyText="Waiting for samples"
+                times={times}
+                formatValue={rate}
+                spanLabel="last 5 min"
               />
             </div>
           </Card>
@@ -488,6 +583,9 @@ export default function System() {
                 height={40}
                 ariaLabel="Buffer usage trend"
                 emptyText="Waiting for samples"
+                times={times}
+                formatValue={size}
+                spanLabel="last 5 min"
               />
             </div>
           </Card>
@@ -510,6 +608,8 @@ export default function System() {
             sub={`of ${size(mem.budget)} budget`}
             series={[{ name: "Memory %", values: samples.map((s) => s.memPercent) }]}
             emptyText="Waiting for samples"
+            times={times}
+            formatValue={(n) => `${n.toFixed(1)}%`}
           />
           <ChartTile
             label="CPU"
@@ -520,6 +620,8 @@ export default function System() {
               { name: "Machine", values: samples.map((s) => s.cpu), color: token.colorInfo },
             ]}
             emptyText={waitingText}
+            times={times}
+            formatValue={(n) => `${n.toFixed(1)}%`}
           />
           <ChartTile
             label="Upload rate"
@@ -527,6 +629,8 @@ export default function System() {
             sub="to storage, average over 30 s"
             series={[{ name: "Upload", values: samples.map((s) => s.uploadRate) }]}
             emptyText="Waiting for samples"
+            times={times}
+            formatValue={rate}
           />
           <ChartTile
             label="Camera FPS"
@@ -534,16 +638,28 @@ export default function System() {
             sub={status.cameras.length ? `${count(status.cameras.length, "camera")} in the pool` : "no cameras in the pool"}
             series={[{ name: "FPS", values: samples.map((s) => s.fps), color: token.colorSuccess }]}
             emptyText="Waiting for samples"
+            times={times}
+            formatValue={(n) => `${n.toFixed(1)} fps`}
           />
           <ChartTile
             label="Network"
             value={netKnown ? `↓ ${netIn !== null ? rate(netIn) : "–"} ↑ ${netOut !== null ? rate(netOut) : "–"}` : "–"}
-            sub={netKnown ? "whole machine, in / out" : samples.length ? "not measured on this platform" : "waiting for samples"}
+            sub={
+              netKnown
+                ? netWhole
+                  ? "whole machine, in / out"
+                  : "Aerie traffic (camera + upload rates)"
+                : samples.length
+                  ? "not measured on this platform"
+                  : "waiting for samples"
+            }
             series={[
               { name: "In", values: samples.map((s) => s.netIn), color: token.colorInfo },
               { name: "Out", values: samples.map((s) => s.netOut), color: token.colorWarning },
             ]}
             emptyText={waitingText}
+            times={times}
+            formatValue={rate}
           />
           <ChartTile
             label="Disk I/O"
@@ -554,6 +670,8 @@ export default function System() {
               { name: "Write", values: samples.map((s) => s.diskWrite), color: token.colorInfo },
             ]}
             emptyText={waitingText}
+            times={times}
+            formatValue={rate}
           />
           <ChartTile
             label="Buffer memory"
@@ -561,6 +679,8 @@ export default function System() {
             sub={`${count(segments, "segment")} held in memory`}
             series={[{ name: "Buffer", values: samples.map((s) => s.bufferUsed), color: token.colorWarning }]}
             emptyText="Waiting for samples"
+            times={times}
+            formatValue={size}
           />
           <ChartTile
             label="Pending upload"
@@ -568,6 +688,8 @@ export default function System() {
             sub={`${count(pendingSegments, "segment")} waiting to upload`}
             series={[{ name: "Pending", values: samples.map((s) => s.pendingBytes), color: token.colorInfo }]}
             emptyText="Waiting for samples"
+            times={times}
+            formatValue={size}
           />
         </div>
       </Card>
@@ -624,7 +746,11 @@ export default function System() {
                     {fpsHistory.camera.length ? `${fpsHistory.camera[fpsHistory.camera.length - 1].toFixed(1)} fps` : "–"}
                   </span>
                 </div>
-                {details.historyError && details.history.length === 0 ? (
+                {details.statsApiAvailable === false ? (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {STATS_API_OFF}
+                  </Typography.Text>
+                ) : details.historyError && details.history.length === 0 ? (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                     Server stats history is unavailable: {details.historyError}
                   </Typography.Text>
@@ -640,6 +766,8 @@ export default function System() {
                     ]}
                     height={52}
                     ariaLabel="Server stats history: camera and motion frames per second"
+                    times={historyTimes(details.history)}
+                    formatValue={(n) => `${n.toFixed(1)} fps`}
                   />
                 )}
               </div>
@@ -654,6 +782,9 @@ export default function System() {
           overview={overview}
           archive={arc.cameras}
           storage={details.storageByCamera}
+          quotaTotal={arc.quota_total}
+          history={details.history}
+          historyNote={cameraHistoryNote}
           expanded={camera}
           onToggle={toggleCamera}
         />
