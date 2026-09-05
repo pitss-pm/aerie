@@ -95,7 +95,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /aerie/settings", a.page(web.SettingsPage)},
 		{"GET /aerie/mesh", a.page(web.MeshPage)},
 		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/aerie/#/settings?tab=storage", http.StatusFound)
+			http.Redirect(w, r, "/aerie/#/settings?tab=storage", http.StatusFound) // the React Settings tab
 		}},
 		{"GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8")},
 		{"GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8")},
@@ -108,6 +108,11 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 			s.mux.HandleFunc(route.pattern, s.auth(route.h))
 		}
 	}
+	// Sign in and out belong to Aerie itself, so a standalone node with an API
+	// token can sign in too, not only a node with the static UI.
+	s.mux.HandleFunc("POST /api/login", a.login)
+	s.mux.HandleFunc("GET /api/logout", a.logout)
+	s.mux.HandleFunc("GET /login", a.loginPage)
 	s.mux.HandleFunc("GET /aerie", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/aerie/", http.StatusFound)
 	})
@@ -120,7 +125,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 
 // mountUI serves the built TypeScript app under /aerie/. A checkout where the
 // UI has not been built yet only has a placeholder in dist, so say how to
-// build it instead of serving an empty directory.
+// build it instead of serving an empty directory. Responses carry the same
+// cache and frame policy as the static UI's static handler.
 func mountUI(mux *http.ServeMux, dist fs.FS) {
 	if _, err := fs.Stat(dist, "index.html"); err != nil {
 		mux.HandleFunc("GET /aerie/", func(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +134,29 @@ func mountUI(mux *http.ServeMux, dist fs.FS) {
 		})
 		return
 	}
-	mux.Handle("GET /aerie/", http.StripPrefix("/aerie/", http.FileServerFS(dist)))
+	files := http.FileServerFS(dist)
+	mux.Handle("GET /aerie/", http.StripPrefix("/aerie/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		switch {
+		case p == "" || p == "index.html":
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		case strings.HasPrefix(p, "assets/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		default:
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		// FileServer drops Cache-Control on its own 404s, so answer a missing
+		// file here to keep the no-cache policy on every non-hashed path.
+		if p != "" {
+			if _, err := fs.Stat(dist, p); err != nil {
+				w.Header().Set("Cache-Control", "no-cache")
+				http.NotFound(w, r)
+				return
+			}
+		}
+		files.ServeHTTP(w, r)
+	})))
 }
 
 // EnableNVR adds the extended NVR API, and the static web UI if uiDir is set.
@@ -136,8 +164,6 @@ func mountUI(mux *http.ServeMux, dist fs.FS) {
 func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	a := s.EnableAerie(log)
 	a.base, a.extended = cfg, true
-	s.mux.HandleFunc("POST /api/login", a.login)
-	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("/api/", s.auth(a.api))
 	s.mux.HandleFunc("GET /api/preview/{camera}/start/{start}/end/{end}", s.auth(a.previews))
 	s.mux.HandleFunc("GET /api/preview/{name}/thumbnail.webp", s.auth(a.previewAt))
@@ -223,6 +249,24 @@ func (a *nvrAPI) logout(w http.ResponseWriter, r *http.Request) {
 func (a *nvrAPI) cookie(w http.ResponseWriter, r *http.Request, v string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+}
+
+// loginPage serves the configured login page when ui_dir has one (so a node with
+// the static UI keeps its own sign in page), and Aerie's own page otherwise.
+func (a *nvrAPI) loginPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	if a.ui != nil {
+		if b, err := fs.ReadFile(a.ui, "login.html"); err == nil {
+			// The build leaves a placeholder for the path it is served under.
+			b = bytes.ReplaceAll(b, []byte("/BASE_PATH/"), []byte("/"))
+			b = bytes.ReplaceAll(b, []byte("/BASE_PATH"), nil)
+			w.Write(b)
+			return
+		}
+	}
+	w.Write(web.LoginPage)
 }
 
 // --- Web UI -------------------------------------------------------------------

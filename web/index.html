@@ -5,6 +5,42 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Aerie</title>
     <link rel="icon" href="/aerie/logo.svg" type="image/svg+xml" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f6f9" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1220" />
+    <script>
+      // Paint the right theme before the bundle loads. Reads the same keys and
+      // formats as src/theme.tsx: plain mode or JSON {theme}.
+      (function () {
+        var mode = "system";
+        try {
+          var parse = function (raw) {
+            if (!raw) return null;
+            var text = String(raw).trim();
+            if (text === "light" || text === "dark" || text === "system") return text;
+            if (text.charAt(0) === "{") {
+              try {
+                var value = JSON.parse(text);
+                if (value && (value.theme === "light" || value.theme === "dark" || value.theme === "system")) {
+                  return value.theme;
+                }
+              } catch (e) {}
+            }
+            return null;
+          };
+          mode =
+            parse(localStorage.getItem("aerie-ui-theme")) ||
+            parse(localStorage.getItem("aerie-ui-theme")) ||
+            "system";
+        } catch (e) {}
+        var dark =
+          mode === "dark" ||
+          (mode === "system" &&
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

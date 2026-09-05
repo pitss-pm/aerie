@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -73,12 +75,24 @@ func TestBuiltUIServed(t *testing.T) {
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("/aerie/ content type: %q", ct)
 	}
+	if cc, xfo := r.Header.Get("Cache-Control"), r.Header.Get("X-Frame-Options"); cc != "no-store" || xfo != "SAMEORIGIN" {
+		t.Fatalf("/aerie/ headers: Cache-Control %q, X-Frame-Options %q", cc, xfo)
+	}
 	// The root serves the Vite index as it was built.
 	if got := readBody(t, r); got != string(index) {
 		t.Fatalf("/aerie/ body:\n%s\nwant:\n%s", got, index)
 	}
 
-	// Every hashed asset of the build is served with its real type.
+	// index.html carries the same no-store/frame policy even when the file
+	// server redirects it to ./.
+	if r := getPath(s, "/aerie/index.html"); r.StatusCode != http.StatusOK && r.StatusCode != http.StatusMovedPermanently && r.StatusCode != http.StatusFound {
+		t.Fatalf("/aerie/index.html: %d", r.StatusCode)
+	} else if cc, xfo := r.Header.Get("Cache-Control"), r.Header.Get("X-Frame-Options"); cc != "no-store" || xfo != "SAMEORIGIN" {
+		t.Fatalf("/aerie/index.html headers: Cache-Control %q, X-Frame-Options %q", cc, xfo)
+	}
+
+	// Every hashed asset of the build is served with its real type and the
+	// immutable cache policy.
 	assets, err := fs.ReadDir(web.Dist, "dist/assets")
 	if err != nil || len(assets) == 0 {
 		t.Fatalf("no built assets: %v", err)
@@ -90,10 +104,13 @@ func TestBuiltUIServed(t *testing.T) {
 		if r.StatusCode != http.StatusOK || !ok {
 			t.Errorf("/aerie/assets/%s: %d %q", a.Name(), r.StatusCode, ct)
 		}
+		if cc := r.Header.Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+			t.Errorf("/aerie/assets/%s Cache-Control: %q", a.Name(), cc)
+		}
 	}
 
-	if r := getPath(s, "/aerie/file.js"); r.StatusCode != http.StatusNotFound {
-		t.Fatalf("unknown asset: %d", r.StatusCode)
+	if r := getPath(s, "/aerie/file.js"); r.StatusCode != http.StatusNotFound || r.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("unknown asset: %d Cache-Control %q", r.StatusCode, r.Header.Get("Cache-Control"))
 	}
 }
 
@@ -109,6 +126,117 @@ func TestUIMountWithoutBuild(t *testing.T) {
 	mux.ServeHTTP(w, httptest.NewRequest("GET", "/aerie/", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "make web") {
 		t.Fatalf("unbuilt UI: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// A standalone node (EnableAerie without the NVR API) with an API
+// token can still sign in, reach its API with the session cookie, and sign out.
+func TestStandaloneLogin(t *testing.T) {
+	cfg, err := config.Parse([]byte("node: {id: n}\napi: {token: s3cret}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := node.New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(n)
+	s.EnableAerie(slog.New(slog.DiscardHandler))
+
+	do := func(method, path, body string, c *http.Cookie) *http.Response {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if c != nil {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Result()
+	}
+
+	// The sign in page is served without a session and is not cached.
+	r := do("GET", "/login", "", nil)
+	page := readBody(t, r)
+	if r.StatusCode != http.StatusOK || !strings.Contains(page, "Sign in") || !strings.Contains(page, `/api/login`) {
+		t.Fatalf("standalone /login: %d %q", r.StatusCode, page)
+	}
+	if r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Fatalf("/login headers: %q %q", r.Header.Get("Cache-Control"), r.Header.Get("X-Frame-Options"))
+	}
+
+	// The API needs the session cookie when a token is set.
+	if r := do("GET", "/api/aerie/overview", "", nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("overview without a session: %d", r.StatusCode)
+	}
+	if r := do("POST", "/api/login", `{"user":"admin","password":"wrong"}`, nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong password: %d", r.StatusCode)
+	}
+	r = do("POST", "/api/login", `{"user":"admin","password":"s3cret"}`, nil)
+	if r.StatusCode != http.StatusOK || len(r.Cookies()) != 1 {
+		t.Fatalf("login: %d cookies=%d", r.StatusCode, len(r.Cookies()))
+	}
+	c := r.Cookies()[0]
+	if !c.HttpOnly || c.Value == "" || strings.Contains(c.Value, "s3cret") {
+		t.Fatalf("session cookie: %+v", c)
+	}
+	if r := do("GET", "/api/aerie/overview", "", c); r.StatusCode != http.StatusOK {
+		t.Fatalf("overview with a session: %d", r.StatusCode)
+	}
+	if r := do("GET", "/aerie/mesh", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login" {
+		t.Fatalf("static page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := do("GET", "/aerie/mesh", "", c); r.StatusCode != http.StatusOK {
+		t.Fatalf("static page with a session: %d", r.StatusCode)
+	}
+
+	// Signing out clears the cookie and returns to the login page.
+	r = do("GET", "/api/logout", "", c)
+	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/login" {
+		t.Fatalf("logout: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	cleared := false
+	for _, ck := range r.Cookies() {
+		if ck.Name == sessionCookie && ck.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatalf("logout did not clear the session cookie: %v", r.Cookies())
+	}
+}
+
+// With a ui_dir, /login still serves the configured login.html.
+func TestConfiguredLoginPageServed(t *testing.T) {
+	ui := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ui, "login.html"), []byte(`<p>sign in /BASE_PATH/assets/a.js</p>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestAPI(t)
+	s.EnableAerie(slog.New(slog.DiscardHandler))
+	fc, err := nvr.Parse([]byte("cameras: {yard: {ffmpeg: {inputs: [{path: 'rtsp://192.0.2.1/a', roles: [record]}]}}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnableNVR(fc, ui, slog.New(slog.DiscardHandler))
+	r := getPath(s, "/login")
+	body := readBody(t, r)
+	if r.StatusCode != http.StatusOK || !strings.Contains(body, "sign in") || strings.Contains(body, "/BASE_PATH") {
+		t.Fatalf("/login with ui_dir: %d %q", r.StatusCode, body)
+	}
+}
+
+// The static storage redirect lands in the React Settings storage tab, and the
+// static pages' back links return to the React app.
+func TestStaticRedirectsAndLinks(t *testing.T) {
+	s := newTestAPI(t)
+	s.EnableAerie(slog.New(slog.DiscardHandler))
+	if r := getPath(s, "/aerie/storage"); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/aerie/#/settings?tab=storage" {
+		t.Fatalf("/aerie/storage: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	for _, p := range []string{"/aerie/settings", "/aerie/mesh"} {
+		body := readBody(t, getPath(s, p))
+		if !strings.Contains(body, `href="/aerie/"`) || strings.Contains(body, `href="/"`) {
+			t.Errorf("%s back link does not point at /aerie/", p)
+		}
 	}
 }
 
