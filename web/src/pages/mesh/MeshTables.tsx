@@ -1,7 +1,7 @@
 // The Mesh page tables: Links, Cameras, Queues by camera, Uploads in
 // progress and Upload log. Sections without rows are left out, as on the
 // static page, except Cameras which always shows its (possibly empty) table.
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Card, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { countOf, type CameraState } from "./format";
@@ -31,11 +31,18 @@ function Section({
   description?: string;
   children: ReactNode;
 }) {
+  const titleId = useId();
   return (
     <Card
       size="small"
       className="mesh-section"
-      title={title}
+      role="region"
+      aria-labelledby={titleId}
+      title={
+        <Typography.Title id={titleId} level={2} className="mesh-section-title">
+          {title}
+        </Typography.Title>
+      }
       extra={<Typography.Text type="secondary">{count}</Typography.Text>}
       styles={{ body: { padding: 0 } }}
     >

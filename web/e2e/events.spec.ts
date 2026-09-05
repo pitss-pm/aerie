@@ -411,6 +411,146 @@ test("opens a linked event from the address bar and reports a missing one", asyn
   expect(new URL(page.url()).hash).toBe("#/events");
 });
 
+// Events for the timeline workflows, laid out on the current local day so the
+// timeline shows them at predictable times.
+const timelineNow = new Date();
+const timelineDayStart = Math.floor(
+  new Date(timelineNow.getFullYear(), timelineNow.getMonth(), timelineNow.getDate()).getTime() / 1000,
+);
+const timelineDayEnd = Math.floor(
+  new Date(timelineNow.getFullYear(), timelineNow.getMonth(), timelineNow.getDate() + 1).getTime() / 1000,
+);
+const TIMELINE_DAY = timelineDayEnd - timelineDayStart;
+const tlAt = (h: number, m: number, s = 0) => timelineDayStart + h * 3600 + m * 60 + s;
+
+const tlPerson: EventItem = {
+  ...person,
+  id: "tl-person",
+  camera: "front",
+  label: "person",
+  sub_label: "adult",
+  start_time: tlAt(3, 15),
+  end_time: tlAt(3, 20),
+  zones: ["porch"],
+  entered_zones: ["porch"],
+};
+const tlVan: EventItem = {
+  ...van,
+  id: "tl-van",
+  camera: "front",
+  label: "car",
+  sub_label: "delivery",
+  start_time: tlAt(3, 10),
+  end_time: tlAt(3, 12),
+};
+const tlCar: EventItem = {
+  ...car,
+  id: "tl-car",
+  camera: "garage",
+  label: "car",
+  sub_label: null,
+  start_time: tlAt(5, 40),
+  end_time: null,
+};
+
+test("Events timeline highlights event spans and a selected window filters the list", async ({ page }) => {
+  const mock = await mockEvents(page, { events: [tlPerson, tlVan, tlCar] });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+  const timeline = page.getByRole("slider", { name: "Events timeline" });
+  await expect(timeline).toBeVisible();
+  await expect(page.locator(".review-marker")).toHaveCount(3);
+  await expect(page.locator('.review-marker[data-label="person"]')).toBeVisible();
+  await expect(page.locator('.review-marker[data-ongoing="true"]')).toHaveCount(1);
+  await expect(page.locator(".timeline-legend")).toContainText("Event");
+  await expect(page.locator('.timeline-legend [data-legend-label="person"]')).toBeAttached();
+  await expect(page.locator(".timeline-minimap")).toBeVisible();
+  await expect(page.locator(".timeline-minimap-event")).toHaveCount(3);
+  await expect(page.getByTestId("timeline-viewport")).toBeVisible();
+
+  // Zoom in and reset: the timeline window clips the event spans and viewport.
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(page.locator(".timeline-zoom-level")).toHaveText("6h");
+  await expect(page.locator(".timeline-view-range")).toBeVisible();
+  await expect(page.locator('.review-marker[data-label="person"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Reset zoom" }).click();
+  await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
+  await expect(page.locator(".review-marker")).toHaveCount(3);
+
+  // Drag from 02:00 to 05:00: the list narrows to overlapping events (person
+  // and delivery van) while the garage car at 05:40 is filtered out.
+  const box = (await timeline.boundingBox())!;
+  const xAt = (t: number) => box.x + ((t - timelineDayStart) / TIMELINE_DAY) * box.width;
+  const y = box.y + box.height * 0.25;
+  await page.mouse.move(xAt(tlAt(2, 0)), y);
+  await page.mouse.down();
+  await page.mouse.move(xAt(tlAt(5, 0)), y, { steps: 8 });
+  await expect(page.locator(".review-selection")).toBeVisible();
+  await page.mouse.up();
+
+  await expect(page.getByText("2 of 3 events", { exact: true })).toBeVisible();
+  await expect(row(page, "person")).toBeVisible();
+  await expect(row(page, "delivery")).toBeVisible();
+  await expect(row(page, "garage")).toHaveCount(0);
+  await expect(page.locator(".review-selection")).toBeVisible();
+  await expect(page.locator(".timeline-status")).toContainText("·");
+  await expect(page.locator(".timeline-minimap-selection")).toBeVisible();
+  await expect(page.locator('.review-marker[data-label="car"][data-ongoing="true"]')).toHaveAttribute(
+    "data-selected",
+    "false",
+  );
+  // The window is a client-side timeline selection: the events query is unchanged.
+  expect(mock.listUrls.every((u) => u === "/api/events?limit=100")).toBe(true);
+
+  await page.getByRole("button", { name: /Clear selection/ }).click();
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+  await expect(page.locator(".review-selection")).toHaveCount(0);
+  await expect(row(page, "garage")).toBeVisible();
+
+  // Clicking a quiet bin selects an empty window with a clear action.
+  await page.mouse.click(xAt(tlAt(0, 30)), y);
+  await expect(page.getByText("No events in the selected time window.")).toBeVisible();
+  await expect(page.getByText("0 of 3 events")).toBeVisible();
+  await page.getByRole("button", { name: "Show all events" }).click();
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+  // Clicking an event span opens its detail drawer and highlights the span.
+  await page.getByRole("button", { name: "Event person at 03:15:00" }).click();
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator(".ant-descriptions")).toContainText("porch");
+  expect(new URL(page.url()).hash).toContain("event=tl-person");
+  await expect(page.locator('.review-marker[data-label="person"]')).toHaveAttribute("data-active", "true");
+});
+
+test("Events timeline keyboard selects and clears a window and jumps to events", async ({ page }) => {
+  await mockEvents(page, { events: [tlPerson, tlVan, tlCar] });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+  const timeline = page.getByRole("slider", { name: "Events timeline" });
+  await timeline.focus();
+  await expect(timeline).toHaveAttribute("aria-valuemin", String(timelineDayStart));
+  await expect(timeline).toHaveAttribute("aria-valuemax", String(timelineDayEnd));
+
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".review-selection")).toBeVisible();
+  await expect(page.getByText("No events in the selected time window.")).toBeVisible();
+  await expect(page.locator(".timeline-status")).toContainText("00:00:00 – 00:05:00");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".review-selection")).toHaveCount(0);
+  await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+  // Arrow keys move the playhead in five minute steps; the pill updates live.
+  for (let i = 0; i < 38; i++) await page.keyboard.press("ArrowRight");
+  await expect(timeline).toHaveAttribute("aria-valuenow", String(tlAt(3, 10)));
+  await expect(page.locator(".timeline-cursor-pill")).toHaveText("03:10:00");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".ant-drawer-open")).toBeVisible();
+  expect(new URL(page.url()).hash).toContain("event=tl-van");
+});
+
 test.describe("Events on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -449,5 +589,45 @@ test.describe("Events on a phone", () => {
     await expect(cards.filter({ hasText: "front" })).toHaveCount(0);
     await expect(cards.filter({ hasText: "garage" })).toBeVisible();
     expect(mock.deleteUrls).toEqual(["/api/events/ev-1"]);
+  });
+});
+
+test.describe("Events timeline on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("fits the phone width, selects a time window and filters the cards", async ({ page }) => {
+    await mockEvents(page, { events: [tlPerson, tlVan, tlCar] });
+    await page.goto("/aerie/#/events");
+    await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+
+    const timeline = page.getByRole("slider", { name: "Events timeline" });
+    await expect(timeline).toBeVisible();
+    await expect(page.locator(".review-marker")).toHaveCount(3);
+    await expect(page.locator(".timeline-minimap")).toBeVisible();
+
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("6h");
+    await page.getByRole("button", { name: "Reset zoom" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
+
+    const box = (await timeline.boundingBox())!;
+    const xAt = (t: number) => box.x + ((t - timelineDayStart) / TIMELINE_DAY) * box.width;
+    const y = box.y + box.height * 0.25;
+    await page.mouse.move(xAt(tlAt(2, 0)), y);
+    await page.mouse.down();
+    await page.mouse.move(xAt(tlAt(5, 0)), y, { steps: 8 });
+    await page.mouse.up();
+
+    await expect(page.getByText("2 of 3 events", { exact: true })).toBeVisible();
+    const cards = page.locator(".ant-col > .ant-card");
+    await expect(cards.filter({ hasText: "front" })).toHaveCount(2);
+    await expect(cards.filter({ hasText: "garage" })).toHaveCount(0);
+    await expect(page.locator(".timeline-minimap-selection")).toBeVisible();
+    await page.getByRole("button", { name: /Clear selection/ }).click();
+    await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+    await expect(cards.filter({ hasText: "garage" })).toHaveCount(1);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 });

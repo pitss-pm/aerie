@@ -1,11 +1,12 @@
 // Retention card: how long video is kept, per-camera day overrides, a live
 // preview of what would be deleted, and the permanent-deletion confirmation.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Modal, Switch, Typography } from "antd";
-import { request } from "./api";
+import { ApiError, request } from "./api";
 import { GB, dayLabel, sizeLabel, whole } from "./format";
 import { EffectBox, FeedbackAlert, NumberField, SettingRow } from "./ui";
+import { useUnsavedChanges } from "./unsaved";
 import type { Feedback, RetentionData, RetentionPreview, RetentionSettings } from "./types";
 
 type Draft = {
@@ -50,6 +51,17 @@ function readDraft(draft: Draft, cameras: string[]): RetentionSettings {
 const hasLimits = (s: RetentionSettings) =>
   Boolean(s.days || s.quiet_days || s.max_size || s.min_free || Object.keys(s.camera_days).length);
 
+function sameDraft(a: Draft, b: Draft): boolean {
+  if (a.enabled !== b.enabled || a.days !== b.days || a.quiet !== b.quiet || a.max !== b.max || a.free !== b.free) {
+    return false;
+  }
+  const names = new Set([...Object.keys(a.cameraDays), ...Object.keys(b.cameraDays)]);
+  for (const name of names) {
+    if ((a.cameraDays[name] ?? null) !== (b.cameraDays[name] ?? null)) return false;
+  }
+  return true;
+}
+
 export function describePreview(p: RetentionPreview) {
   if (!p.recordings) return "";
   const until = p.until ? `, up to ${dayLabel(p.until)},` : "";
@@ -68,6 +80,8 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
   const [pending, setPending] = useState<RetentionSettings>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+
+  useUnsavedChanges("retention", !sameDraft(draft, draftFrom(saved, cameras)));
 
   // Reset the form when the server data arrives or is reloaded.
   useEffect(() => {
@@ -138,6 +152,7 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
   };
 
   const submit = async () => {
+    if (saving || checking) return;
     setFeedback(undefined);
     let s: RetentionSettings;
     try {
@@ -164,6 +179,11 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
     }
   };
 
+  const submitForm = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void submit();
+  };
+
   const confirm = async () => {
     const s = pending;
     setConfirmOpen(false);
@@ -176,7 +196,8 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
 
   return (
     <Card className="settings-section-card" title="How long video is kept">
-      <div className="setting-row">
+      <form onSubmit={submitForm} noValidate>
+        <div className="setting-row">
         <div className="setting-copy">
           <div className="setting-title">
             <label htmlFor="retention-enabled" className="setting-label">
@@ -288,24 +309,25 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
         ))
       )}
 
-      <EffectBox text={preview.text} deletes={preview.deletes} />
-      <FeedbackAlert feedback={feedback} />
+        <EffectBox text={preview.text} deletes={preview.deletes} />
+        <FeedbackAlert feedback={feedback} />
 
-      <div className="settings-actions">
-        <Button type="primary" loading={busy} disabled={busy} onClick={() => void submit()}>
-          Save
-        </Button>
-      </div>
+        <div className="settings-actions">
+          <Button type="primary" htmlType="submit" loading={busy} disabled={busy}>
+            Save
+          </Button>
+        </div>
+      </form>
 
       <Modal
         open={confirmOpen}
         title="Delete old video permanently?"
         onCancel={() => setConfirmOpen(false)}
         footer={[
-          <Button key="cancel" onClick={() => setConfirmOpen(false)} disabled={saving}>
+          <Button key="cancel" htmlType="button" onClick={() => setConfirmOpen(false)} disabled={saving}>
             Cancel
           </Button>,
-          <Button key="go" danger type="primary" loading={saving} onClick={() => void confirm()}>
+          <Button key="go" htmlType="button" danger type="primary" loading={saving} onClick={() => void confirm()}>
             {saved.enabled ? "Save and keep deleting" : "Turn on deletion"}
           </Button>,
         ]}
@@ -317,29 +339,24 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
   );
 }
 
-export function RetentionUnavailable({
-  message,
-  retryable,
-  onRetry,
-}: {
-  message: string;
-  retryable?: boolean;
-  onRetry?: () => void;
-}) {
+export function RetentionUnavailable({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
+  const retryable = error.status === 503;
+  const unsupported = error.status === 501;
+  const description = retryable
+    ? "The archive is still listing recordings. This card will try again in a few seconds."
+    : unsupported
+      ? "Retention needs a storage Aerie can list and delete from: Google Drive, S3 or a local disk. Switch storage above to set how long video is kept."
+      : undefined;
   return (
     <Card className="settings-section-card" title="How long video is kept">
       <Alert
-        type={retryable ? "info" : "warning"}
+        type={unsupported ? "warning" : retryable ? "info" : "error"}
         showIcon
-        title={message}
-        description={
-          retryable
-            ? "The archive is still listing recordings. This card will try again in a few seconds."
-            : "Retention needs a storage Aerie can list and delete from: Google Drive, S3 or a local disk. Switch storage above to set how long video is kept."
-        }
+        title={error.message}
+        description={description}
         action={
-          retryable && onRetry ? (
-            <Button size="small" onClick={onRetry}>
+          onRetry && !unsupported ? (
+            <Button size="small" htmlType="button" onClick={onRetry}>
               Try again
             </Button>
           ) : undefined

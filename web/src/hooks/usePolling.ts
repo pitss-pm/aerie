@@ -10,15 +10,15 @@ export type PollingOptions = {
 // usePolling loads data now and every `every` milliseconds (0 loads once),
 // keeping the last value while it reloads. `load` must be stable.
 // With `serial` the next poll is scheduled only after the last one settles;
-// with `pauseWhenHidden` polling stops while the tab is hidden and resumes at
-// once when it becomes visible again.
+// with `pauseWhenHidden` (the default for repeated polls) polling stops while
+// the tab is hidden and resumes at once when it becomes visible again.
 export function usePolling<T>(load: () => Promise<T>, every = 0, options: PollingOptions = {}) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [turn, setTurn] = useState(0);
-  const pauseWhenHidden = !!options.pauseWhenHidden;
-  const serial = !!options.serial || pauseWhenHidden;
+  const pauseWhenHidden = options.pauseWhenHidden ?? every > 0;
+  const serial = !!options.serial;
 
   useEffect(() => {
     let here = true;
@@ -37,6 +37,10 @@ export function usePolling<T>(load: () => Promise<T>, every = 0, options: Pollin
     };
     const hidden = () => pauseWhenHidden && typeof document !== "undefined" && document.hidden;
     const run = (then?: () => void) => {
+      if (hidden()) {
+        if (then) then();
+        return;
+      }
       load()
         .then((v) => here && (setData(v), setError(undefined)))
         .catch((e: Error) => here && setError(e.message))

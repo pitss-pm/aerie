@@ -14,18 +14,47 @@ is "none". Switches that are not implemented show as off.
 | Web UI | Aerie's own React + Ant Design UI at `/aerie/` with seven screens (Live, Events, Playback, Review, System, Mesh, Settings), a fixed 52px rail (drawer under 992px), opaque header, theme menu (Light/Dark/System with pre-paint anti-FOUC and `aerie-ui-theme` JSON interop), sign-out control, styled 404/ErrorBoundary and a fixed 32px bottom status bar. The static UI still runs unmodified from `nvr.ui_dir` at `/`. Palette is the approved new-UI slate + teal (`#14b8a6`), an accepted divergence from the blue (`#4d6ef5`/`#257de0`) |
 | Sign in | one `admin` user, password = `api.token`; `POST /api/login` and `GET /api/logout` are registered by `EnableAerie` so standalone token-protected nodes work; `/login` serves configured `login.html` when `nvr.ui_dir` has one, otherwise the embedded `web/login.html`; users and roles not started |
 | Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
-| Stats, system page | camera fps and memory. Aerie adds a status bar on every page with storage, memory, disk free, totals, CPU, network, disk traffic and mesh nodes (2s serial visible-only poll, exact live labels/titles/links, red error fallback and health indicator), a React System screen (`/aerie/#/system`) and a Mesh screen (`/aerie/#/mesh`) plus the static `/aerie/mesh`; GPU and process figures not started |
+| Stats, system page | camera fps and memory. Aerie adds a status bar on every page with storage, memory, disk free, totals, CPU, network, disk traffic and mesh nodes (2s serial visible-only poll, exact live labels/titles/links, red error fallback and health indicator), a React System screen (`/aerie/#/system`) and a Mesh screen (`/aerie/#/mesh`) plus the static `/aerie/mesh`. The System page shows node status and overview, memory/upload/archive/buffer cards, resource history sparklines, cameras (active recorder and Off/Moving/Recording state, queue failures, per-camera FPS history), mesh summary, storage with quota share and Other/Unused rows, local-timezone recording days and logs. `/api/stats` answers shape with only camera/process FPS populated: detectors, processes, GPU/NPU, temperatures, embeddings and per-camera CPU are empty, `/api/logs/*` is a placeholder and `/api/ffprobe` is not implemented. On standalone nodes without `nvr.config` the extended endpoints are off and the page says so |
 | Recording | Aerie's memory buffer and cloud upload |
 | Playback, history, calendar, downloads | implemented, from memory and from `s3`, `gdrive` or `disk`; no audio |
 | Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
 | Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
 | Events, snapshots | kept in memory, from motion boxes or a detection model; review and explore not started |
+| Settings (new UI) | `/aerie/#/settings` covers Cameras, Storage, Memory, Features plus client UI preferences and read-only views of `GET /api/config`, labels, users/profile, health and version. Writes for NVR config/enrichment/mask/motion/user/notification/Plus surfaces remain 501 or absent (see below) |
 | Exports, previews, birdseye | not started |
 | Audio detection | not started |
 | Semantic search, faces, plates, generated descriptions | not started. Scope decision: Explore (`/explore`), Export (`/export`) and Faces (`/faces`, shown by the static UI when `face_recognition.enabled`) are not part of Aerie's seven-screen React IA; `/api/faces` is a empty `{}` placeholder. No dead Faces screen is added until face recognition exists on the backend |
 | PTZ, autotracking | not started |
 | MQTT, web push notifications | not started |
+
+## Settings coverage
+
+The deployed settings page exposes settings surfaces (UI,
+Enrichments, Camera Settings, Masks / Zones, Motion Tuner, Debug, Users,
+Notifications, Plus) alongside Aerie's Cameras, Storage and Memory tabs.
+The new UI at `/aerie/#/settings` now reaches all of them with URL deep links
+(`?tab=cameras|storage|memory|features`, `?page=ui|enrichments|camera-settings|masks-zones|motion-tuner|debug|users|notifications|plus`, and
+`?camera=<name>` for camera-scoped pages).
+
+- **Fully functional**: Aerie Cameras, Storage (backend, file size,
+  retention), Memory (memory, recording, per-camera), Features; the shared
+  "What these settings add up to" summary with live drafts; UI preferences
+  (`localStorage`: `autoLiveView`, `alertVideos`, `playbackRate`,
+  `weekStartsOn`; Default Playback Rate applied in Playback; Clear All
+  Layouts / Streaming Settings clear browser storage).
+- **Read-only (GET only)**: Enrichments, Camera settings, Masks & zones,
+  Motion tuner, Debug, Users, Notifications, Plus. They show values from
+  `GET /api/config`, `GET /api/labels`, `GET /api/users`, `GET /api/profile`,
+  `GET /api/health` and `GET /api/version`, labelled "Aerie backend does not
+  support editing this yet".
+- **API limitations**: `PUT /api/config`, `config/set`, user
+  management writes, notification registration and Plus service calls are
+  not implemented (`PUT /api/config` answers 501 "Aerie does not support this
+  yet"). Detection and motion tuner editing, face/plate/semantic enrichments,
+  multi-user auth (single `admin` whose password is `api.token`) and web push
+  are not implemented. The static `/aerie/settings` page stays untouched and
+  `/aerie/storage` redirects to `/aerie/#/settings?tab=storage`.
 
 ## Order of work
 
@@ -43,7 +72,13 @@ nvr:
 ```
 
 With `nvr.config` set, `/api/stats` answers in the extended format. Aerie's own is
-always at `/api/aerie/stats`.
+always at `/api/aerie/stats`. Without it the extended stats, history,
+recordings and logs routes are not registered, and the System page shows
+"Not available – extended stats API is off" states instead of raw 404s.
+Whole-machine CPU, network and disk counters, detectors, processes, GPU/NPU
+and embeddings depend on backend collectors that are not implemented yet; on
+non-Linux platforms network and disk counters are unknown and the page falls
+back to Aerie's own camera + upload traffic for network.
 
 static extra routes stay up: `/aerie/settings`, `/aerie/mesh` and the
 `/aerie/storage` → `/aerie/#/settings?tab=storage` redirect. `/aerie/` serves

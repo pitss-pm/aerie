@@ -140,6 +140,75 @@ describe("MeshMap", () => {
     expect(screen.getByRole("img", { name: /old-box, Mac, Lost 30 seconds ago/ })).toBeInTheDocument();
   });
 
+  it("updates a focused wire's tooltip when a later poll changes its rate", () => {
+    const first = makeOverview();
+    const { rerender } = render(<MeshMap overview={first} lost={[]} now={NOW} />);
+    const wire = screen.getByRole("img", { name: "lab → S3 storage, 2.5 MB/s" });
+    fireEvent.focus(wire);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("lab → S3 storage");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("2.5 MB/s");
+
+    const next = makeOverview();
+    next.nodes[0].load = { ...next.nodes[0].load, upload: 5_000_000 };
+    rerender(<MeshMap overview={next} lost={[]} now={NOW + 2000} />);
+    expect(screen.getByRole("img", { name: "lab → S3 storage, 5.0 MB/s" })).toBeInTheDocument();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("5.0 MB/s");
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent("2.5 MB/s");
+  });
+
+  it("clamps the tooltip inside the map using its measured size", () => {
+    const { container } = render(<MeshMap overview={makeOverview()} lost={[]} now={NOW} />);
+    const svg = container.querySelector("svg")!;
+    const [, , width, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const cam0 = screen.getByRole("img", { name: "cam0, Recorded by lab, Motion now" });
+
+    fireEvent.pointerMove(cam0, { clientX: width - 2, clientY: height - 2 });
+    const tip = screen.getByRole("tooltip");
+    Object.defineProperties(tip, {
+      offsetWidth: { configurable: true, value: 260 },
+      offsetHeight: { configurable: true, value: 130 },
+    });
+    // Trigger a fresh tip placement now that the measured size is known.
+    fireEvent.pointerMove(cam0, { clientX: width - 2, clientY: height - 2 });
+
+    expect(tip.style.left).toBe(`${width - 260 - 6}px`);
+    expect(tip.style.top).toBe(`${height - 130 - 6}px`);
+    expect(parseFloat(tip.style.left)).toBeGreaterThanOrEqual(4);
+    expect(parseFloat(tip.style.top)).toBeGreaterThanOrEqual(4);
+    expect(parseFloat(tip.style.left) + 260).toBeLessThanOrEqual(width);
+    expect(parseFloat(tip.style.top) + 130).toBeLessThanOrEqual(height);
+  });
+
+  it("keeps focus on a node that flaps away and restores it when the node returns", () => {
+    const overview = makeOverview();
+    const { rerender, container } = render(<MeshMap overview={overview} lost={[]} now={NOW} />);
+    fireEvent.click(screen.getByRole("button", { name: phoneButtonName }));
+    expect(screen.getByRole("button", { name: phoneButtonName })).toHaveAttribute("aria-pressed", "true");
+    expect(container.querySelectorAll(".mesh-fade").length).toBeGreaterThan(0);
+
+    const withoutPhone: Overview = {
+      ...makeOverview(),
+      nodes: [structuredClone(labNode)],
+      cameras: makeOverview().cameras.slice(0, 1),
+    };
+    rerender(<MeshMap overview={withoutPhone} lost={[]} now={NOW} />);
+    expect(screen.queryByText(/Focused on/)).not.toBeInTheDocument();
+    expect(container.querySelectorAll(".mesh-fade")).toHaveLength(0);
+
+    rerender(<MeshMap overview={overview} lost={[]} now={NOW} />);
+    expect(screen.getByRole("button", { name: phoneButtonName })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: labButtonName }).getAttribute("class")).toContain("mesh-fade");
+    expect(screen.getByText(/Focused on/)).toBeInTheDocument();
+  });
+
+  it("uses the blue accent for the CPU bar legend swatch and teal for memory", () => {
+    render(<MeshMap overview={makeOverview()} lost={[]} now={NOW} />);
+    const cpuSwatch = screen.getByText("CPU bar").querySelector("i")!;
+    const memSwatch = screen.getByText("Memory bar").querySelector("i")!;
+    expect(cpuSwatch.getAttribute("style")).toContain("--m-accent-bar");
+    expect(memSwatch.getAttribute("style")).toContain("--m-link");
+  });
+
   it("hides the mesh link legend entry when there is no mesh", () => {
     const single: Overview = {
       ...makeOverview(),

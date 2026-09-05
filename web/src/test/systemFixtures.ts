@@ -426,6 +426,9 @@ type Override = () => Response;
 // richAnswer answers the API calls the System page makes from the fixtures.
 export function richAnswer(url: string, overrides: Record<string, Override> = {}): Response {
   if (overrides[url]) return overrides[url]();
+  if (url.startsWith("/api/recordings/summary")) {
+    return jsonResponse({ "2026-12-20": true, "2026-12-21": true });
+  }
   switch (url) {
     case "/api/health":
       return jsonResponse({ status: "ok", node: "lab" });
@@ -439,8 +442,6 @@ export function richAnswer(url: string, overrides: Record<string, Override> = {}
       return jsonResponse(richStats);
     case "/api/stats/history":
       return jsonResponse(richHistory);
-    case "/api/recordings/summary":
-      return jsonResponse({ "2026-12-20": true, "2026-12-21": true });
     case "/api/recordings/storage":
       return jsonResponse(richStorageByCamera);
     case "/api/logs/aerie":

@@ -5,6 +5,7 @@
   --m-out: #f47230;
   --m-link: #00a888;
   --m-accent: #14b8a6;
+  --m-accent-bar: #257de0;
   --m-ok: #16a34a;
   --m-bad: #dc2626;
   --m-warn: #d97706;
@@ -23,6 +24,7 @@
   --m-out: #fb923c;
   --m-link: #2dd4bf;
   --m-accent: #2dd4bf;
+  --m-accent-bar: #338ced;
   --m-ok: #4ade80;
   --m-bad: #f87171;
   --m-warn: #fbbf24;
@@ -89,11 +91,11 @@
 @keyframes mesh-pulse { from { opacity: 0.25; } }
 
 .mesh-track { fill: var(--m-line); }
-.mesh-cpu-bar { fill: var(--m-accent); }
+.mesh-cpu-bar { fill: var(--m-accent-bar); }
 .mesh-cpu-bar.over, .mesh-storage-bar.over { fill: var(--m-bad); }
 .mesh-mem-bar { fill: var(--m-link); }
 .mesh-mem-bar.full { fill: var(--m-bad); }
-.mesh-storage-bar { fill: var(--m-accent); }
+.mesh-storage-bar { fill: var(--m-accent-bar); }
 .mesh-motion-dot { fill: var(--m-ok); }
 
 .mesh-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
@@ -129,6 +131,13 @@
 .mesh-node-card .ant-card-body { padding: 12px 14px 14px; }
 .mesh-node-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 6px 0; }
 .mesh-node-id { font-size: 15px; overflow-wrap: anywhere; }
+
+/* Semantic headings keep the visual sizes of the surrounding design. */
+.mesh-page h1.mesh-page-title { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; color: var(--m-text); }
+.mesh-page h2.mesh-section-heading { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 600; color: var(--m-text); }
+.mesh-page h2.mesh-section-title { margin: 0; font-size: 14px; line-height: 22px; font-weight: 600; color: var(--m-text); }
+.mesh-page h3.mesh-node-id { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; color: var(--m-text); overflow-wrap: anywhere; }
+.mesh-loading-label { margin: 0; color: var(--m-dim); font-size: 13px; }
 .mesh-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .mesh-badges .ant-tag { margin-inline-end: 0; }
 
@@ -148,6 +157,7 @@
 .mesh-chart-keys { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
 .mesh-key { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .mesh-key i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; flex: none; }
+.mesh-key-text { white-space: nowrap; }
 .mesh-chart-note { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mesh-chart svg { display: block; width: 100%; height: 44px; touch-action: none; }
 .mesh-chart-base { stroke: var(--m-line); stroke-width: 1; fill: none; vector-effect: non-scaling-stroke; }

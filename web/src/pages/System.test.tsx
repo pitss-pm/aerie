@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import System from "./System";
 import type { SystemStatus } from "../hooks/useSystemStatus";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
+import { richAnswer, richStatus } from "../test/systemFixtures";
 
 const status: SystemStatus = {
   node: "aerie-1",
@@ -27,12 +28,15 @@ const status: SystemStatus = {
 
 beforeEach(() => {
   stubAntdEnvironment();
+  document.title = "Aerie";
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
+  document.title = "Aerie";
 });
 
 describe("System", () => {
@@ -64,5 +68,131 @@ describe("System", () => {
 
     expect(await screen.findByText("The node's status cannot be read")).toBeInTheDocument();
     expect(screen.getByText("the node is unreachable")).toBeInTheDocument();
+  });
+
+  it("shows a spinner and aria-busy on Refresh now while requests are in flight after mount", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system");
+    let release: (() => void) | undefined;
+    let slow = false;
+    stubFetch((url) => {
+      if (url === "/api/aerie/stats" && slow) {
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(jsonResponse(richStatus));
+        });
+      }
+      return richAnswer(url);
+    });
+    render(<System />);
+    expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText(/Last refreshed: /)).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Refresh now" });
+    await waitFor(() => expect(button).not.toBeDisabled());
+    expect(button).toHaveAttribute("aria-busy", "false");
+
+    slow = true;
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
+    expect(button).toBeDisabled();
+    expect(button.querySelector(".ant-btn-loading-icon")).not.toBeNull();
+
+    release?.();
+    await waitFor(() => expect(button).toHaveAttribute("aria-busy", "false"));
+    expect(button).not.toBeDisabled();
+  });
+
+  it("uses instant scrolling when the user prefers reduced motion and scrolls when re-clicking the active tab", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system");
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    stubFetch((url) => richAnswer(url));
+    render(<System />);
+    await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(scroll).toHaveBeenCalledWith({ behavior: "auto", block: "start" });
+
+    scroll.mockClear();
+    fireEvent.click(screen.getByText("Overview"));
+    expect(scroll).toHaveBeenCalledWith({ behavior: "auto", block: "start" });
+  });
+
+  it("smooth-scrolls section changes by default", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system");
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    stubFetch((url) => richAnswer(url));
+    render(<System />);
+    await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }));
+  });
+
+  it("sets a per-view document title and restores the shell title on unmount", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system");
+    stubFetch((url) => richAnswer(url));
+    const { unmount } = render(<System />);
+    await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    await waitFor(() => expect(document.title).toBe("General Stats - Aerie"));
+
+    fireEvent.click(screen.getByText("Storage 12"));
+    await waitFor(() => expect(document.title).toBe("Storage Stats - Aerie"));
+    expect(window.location.hash).toBe("#/system?view=storage");
+
+    fireEvent.click(screen.getByText("Logs"));
+    await waitFor(() => expect(document.title).toBe("Logs - Aerie"));
+    expect(window.location.hash).toBe("#/system?view=logs");
+
+    unmount();
+    expect(document.title).toBe("Aerie");
+  });
+
+  it("canonicalises a standalone deep link to the Mesh view back to the overview", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system?view=mesh");
+    stubFetch((url) => {
+      if (url === "/api/health") return jsonResponse({ status: "ok", node: "solo" });
+      if (url === "/api/aerie/stats") return jsonResponse({ ...richStatus, node: "solo", mesh: undefined, cameras: [] });
+      if (url === "/api/aerie/overview") {
+        return jsonResponse({
+          node: "solo",
+          mesh: false,
+          settling: false,
+          failure_timeout: 0,
+          pool_version: 7,
+          cameras: [],
+          uploads: { cameras: [], in_progress: [], log: [] },
+          discovery: { auto: false, found: 0, added: 0 },
+          storage: { type: "s3", name: "S3 storage", detail: "media", total: 0, used: 0, recordings: 0, bytes: 0, queued: 0, failures: 0 },
+          nodes: [
+            {
+              id: "solo",
+              self: true,
+              up: 10,
+              seen: 0,
+              weight: 1,
+              platform: "darwin",
+              leader: true,
+              labels: [],
+              mem_budget: 1_000_000_000,
+              pool_version: 7,
+              load: { cores: 4, cpu: -1, own: 0.4, upload: -1, net_in: -1, net_out: -1, disk_read: -1, disk_write: -1 },
+            },
+          ],
+        });
+      }
+      return richAnswer(url);
+    });
+    render(<System />);
+    await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    await waitFor(() => expect(window.location.hash).toBe("#/system"));
+    expect(screen.queryByRole("heading", { name: "Mesh" })).not.toBeInTheDocument();
+    expect(document.title).toBe("General Stats - Aerie");
   });
 });

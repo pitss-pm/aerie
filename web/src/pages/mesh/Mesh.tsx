@@ -24,10 +24,10 @@ export default function Mesh() {
   const now = Date.now();
 
   return (
-    <div className="mesh-page">
+    <div className="mesh-page" aria-busy={loading}>
       <div className="mesh-head">
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
+          <Typography.Title level={1} className="mesh-page-title">
             Mesh
           </Typography.Title>
           <Typography.Text type="secondary">
@@ -53,10 +53,19 @@ export default function Mesh() {
                 </Button>
               }
             />
-            <Skeleton active paragraph={{ rows: 6 }} />
+            <div aria-hidden="true">
+              <Skeleton active paragraph={{ rows: 6 }} />
+            </div>
           </>
         ) : (
-          <Skeleton active paragraph={{ rows: 8 }} />
+          <>
+            <p role="status" aria-live="polite" className="mesh-loading-label">
+              Loading…
+            </p>
+            <div aria-hidden="true">
+              <Skeleton active paragraph={{ rows: 8 }} />
+            </div>
+          </>
         )
       ) : (
         <>
@@ -74,7 +83,13 @@ export default function Mesh() {
           <Card
             size="small"
             className="mesh-map-card"
-            title="Wire map"
+            role="region"
+            aria-labelledby="mesh-map-title"
+            title={
+              <Typography.Title id="mesh-map-title" level={2} className="mesh-section-title">
+                Wire map
+              </Typography.Title>
+            }
             extra={
               <Typography.Text type="secondary" className="mesh-hint">
                 Click a device to focus its wires
@@ -84,13 +99,15 @@ export default function Mesh() {
             <MeshMap overview={overview} lost={[...tracking.gone.values()]} now={now} />
           </Card>
 
-          <div className="mesh-section-head">
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              Devices
-            </Typography.Title>
-            <Typography.Text type="secondary">{countOf(overview.nodes.length, "device")}</Typography.Text>
-          </div>
-          <NodeCards overview={overview} tracking={tracking} now={now} />
+          <section aria-labelledby="mesh-devices-title">
+            <div className="mesh-section-head">
+              <Typography.Title id="mesh-devices-title" level={2} className="mesh-section-heading">
+                Devices
+              </Typography.Title>
+              <Typography.Text type="secondary">{countOf(overview.nodes.length, "device")}</Typography.Text>
+            </div>
+            <NodeCards overview={overview} tracking={tracking} now={now} />
+          </section>
 
           <MeshTables overview={overview} now={now} />
 

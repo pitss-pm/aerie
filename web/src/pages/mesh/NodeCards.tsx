@@ -1,7 +1,7 @@
 // One card per live node: identity, rates, memory, connections, disk and the
 // 5-minute processor and network charts accumulated while polling.
-import { useState, type PointerEvent, type ReactNode } from "react";
-import { Card, Tag } from "antd";
+import { useId, useState, type PointerEvent, type ReactNode } from "react";
+import { Card, Tag, Typography } from "antd";
 import { CHART_H, CHART_W, chartWindow, networkTop, nearestSample, seriesPath, type Series } from "./chart";
 import { countOf, duration, platformName, processor, rate, size, sum, traffic } from "./format";
 import { nodeConnections, queuedUploadBytes, streamsOn, type Sample, type Tracking } from "./tracking";
@@ -17,16 +17,21 @@ type SparklineProps = {
 };
 
 export function Sparkline({ label, series, points, top, readout, now }: SparklineProps) {
-  const [hover, setHover] = useState<string | null>(null);
+  // Remember where in the chart the pointer is, not the readout text, so the
+  // note always reflects the latest poll's points and time window without
+  // waiting for another pointer move.
+  const [hoverFrac, setHoverFrac] = useState<number | null>(null);
   const { t0, t1 } = chartWindow(points, now);
+  const at = hoverFrac === null ? null : t0 + hoverFrac * (t1 - t0);
+  const hovered = at === null || !points.length ? undefined : nearestSample(points, at);
+  const note = hovered ? `${new Date(hovered.at).toLocaleTimeString()} · ${readout(hovered)}` : "5 min";
+  const multi = series.length > 1;
 
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     if (!points.length) return;
     const r = e.currentTarget.getBoundingClientRect();
     if (!r.width) return;
-    const at = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
-    const p = nearestSample(points, at);
-    if (p) setHover(`${new Date(p.at).toLocaleTimeString()} · ${readout(p)}`);
+    setHoverFrac(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)));
   };
 
   return (
@@ -34,13 +39,13 @@ export function Sparkline({ label, series, points, top, readout, now }: Sparklin
       <p>
         <span className="mesh-chart-keys">
           {series.map((s) => (
-            <span key={s.key} className="mesh-key">
-              <i style={{ background: s.color }} />
+            <span key={s.key} className={multi ? "mesh-key" : "mesh-key-text"}>
+              {multi && <i style={{ background: s.color }} />}
               {s.name}
             </span>
           ))}
         </span>
-        <span className="mesh-chart-note">{hover ?? "5 min"}</span>
+        <span className="mesh-chart-note">{note}</span>
       </p>
       <svg
         viewBox={`0 0 ${CHART_W} ${CHART_H}`}
@@ -48,7 +53,7 @@ export function Sparkline({ label, series, points, top, readout, now }: Sparklin
         role="img"
         aria-label={label}
         onPointerMove={onMove}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => setHoverFrac(null)}
       >
         <path d={`M0 ${CHART_H - 1}H${CHART_W}`} className="mesh-chart-base" />
         {series.map((s) => (
@@ -85,6 +90,7 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
 }
 
 function NodeCard({ node: n, overview, points, now }: { node: OverviewNode; overview: Overview; points: Sample[]; now: number }) {
+  const titleId = useId();
   const l = n.load || {};
   const [down, up, whole] = traffic(n);
   const [cpu, all] = processor(n);
@@ -100,17 +106,21 @@ function NodeCard({ node: n, overview, points, now }: { node: OverviewNode; over
     <Card
       size="small"
       className="mesh-node-card"
+      role="region"
+      aria-labelledby={titleId}
       title={
         <div className="mesh-node-head">
-          <strong className="mesh-node-id">{n.id}</strong>
+          <Typography.Title id={titleId} level={3} className="mesh-node-id">
+            {n.id}
+          </Typography.Title>
           <span className="mesh-badges">
-            <Tag>{platformName(n.platform) || "unknown"}</Tag>
+            {platformName(n.platform) && <Tag>{platformName(n.platform)}</Tag>}
             {n.self && <Tag color="blue">this device</Tag>}
-            {n.leader && <Tag color="gold">leader</Tag>}
+            {overview.mesh && n.leader && <Tag color="gold">leader</Tag>}
             {n.draining && <Tag color="warning">handing over its cameras</Tag>}
             {!n.ffmpeg && (
               <Tag color="error" title="ffmpeg is missing, so motion detection is off">
-                no ffmpeg
+                no motion detection
               </Tag>
             )}
           </span>

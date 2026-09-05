@@ -385,10 +385,24 @@ const standaloneOverview = {
       labels: [],
       mem_budget: 1_000_000_000,
       pool_version: 7,
-      load: { cores: 10, cpu: -1, own: 0.4, upload: -1, net_in: -1, net_out: -1, disk_read: -1, disk_write: -1, mem_used: 0, received: 0, sent: 0, disk_total: 0, disk_free: 0, clients: 1, viewers: 0 },
+      load: { cores: 10, cpu: -1, own: 0.4, upload: 150_000, net_in: -1, net_out: -1, disk_read: -1, disk_write: -1, mem_used: 0, received: 0, sent: 0, disk_total: 0, disk_free: 0, clients: 1, viewers: 0 },
     },
   ],
-  cameras: [],
+  cameras: [
+    {
+      name: "cam0",
+      owner: "solo",
+      active: "solo",
+      rate: 250_000,
+      motion: false,
+      fps: 25,
+      upload: true,
+      on: true,
+      memory_bytes: 0,
+      pending_bytes: 0,
+      pending_segments: 0,
+    },
+  ],
   uploads: { cameras: [], in_progress: [], log: [] },
 };
 
@@ -416,16 +430,20 @@ async function mockSystem(page: Page, opts: MockOptions = {}) {
       : route.fulfill({ json: opts.overview ?? overview }),
   );
   if (opts.optionalUnsupported) {
-    await page.route("**/api/version", (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "not found" }));
+    await page.route("**/api/version", (route) =>
+      route.fulfill({ status: 404, contentType: "text/plain", body: "404 page not found\n" }),
+    );
+    // On a standalone node /api/stats serves Aerie's own status shape rather
+    // than extended stats, and the other extended routes are not registered.
+    await page.route("**/api/stats", (route) => route.fulfill({ json: opts.status ?? standaloneStatus }));
     for (const endpoint of [
-      "**/api/stats",
       "**/api/stats/history",
-      "**/api/recordings/summary",
+      "**/api/recordings/summary*",
       "**/api/recordings/storage",
       "**/api/logs/aerie",
     ]) {
       await page.route(endpoint, (route) =>
-        route.fulfill({ status: 501, json: { success: false, message: "Aerie does not support this yet" } }),
+        route.fulfill({ status: 404, contentType: "text/plain", body: "404 page not found\n" }),
       );
     }
     return;
@@ -433,9 +451,11 @@ async function mockSystem(page: Page, opts: MockOptions = {}) {
   await page.route("**/api/version", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "0.16.3-aerie" }));
   await page.route("**/api/stats", (route) => route.fulfill({ json: stats }));
   await page.route("**/api/stats/history", (route) => route.fulfill({ json: history }));
-  await page.route("**/api/recordings/summary", (route) =>
-    route.fulfill({ json: { "2026-12-20": true, "2026-12-21": true, "2026-12-19": false } }),
-  );
+  await page.route("**/api/recordings/summary*", (route) => {
+    const timezone = new URL(route.request().url()).searchParams.get("timezone");
+    if (!timezone) return route.fulfill({ status: 400, json: { message: "timezone is required" } });
+    return route.fulfill({ json: { "2026-12-20": true, "2026-12-21": true, "2026-12-19": false } });
+  });
   await page.route("**/api/recordings/storage", (route) =>
     route.fulfill({
       json: {
@@ -452,14 +472,20 @@ async function mockSystem(page: Page, opts: MockOptions = {}) {
 // --- Workflows ---------------------------------------------------------------
 
 test("System shows overview, charts, cameras, mesh, storage and logs from the API", async ({ page }) => {
+  const summaryRequests: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/api/recordings/summary")) summaryRequests.push(req.url());
+  });
   await mockSystem(page);
   await page.goto("/aerie/#/system");
 
   // Hero identity, tags and controls.
   await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  await expect(page).toHaveTitle("General Stats - Aerie");
   for (const text of ["lab", "pool v7", "health: ok", "v0.16.3-aerie", "up 1h 2m", "mesh · 2 devices", "leader: alpha"]) {
     await expect(page.getByText(text, { exact: true })).toBeVisible();
   }
+  await expect(page.getByText(/Last refreshed: /)).toBeVisible();
   await expect(page.getByRole("switch", { name: "Refresh every 5 seconds" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Refresh now" })).toBeVisible();
 
@@ -484,19 +510,27 @@ test("System shows overview, charts, cameras, mesh, storage and logs from the AP
   ]) {
     await expect(page.getByRole("img", { name })).toBeVisible();
   }
+  await expect(page.getByText("last 5 min").first()).toBeVisible();
   await expect(page.getByText("This node", { exact: true })).toBeVisible();
   await expect(page.getByText("auto · 2 found · 1 added")).toBeVisible();
   await expect(page.getByText("Pipeline")).toBeVisible();
 
-  // Cameras table and expanded detail through the URL-backed selection.
+  // Cameras table: active recorder, moving state, queue failures without expanding.
   await expect(page.getByRole("heading", { name: "Cameras" })).toBeVisible();
   await expect(page.locator(".ant-table-thead th", { hasText: "Recording" }).first()).toBeVisible();
-  await expect(page.getByText("on edge-2")).toBeVisible();
+  await expect(page.getByText("on edge", { exact: true })).toBeVisible();
+  await expect(page.getByText("Moving to edge-2")).toBeVisible();
+  await expect(page.getByText("on edge-2")).toHaveCount(0);
+  await expect(page.getByText("2 failures").first()).toBeVisible();
+  await expect(page.getByText("s3 timeout").first()).toBeVisible();
   await expect(page.getByText("late frames").first()).toBeVisible();
   await page.getByRole("button", { name: "Show details for cam0" }).click();
   await expect(page.getByText("Memory buffer", { exact: true })).toBeVisible();
   await expect(page.getByText("Hot window", { exact: true })).toBeVisible();
   await expect(page.getByText("123.4 MB/h").first()).toBeVisible();
+  await expect(page.getByText("Assigned owner", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Camera FPS history" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Motion FPS history" })).toBeVisible();
   await expect(page).toHaveURL(/view=cameras&camera=cam0/);
 
   // Mesh.
@@ -508,21 +542,28 @@ test("System shows overview, charts, cameras, mesh, storage and logs from the AP
   await expect(page.getByText("Identity and heartbeat")).toBeVisible();
   await expect(page.getByText("cam1/2026/12/22/clip_m64.ts").last()).toBeVisible();
 
-  // Storage.
+  // Storage: quota-based share plus Other and Unused quota rows.
   await expect(page.getByRole("heading", { name: "Storage" })).toBeVisible();
   await expect(page.getByText("Storage target")).toBeVisible();
   await expect(page.getByText("3.0 GB of 4.0 GB").first()).toBeVisible();
   await expect(page.getByText("bucket is read only")).toBeVisible();
   await expect(page.getByText("By camera")).toBeVisible();
   await expect(page.getByText("12.5 MB/h")).toBeVisible();
+  await expect(page.getByText("62.5%").first()).toBeVisible();
+  await expect(page.getByText("Other", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unused", { exact: true })).toBeVisible();
+  await expect(page.getByText("25.0%")).toBeVisible();
+  const summaryUrl = new URL(summaryRequests[0]);
+  expect(summaryUrl.searchParams.get("timezone")).toBeTruthy();
 
   // Logs and section navigation.
   await expect(page.getByRole("heading", { name: "Activity & logs" })).toBeVisible();
   await expect(page.getByText("Some recent uploads failed")).toBeVisible();
   await expect(page.getByText("cam0/2026/12/22/ok_m64.ts")).toBeVisible();
   await expect(page.locator("pre.sys-log-pre")).toContainText("Aerie logs to its standard error");
-  await page.getByText("Logs", { exact: true }).click();
+  await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Logs" }).click();
   await expect(page).toHaveURL(/view=logs/);
+  await expect(page).toHaveTitle("Logs - Aerie");
   await expect(page.getByText("Upload activity")).toBeVisible();
 
   // The shared header gets a solid surface while the System page is open.
@@ -540,6 +581,8 @@ test("System keeps the page usable and warns when the overview is unreadable", a
   await expect(page.getByText("overview broken", { exact: true })).toBeVisible();
   await expect(page.getByText("The node overview is unavailable: overview broken")).toBeVisible();
   await expect(page.getByText("cam0", { exact: true }).first()).toBeVisible();
+  // With the overview unreadable the active node is unknown, so the recorder
+  // falls back to the camera's assigned owner edge-2.
   await expect(page.getByText("on edge-2")).toBeVisible();
 });
 
@@ -552,6 +595,13 @@ test("System reports an unreadable node status", async ({ page }) => {
 });
 
 test("System shows an honest empty standalone state when optional APIs are unsupported", async ({ page }) => {
+  const optionalRequests: string[] = [];
+  page.on("request", (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith("/api/stats/history") || path.startsWith("/api/recordings/") || path.startsWith("/api/logs/")) {
+      optionalRequests.push(path);
+    }
+  });
   await mockSystem(page, {
     status: standaloneStatus,
     overview: standaloneOverview,
@@ -563,12 +613,175 @@ test("System shows an honest empty standalone state when optional APIs are unsup
   await expect(page.getByText("solo", { exact: true })).toBeVisible();
   await expect(page.getByText("standalone").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mesh" })).toHaveCount(0);
+  await expect(page.getByText("extended stats API is off on this node", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Not available – extended stats API is off/).first()).toBeVisible();
+  await expect(page.getByText("404 page not found")).toHaveCount(0);
   await expect(page.getByText("Not supported", { exact: true })).toBeVisible();
   await expect(page.getByText("not measured on this platform").first()).toBeVisible();
   await expect(page.getByText("Recording listing is not supported by this storage; quota and recording counts stay empty.")).toBeVisible();
-  await expect(page.getByText("Server stats history is unavailable: Aerie does not support this yet").first()).toBeVisible();
-  await expect(page.getByText("The node log is unavailable: Aerie does not support this yet")).toBeVisible();
+  await expect(page.getByText("unavailable", { exact: true }).first()).toBeVisible();
+  // Machine CPU/network counters are -1 on darwin: Aerie own CPU and camera +
+  // upload traffic are shown instead.
+  await expect(page.getByText("Aerie traffic (camera + upload rates)")).toBeVisible();
+  await expect(page.getByText("↓ 250 KB/s ↑ 150 KB/s")).toBeVisible();
+  await expect(page.getByText("0.4% Aerie")).toBeVisible();
   await expect(page.locator("#system-cameras .ant-empty-description")).toHaveText("No data");
+  expect(optionalRequests).toEqual([]);
+});
+
+test("System section navigation pushes history, titles each view and re-click scrolls to the top", async ({ page }) => {
+  await mockSystem(page);
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  await expect(page).toHaveTitle("General Stats - Aerie");
+
+  await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Storage" }).click();
+  await expect(page).toHaveURL(/view=storage/);
+  await expect(page).toHaveTitle("Storage Stats - Aerie");
+
+  await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Logs" }).click();
+  await expect(page).toHaveURL(/view=logs/);
+  await expect(page).toHaveTitle("Logs - Aerie");
+
+  await page.goBack();
+  await expect(page).toHaveURL(/view=storage/);
+  await expect(page).toHaveTitle("Storage Stats - Aerie");
+
+  await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Overview" }).click();
+  await expect(page).not.toHaveURL(/view=/);
+  await expect(page).toHaveTitle("General Stats - Aerie");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Overview" }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(20);
+});
+
+test("System Refresh now shows a spinner and updates Last refreshed", async ({ page }) => {
+  await mockSystem(page);
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  const button = page.getByRole("button", { name: "Refresh now" });
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute("aria-busy", "false");
+  await expect(page.locator(".sys-updated")).toHaveText(/Last refreshed: /);
+  const before = await page.locator(".sys-updated").textContent();
+
+  // Delayed stats answer: the button must show its spinner while in flight.
+  await page.route("**/api/aerie/stats", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.fulfill({ json: status });
+  });
+  await page.waitForTimeout(1100);
+  await button.click();
+  await expect(button).toHaveAttribute("aria-busy", "true");
+  await expect(button).toBeDisabled();
+  await expect(button.locator(".ant-btn-loading-icon")).toBeVisible();
+  await expect(button).toHaveAttribute("aria-busy", "false", { timeout: 5000 });
+  await expect(button).toBeEnabled();
+  await expect(page.locator(".sys-updated")).not.toHaveText(before ?? "");
+});
+
+test("System charts show a hover/focus readout and are keyboard focusable", async ({ page }) => {
+  await mockSystem(page);
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  await expect(page.getByText("last 5 min").first()).toBeVisible();
+
+  const cpuChart = page.getByRole("img", { name: "CPU over time" });
+  await expect(cpuChart).toHaveAttribute("tabindex", "0");
+  await cpuChart.hover({ position: { x: 60, y: 15 } });
+  await expect(page.locator(".sys-spark-readout").first()).toBeVisible();
+  await expect(page.locator(".sys-spark-readout").first()).toContainText("Machine 12.0%");
+
+  await page.mouse.move(5, 5);
+  await expect(page.locator(".sys-spark-readout")).toHaveCount(0);
+
+  const memoryChart = page.getByRole("img", { name: "Memory used over time" });
+  await memoryChart.focus();
+  await expect(memoryChart).toBeFocused();
+  await expect(page.locator(".sys-spark-readout").first()).toContainText("20.0%");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".sys-spark-readout")).toHaveCount(0);
+});
+
+test("System ellipsizes long object keys and camera URLs with full titles", async ({ page }) => {
+  const longKey = `cam0/2026/12/22/${"very_long_segment_".repeat(10)}clip_m64.ts`;
+  const longUrl = `rtsp://192.0.2.10/${"very-long-path/".repeat(12)}cam0`;
+  const longStatus = {
+    ...status,
+    cameras: status.cameras.map((c) => (c.name === "cam0" ? { ...c, url: longUrl } : c)),
+  };
+  const longOverview = {
+    ...overview,
+    uploads: {
+      ...overview.uploads,
+      log: [{ ...overview.uploads.log[0], key: longKey }, ...overview.uploads.log.slice(1)],
+    },
+  };
+  await mockSystem(page, { status: longStatus, overview: longOverview });
+  await page.goto("/aerie/#/system");
+  await expect(page.getByText(longKey)).toBeVisible();
+  const keyInfo = await page.getByText(longKey).evaluate((el) => ({
+    display: getComputedStyle(el).display,
+    width: el.getBoundingClientRect().width,
+    title: el.getAttribute("title"),
+  }));
+  expect(keyInfo.display).toBe("inline-block");
+  expect(keyInfo.width).toBeLessThanOrEqual(320);
+  expect(keyInfo.title).toBe(longKey);
+
+  const urlInfo = await page.getByText(longUrl).evaluate((el) => ({
+    display: getComputedStyle(el).display,
+    width: el.getBoundingClientRect().width,
+    title: el.getAttribute("title"),
+  }));
+  expect(urlInfo.display).toBe("inline-block");
+  expect(urlInfo.width).toBeLessThanOrEqual(200);
+  expect(urlInfo.title).toBe(longUrl);
+});
+
+test("System mesh marks weak links and lists all recent uploads", async ({ page }) => {
+  const ten = Array.from({ length: 10 }, (_, i) => ({
+    time: "2026-12-22T08:20:30Z",
+    camera: "cam1",
+    key: `cam1/2026/12/22/clip_${i}_m64.ts`,
+    size: 1_000_000,
+    sent: 1_000_000,
+    attempt: 1,
+    ok: true,
+    duration: 0.25,
+  }));
+  const weakOverview = {
+    ...overview,
+    nodes: overview.nodes.map((n) =>
+      n.id === "alpha" ? { ...n, links: { edge: { rtt: 300, loss: 0.25, hops: 2 } } } : n,
+    ),
+  };
+  const logStatus = {
+    ...status,
+    mesh: {
+      ...status.mesh,
+      members: status.mesh.members.map((m) =>
+        m.id === "alpha"
+          ? { ...m, links: { edge: { rtt: 300, loss: 0.25, hops: 2 } } }
+          : m.id === "edge"
+            ? { ...m, load: { ...m.load, upload_log: ten } }
+            : m,
+      ),
+    },
+  };
+  await mockSystem(page, { status: logStatus, overview: weakOverview });
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "Mesh" })).toBeVisible();
+  const weak = page.getByText(/⚠ edge/);
+  await expect(weak).toBeVisible();
+  await expect(weak).toHaveClass(/ant-tag-warning/);
+  await expect(weak).toContainText("300.0 ms · 25% loss · 2 hops");
+  await expect(page.getByLabel("Weak link to edge: 25% loss, 300.0 ms")).toBeVisible();
+  await page.getByRole("button", { name: "Show node details for edge" }).click();
+  for (let i = 0; i < 10; i++) {
+    await expect(page.getByText(`cam1/2026/12/22/clip_${i}_m64.ts`)).toBeVisible();
+  }
 });
 
 test.describe("mobile", () => {
@@ -591,9 +804,17 @@ test.describe("mobile", () => {
     await expect(camCard).toBeVisible();
     await expect(camCard.getByText("25.0 fps")).toBeVisible();
     await expect(camCard.getByText("streaming")).toBeVisible();
+    const moveCard = page
+      .locator("#system-cameras .ant-card")
+      .filter({ has: page.locator(".ant-card-head-title", { hasText: /^cam1/ }) })
+      .first();
+    await expect(moveCard.getByText("on edge")).toBeVisible();
+    await expect(moveCard.getByText("Moving to edge-2")).toBeVisible();
+    await expect(camCard.getByText("2 failures")).toBeVisible();
     await camCard.getByRole("button", { name: "Show details for cam0" }).click();
     await expect(camCard.getByText("Memory buffer")).toBeVisible();
     await expect(camCard.getByText("Hot window")).toBeVisible();
+    await expect(camCard.getByRole("img", { name: "Camera FPS history" })).toBeVisible();
     await expect(page).toHaveURL(/view=cameras&camera=cam0/);
 
     // Mesh members render as cards with their links and expandable detail.
@@ -608,6 +829,36 @@ test.describe("mobile", () => {
     await edgeCard.getByRole("button", { name: "Show node details for edge" }).click();
     await expect(edgeCard.getByText("Identity and heartbeat")).toBeVisible();
 
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
+  test("System truncates long object keys and camera URLs without horizontal overflow on a phone", async ({ page }) => {
+    const longKey = `cam0/2026/12/22/${"very_long_segment_".repeat(10)}clip_m64.ts`;
+    const longUrl = `rtsp://192.0.2.10/${"very-long-path/".repeat(12)}cam0`;
+    const longStatus = {
+      ...status,
+      cameras: status.cameras.map((c) => (c.name === "cam0" ? { ...c, url: longUrl } : c)),
+    };
+    const longOverview = {
+      ...overview,
+      uploads: {
+        ...overview.uploads,
+        log: [{ ...overview.uploads.log[0], key: longKey }, ...overview.uploads.log.slice(1)],
+      },
+    };
+    await mockSystem(page, { status: longStatus, overview: longOverview });
+    await page.goto("/aerie/#/system");
+    await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+    const key = page.getByText(longKey);
+    await key.scrollIntoViewIfNeeded();
+    const info = await key.evaluate((el) => ({
+      display: getComputedStyle(el).display,
+      width: el.getBoundingClientRect().width,
+      title: el.getAttribute("title"),
+    }));
+    expect(info.display).toBe("inline-block");
+    expect(info.width).toBeLessThanOrEqual(320);
+    expect(info.title).toBe(longKey);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
