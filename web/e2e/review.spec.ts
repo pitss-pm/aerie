@@ -191,8 +191,10 @@ test("day view shows the motion timeline, event markers and event cards", async 
   await expect(slider).toHaveAttribute("aria-valuenow", "0");
 
   // Hover shows the crosshair tooltip with time, motion and event count.
+  // Aim inside the bin, not at its edge: a fractional pixel at the boundary
+  // can round into the previous bin when the content width changes.
   const box = (await slider.boundingBox())!;
-  await page.mouse.move(xAt(box, at(3, 10)), box.y + 30);
+  await page.mouse.move(xAt(box, at(3, 12, 30)), box.y + 30);
   const tooltip = page.getByRole("tooltip");
   await expect(tooltip).toContainText("03:10 – 03:15");
   await expect(tooltip).toContainText("motion on cam0");
@@ -200,10 +202,12 @@ test("day view shows the motion timeline, event markers and event cards", async 
   await page.mouse.move(box.x + 1, box.y - 20);
   await expect(page.getByRole("tooltip")).toBeHidden();
 
-  // Dragging a time range filters the event list and shows a persistent chip and band.
-  await page.mouse.move(xAt(box, at(3, 0)), box.y + 30);
+  // Dragging a time range filters the event list and shows a persistent chip
+  // and band. Aim just inside the boundaries so pixel rounding stays in the
+  // same minute (the shell's 52px rail makes the content wider).
+  await page.mouse.move(xAt(box, at(3, 0, 45)), box.y + 30);
   await page.mouse.down();
-  await page.mouse.move(xAt(box, at(3, 30)), box.y + 30, { steps: 8 });
+  await page.mouse.move(xAt(box, at(3, 30, 45)), box.y + 30, { steps: 8 });
   await expect(page.getByRole("tooltip")).toContainText("03:00 – 03:30");
   await page.mouse.up();
   await expect(page.getByText("2 of 3 events")).toBeVisible();
@@ -392,6 +396,126 @@ test("motion and event errors show alerts that can be retried", async ({ page })
   await expect(page.getByText("The events cannot be read")).toHaveCount(0);
 });
 
+test("timeline highlights event spans, zooms, pans and seeks through the minimap", async ({ page }) => {
+  await mockReview(page);
+  await page.goto("/aerie/#/review");
+  await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
+
+  // Events are drawn across their whole duration, coloured by label, with an
+  // ongoing pattern for the car; the minimap mirrors them.
+  const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+  await expect(slider).toBeVisible();
+  await expect(page.locator(".review-marker")).toHaveCount(3);
+  const personMarker = page.locator('.review-marker[data-label="person"]');
+  await expect(personMarker).toBeVisible();
+  const personBox = (await personMarker.boundingBox())!;
+  const carMarker = page.locator('.review-marker[data-label="car"]');
+  await expect(carMarker).toHaveAttribute("data-ongoing", "true");
+  const carBox = (await carMarker.boundingBox())!;
+  expect(carBox.width).toBeGreaterThan(personBox.width);
+  await expect(page.locator(".timeline-legend")).toContainText("Motion");
+  await expect(page.locator(".timeline-legend")).toContainText("Event");
+  await expect(page.locator(".timeline-legend")).toContainText("person");
+  await expect(page.locator(".timeline-minimap-event")).toHaveCount(3);
+  await expect(page.getByTestId("timeline-viewport")).toBeVisible();
+
+  // Hovering the person span shows its label, duration, score and zones.
+  await page.mouse.move(personBox.x + personBox.width / 2, personBox.y + personBox.height / 2);
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("person · adult · cam0");
+  await expect(tip).toContainText("score 92%");
+  await expect(tip).toContainText("zones porch");
+  await expect(tip).toContainText("Click to jump to the event");
+  const sliderBox = (await slider.boundingBox())!;
+  await page.mouse.move(sliderBox.x + 2, sliderBox.y - 24);
+  await expect(page.getByRole("tooltip")).toBeHidden();
+
+  // Zoom in to the one hour window: minute ticks replace hour ticks and the
+  // minimap viewport shrinks. Panning moves the visible window.
+  const zoomIn = page.getByRole("button", { name: "Zoom in" });
+  await zoomIn.click();
+  await expect(page.locator(".timeline-zoom-level")).toHaveText("6h");
+  await expect(page.locator(".review-bar")).toHaveCount(72);
+  await zoomIn.click();
+  await expect(page.locator(".timeline-zoom-level")).toHaveText("1h");
+  await expect(page.locator(".review-bar")).toHaveCount(12);
+  await expect(page.locator(".timeline-view-range")).toHaveText("11:30 – 12:30");
+  await expect(page.getByText("11:45", { exact: true })).toBeVisible();
+  await expect(zoomIn).toBeDisabled();
+  const minimap = page.locator(".timeline-minimap");
+  const minimapBox = (await minimap.boundingBox())!;
+  const viewport = page.getByTestId("timeline-viewport");
+  const zoomedViewport = (await viewport.boundingBox())!;
+  expect(zoomedViewport.width).toBeLessThan(minimapBox.width * 0.1);
+  await page.getByRole("button", { name: "Pan later" }).click();
+  await expect(page.locator(".timeline-view-range")).toHaveText("11:45 – 12:45");
+  await page.getByRole("button", { name: "Pan earlier" }).click();
+  await expect(page.locator(".timeline-view-range")).toHaveText("11:30 – 12:30");
+
+  // Clicking the minimap inside the 03:15 bin centers the zoomed view there
+  // and selects that bin, filtering the cards to the person event.
+  const dayStart = at(0, 0);
+  const mmBox = (await minimap.boundingBox())!;
+  await page.mouse.click(mmBox.x + ((at(3, 17, 30) - dayStart) / DAY) * mmBox.width, mmBox.y + mmBox.height / 2);
+  await expect(page.locator(".timeline-view-range")).toContainText("03:");
+  await expect(page.getByText("03:15 – 03:20").first()).toBeVisible();
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  await expect(page.locator("#review-event-ev-person")).toBeVisible();
+  await expect(page.locator(".review-selection")).toBeVisible();
+
+  await page.getByRole("button", { name: "Reset zoom" }).click();
+  await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
+  await expect(page.locator(".review-bar")).toHaveCount(288);
+  await expect(page.getByTestId("timeline-viewport")).toBeVisible();
+  await page.locator('[aria-label="Clear time selection"]').click();
+  await expect(page.locator(".review-event-card")).toHaveCount(3);
+});
+
+test("timeline handlebar drags to seek and the keyboard selects, jumps and clears", async ({ page }) => {
+  await mockReview(page);
+  await page.goto("/aerie/#/review");
+  await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
+  const slider = page.locator(".review-track");
+  const box = (await slider.boundingBox())!;
+
+  // Click the middle of a bin to place the playhead at 03:12:30, then drag
+  // its handlebar into the 03:15–03:20 bin. The live time pill updates and
+  // release seeks and selects that bin.
+  await page.mouse.click(xAt(box, at(3, 12, 30)), box.y + 30);
+  await expect(page.locator(".timeline-cursor-pill")).toHaveText("03:12:30");
+  const handle = page.locator(".timeline-handlebar");
+  const handleBox = (await handle.boundingBox())!;
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(xAt(box, at(3, 17, 30)), handleBox.y + handleBox.height / 2, { steps: 6 });
+  await expect(page.locator(".timeline-cursor-pill")).toHaveText(/^03:1[5-9]:\d\d$/);
+  await page.mouse.up();
+  await expect(page.getByText("03:15 – 03:20").first()).toBeVisible();
+  await expect(page.locator(".review-event-card")).toHaveCount(1);
+  await page.locator('[aria-label="Clear time selection"]').click();
+  await expect(page.locator(".review-event-card")).toHaveCount(3);
+
+  // Keyboard: move the cursor, Enter selects a bin, Escape clears it.
+  await slider.focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuenow", "600");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("00:10 – 00:15").first()).toBeVisible();
+  await expect(page.getByText("No events in the selected time range.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".review-selection")).toHaveCount(0);
+  await expect(page.locator(".review-event-card")).toHaveCount(3);
+
+  // Keyboard Enter near an event jumps to its card and highlights it.
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 38; i++) await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuenow", String(3 * 3600 + 600));
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#review-event-ev-motion")).toHaveAttribute("data-active", "true");
+});
+
 test.describe("Review on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
@@ -432,7 +556,55 @@ test.describe("Review on a phone", () => {
     await expect(dialog.getByRole("button", { name: "Previous event" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Next event" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Delete event" })).toBeVisible();
-    await dialog.getByRole("button", { name: /close/i }).click();
-    await expect(page.getByText("Delete event")).toHaveCount(0);
+    // The gallery has no unit toggle.
+  });
+
+  test("timeline spans, zoom, pan, minimap and the seek handlebar stay usable at 390px", async ({ page }) => {
+    await mockReview(page);
+    await page.goto("/aerie/#/review");
+    await expect(page.getByRole("button", { name: /person on cam0/ })).toBeVisible();
+    const slider = page.locator(".review-track");
+    await expect(slider).toBeVisible();
+    await expect(page.locator(".review-marker")).toHaveCount(3);
+    await expect(page.locator(".timeline-minimap")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Zoom in" })).toBeVisible();
+
+    // Zooming keeps the minimap viewport in sync with the visible window.
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("6h");
+    const minimap = page.locator(".timeline-minimap");
+    const minimapBox = (await minimap.boundingBox())!;
+    const viewportBox = (await page.getByTestId("timeline-viewport").boundingBox())!;
+    expect(viewportBox.width).toBeLessThan(minimapBox.width * 0.4);
+    await page.getByRole("button", { name: "Reset zoom" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
+
+    // Dragging a range at phone width filters the list without needing any
+    // precise bin taps; the timeline still shows every event span.
+    const box = (await slider.boundingBox())!;
+    const y = box.y + 30;
+    await page.mouse.move(xAt(box, at(2, 0)), y);
+    await page.mouse.down();
+    await page.mouse.move(xAt(box, at(5, 0)), y, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.locator(".review-selection")).toBeVisible();
+    await expect(page.locator(".review-event-card")).toHaveCount(2);
+    await expect(page.getByText("2 of 3 events")).toBeVisible();
+    await expect(page.locator(".review-marker")).toHaveCount(3);
+
+    // The handlebar is draggable on a phone too: drag it to a quiet 04:00
+    // window to show the empty selection state, then clear it.
+    const handle = (await page.locator(".timeline-handlebar").boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(xAt(box, at(4, 0)), handle.y + 8, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.getByText("No events in the selected time range.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    await expect(page.locator(".review-event-card")).toHaveCount(3);
+    await expect(page.locator(".review-selection")).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
   });
 });

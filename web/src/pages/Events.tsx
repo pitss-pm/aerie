@@ -6,9 +6,18 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Card, Empty, Flex, Select, Space, Switch, Tooltip, Typography } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import { LeftOutlined, ReloadOutlined, RightOutlined } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { api } from "../api";
 import { count } from "../lib/format";
+import { Timeline } from "../components/timeline";
+import {
+  binRange,
+  dayBounds,
+  eventOverlapsRange,
+  type TimeRange,
+  type TimelineEvent,
+} from "../lib/timeline";
 import {
   EVENT_LIMIT,
   SORT_OPTIONS,
@@ -47,6 +56,8 @@ export default function Events() {
   const [deletingId, setDeletingId] = useState<string>();
   const [updatedAt, setUpdatedAt] = useState<Date>();
   const [linked, setLinked] = useState<{ id: string; event?: EventRow; error?: string }>();
+  const [windowSelection, setWindowSelection] = useState<TimeRange | null>(null);
+  const [timelineDayOverride, setTimelineDayOverride] = useState<string>();
 
   // Keep filters, sort, page and the open event in the hash query.
   useEffect(() => {
@@ -66,6 +77,7 @@ export default function Events() {
       const hash = readHash();
       setFilters(filtersFromQuery(hashQuery(hash)));
       setSelectedId(hashParam(hash, "event"));
+      setWindowSelection(null);
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -110,9 +122,43 @@ export default function Events() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, inList, settled]);
 
+  // The timeline shows the day of the newest loaded event (or today when the
+  // list is empty) with its own small day stepper in the card header.
+  const derivedTimelineDay = useMemo(() => {
+    const loaded = list.data;
+    if (!loaded || loaded.length === 0) return dayjs().format("YYYY-MM-DD");
+    let newest = loaded[0].start_time;
+    for (const event of loaded) if (event.start_time > newest) newest = event.start_time;
+    return dayjs.unix(newest).format("YYYY-MM-DD");
+  }, [list.data]);
+  const timelineDay = timelineDayOverride ?? derivedTimelineDay;
+  const [timelineFrom, timelineBefore] = useMemo(() => dayBounds(timelineDay), [timelineDay]);
+
+  // Changing filters gives the timeline back its derived day.
+  useEffect(() => {
+    setTimelineDayOverride(undefined);
+  }, [list.query]);
+
+  const timelineEvents = useMemo(() => {
+    const loaded = list.data;
+    if (!loaded) return [];
+    return loaded.filter(
+      (event) =>
+        event.start_time < timelineBefore && (event.end_time == null || event.end_time > timelineFrom),
+    );
+  }, [list.data, timelineFrom, timelineBefore]);
+
+  const windowed = useMemo(
+    () =>
+      windowSelection
+        ? (list.data ?? []).filter((event) => eventOverlapsRange(event, windowSelection))
+        : list.data,
+    [list.data, windowSelection],
+  );
+
   const sorted = useMemo(
-    () => visibleEvents(list.data ?? [], { minScore: filters.minScore, subLabels: filters.subLabels, sort: filters.sort }),
-    [list.data, filters.minScore, filters.subLabels, filters.sort],
+    () => visibleEvents(windowed ?? [], { minScore: filters.minScore, subLabels: filters.subLabels, sort: filters.sort }),
+    [windowed, filters.minScore, filters.subLabels, filters.sort],
   );
 
   const pageCount = Math.max(1, Math.ceil(sorted.length / filters.size));
@@ -132,7 +178,11 @@ export default function Events() {
   const position = selectedIndex >= 0 ? { index: selectedIndex, total: sorted.length } : undefined;
 
   const patch = useCallback((p: Partial<EventFilters>) => setFilters((f) => patchFilters(f, p)), []);
-  const clear = useCallback(() => setFilters((f) => clearFilters(f)), []);
+  const clearSelection = useCallback(() => setWindowSelection(null), []);
+  const clearAll = useCallback(() => {
+    setFilters((f) => clearFilters(f));
+    setWindowSelection(null);
+  }, []);
   const removeChip = useCallback((chip: FilterChip) => setFilters((f) => withoutChip(f, chip)), []);
   const changeSort = useCallback((sort: EventSort) => setFilters((f) => ({ ...f, sort, page: 1 })), []);
   const changePage = useCallback(
@@ -148,6 +198,22 @@ export default function Events() {
     setSelectedId(undefined);
     setActionError(undefined);
   }, []);
+
+  const activateTimelineEvent = useCallback(
+    (event: TimelineEvent) => {
+      const row = event.id ? list.data?.find((e) => e.id === event.id) : undefined;
+      if (row) openEvent(row);
+    },
+    [list.data, openEvent],
+  );
+
+  const shiftTimelineDay = useCallback(
+    (delta: number) => {
+      setTimelineDayOverride(dayjs(timelineDay).add(delta, "day").format("YYYY-MM-DD"));
+      setWindowSelection(null);
+    },
+    [timelineDay],
+  );
 
   const removeEvent = useCallback(
     async (e: EventRow) => {
@@ -182,15 +248,25 @@ export default function Events() {
   };
 
   const active = hasActiveFilters(filters);
+  const hasSelection = !!windowSelection && windowSelection.end > windowSelection.start;
   const summary = list.data
     ? list.data.length !== sorted.length
       ? `${sorted.length} of ${list.data.length} events`
       : count(sorted.length, "event") + (list.data.length >= EVENT_LIMIT ? " (the newest 100)" : "")
     : undefined;
 
-  const emptyText = active ? (
+  const emptyText = hasSelection ? (
+    <Empty
+      image={Empty.PRESENTED_IMAGE_SIMPLE}
+      description={active ? "No events match the filters in the selected time window." : "No events in the selected time window."}
+    >
+      <Button size="small" onClick={clearSelection}>
+        Show all events
+      </Button>
+    </Empty>
+  ) : active ? (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No events match the filters.">
-      <Button size="small" onClick={clear}>
+      <Button size="small" onClick={clearAll}>
         Clear all filters
       </Button>
     </Empty>
@@ -204,10 +280,54 @@ export default function Events() {
         filters={filters}
         options={options}
         onPatch={patch}
-        onClear={clear}
+        onClear={clearAll}
         onRemoveChip={removeChip}
         onNeedOptions={loadExtras}
       />
+
+      <Card
+        size="small"
+        title="Timeline"
+        extra={
+          <Space size={2} wrap align="center">
+            <Button
+              size="small"
+              type="text"
+              icon={<LeftOutlined />}
+              aria-label="Previous timeline day"
+              onClick={() => shiftTimelineDay(-1)}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+              {dayjs(timelineDay).format("ddd, MMM D, YYYY")}
+            </Typography.Text>
+            <Button
+              size="small"
+              type="text"
+              icon={<RightOutlined />}
+              aria-label="Next timeline day"
+              onClick={() => shiftTimelineDay(1)}
+            />
+          </Space>
+        }
+      >
+        <Timeline
+          from={timelineFrom}
+          before={timelineBefore}
+          events={timelineEvents}
+          selection={windowSelection}
+          variant="events"
+          compact
+          ariaLabel="Events timeline"
+          legendLabelMode="visual"
+          activeEventId={selectedId}
+          loading={!list.data && !list.error}
+          emptyMessage={list.data ? "No events on this day." : undefined}
+          onSelectRange={(range) => setWindowSelection(range)}
+          onSeek={(time) => setWindowSelection(binRange(time, timelineFrom, timelineBefore))}
+          onClearSelection={clearSelection}
+          onEventActivate={activateTimelineEvent}
+        />
+      </Card>
 
       <Card size="small">
         <Flex justify="space-between" align="center" wrap gap={8} style={{ marginBottom: 12 }}>

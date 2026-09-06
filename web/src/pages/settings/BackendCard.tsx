@@ -1,12 +1,13 @@
 // Storage backend card: usage summary, backend select, the fields the chosen
 // backend needs, Test and save, and the switch-storage confirmation.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Input, Modal, Progress, Select, Switch } from "antd";
 import { request } from "./api";
 import { dayLabel, sizeLabel } from "./format";
 import { FIELDS, KINDS, NAMES, formFor, initialFields, kindNote, type FieldValues } from "./storageFields";
 import { FeedbackAlert, SettingRow } from "./ui";
+import { useUnsavedChanges } from "./unsaved";
 import type { Feedback, RetentionData, SettingsData } from "./types";
 
 function UsageBlock({ retention, storageType }: { retention: RetentionData; storageType: string }) {
@@ -62,7 +63,7 @@ export default function BackendCard({
     setKind(settings.storage);
     setFields(initialFields(settings, settings.storage));
     setMissing(undefined);
-  }, [settings]);
+  }, [settings.storage, settings.kinds, settings.disks, settings.mesh]);
 
   const changeKind = (next: string) => {
     setKind(next);
@@ -80,6 +81,15 @@ export default function BackendCard({
     kindOptions.push({ value: settings.storage, label: "Set in the configuration file" });
   }
   const disabled = saving || !specs || (kind === "disk" && (!settings.disks.length || settings.mesh));
+  const initial = initialFields(settings, kind);
+  const dirty =
+    kind !== settings.storage ||
+    (specs ?? []).some(([name, , how = ""]) =>
+      how === "check"
+        ? Boolean(fields[name]) !== Boolean(initial[name])
+        : String(fields[name] ?? "") !== String(initial[name] ?? ""),
+    );
+  useUnsavedChanges("backend", dirty);
 
   const apply = async (next: Record<string, unknown>) => {
     setSwitchOpen(false);
@@ -97,7 +107,7 @@ export default function BackendCard({
   };
 
   const submit = () => {
-    if (!specs) return;
+    if (!specs || saving || (kind === "disk" && (!settings.disks.length || settings.mesh))) return;
     const next: Record<string, unknown> = { type: kind, prefix: old?.prefix ?? "" };
     for (const [name, label, how = ""] of specs) {
       const raw = fields[name];
@@ -106,6 +116,7 @@ export default function BackendCard({
       if (!value && !how.includes("optional") && how !== "check" && !has.includes(name)) {
         setMissing(name);
         setFeedback({ kind: "error", text: `Fill in: ${label}` });
+        document.getElementById(`f-${name}`)?.focus();
         return;
       }
     }
@@ -127,112 +138,129 @@ export default function BackendCard({
     setSwitchOpen(true);
   };
 
+  const submitForm = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    submit();
+  };
+
+  const editField = (name: string, value: string | boolean) => {
+    setFields((f) => ({ ...f, [name]: value }));
+    if (missing === name) setMissing(undefined);
+  };
+
   return (
     <Card className="settings-section-card" title="Where recordings are stored">
-      {retention && <UsageBlock retention={retention} storageType={settings.storage} />}
+      <form onSubmit={submitForm} noValidate>
+        {retention && <UsageBlock retention={retention} storageType={settings.storage} />}
 
-      <SettingRow
-        id="storage-kind"
-        label="Storage"
-        help="Where recordings go."
-        why="Only Google Drive, S3 and a disk can be played back and cleaned up by Aerie. Recordings stay where they are when you switch."
-      >
-        <Select
+        <SettingRow
           id="storage-kind"
-          aria-label="Storage"
-          value={kind}
-          onChange={changeKind}
-          options={kindOptions}
-          style={{ width: "min(320px, 100%)" }}
-        />
-      </SettingRow>
+          label="Storage"
+          help="Where recordings go."
+          why="Only Google Drive, S3 and a disk can be played back and cleaned up by Aerie. Recordings stay where they are when you switch."
+        >
+          <Select
+            id="storage-kind"
+            aria-label="Storage"
+            value={kind}
+            onChange={changeKind}
+            options={kindOptions}
+            style={{ width: "min(320px, 100%)" }}
+          />
+        </SettingRow>
 
-      {specs?.map(([name, label, how = ""]) => {
-        const id = `f-${name}`;
-        const optional = how.includes("optional");
-        if (how === "disk") {
+        {specs?.map(([name, label, how = ""]) => {
+          const id = `f-${name}`;
+          const optional = how.includes("optional");
+          const invalid = missing === name;
+          if (how === "disk") {
+            return (
+              <SettingRow key={name} id={id} label={label}>
+                <Select
+                  id={id}
+                  aria-label={label}
+                  aria-invalid={invalid || undefined}
+                  value={(fields[name] as string) || undefined}
+                  onChange={(v) => editField(name, v)}
+                  placeholder={settings.disks.length ? "Choose a disk" : "No disks available"}
+                  status={invalid ? "error" : undefined}
+                  style={{ width: "min(440px, 100%)" }}
+                  options={settings.disks.map((d) => ({
+                    value: d.path,
+                    label: d.error ? `${d.path} (${d.error})` : `${d.path} (${sizeLabel(d.free)} free of ${sizeLabel(d.total)})`,
+                    disabled: !!d.error,
+                  }))}
+                />
+              </SettingRow>
+            );
+          }
+          if (how === "check") {
+            return (
+              <SettingRow key={name} id={id} label={label}>
+                <Switch
+                  id={id}
+                  aria-label={label}
+                  aria-invalid={invalid || undefined}
+                  checked={!!fields[name]}
+                  onChange={(on) => editField(name, on)}
+                />
+              </SettingRow>
+            );
+          }
+          const secret = how.includes("secret");
+          const savedSecret = has.includes(name);
+          const status = invalid ? "error" : undefined;
+          const value = String(fields[name] ?? "");
+          const change = (v: string) => editField(name, v);
           return (
-            <SettingRow key={name} id={id} label={label}>
-              <Select
-                id={id}
-                aria-label={label}
-                value={(fields[name] as string) || undefined}
-                onChange={(v) => setFields((f) => ({ ...f, [name]: v }))}
-                placeholder={settings.disks.length ? "Choose a disk" : "No disks available"}
-                status={missing === name ? "error" : undefined}
-                style={{ width: "min(440px, 100%)" }}
-                options={settings.disks.map((d) => ({
-                  value: d.path,
-                  label: d.error ? `${d.path} (${d.error})` : `${d.path} (${sizeLabel(d.free)} free of ${sizeLabel(d.total)})`,
-                  disabled: !!d.error,
-                }))}
-              />
+            <SettingRow key={name} id={id} label={label} optional={optional}>
+              {secret ? (
+                <Input.Password
+                  id={id}
+                  value={value}
+                  onChange={(e) => change(e.target.value)}
+                  placeholder={savedSecret ? "Saved, leave empty to keep" : ""}
+                  autoComplete="new-password"
+                  status={status}
+                  aria-invalid={invalid || undefined}
+                  style={{ width: "min(440px, 100%)" }}
+                />
+              ) : (
+                <Input
+                  id={id}
+                  value={value}
+                  onChange={(e) => change(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  status={status}
+                  aria-invalid={invalid || undefined}
+                  style={{ width: "min(440px, 100%)" }}
+                />
+              )}
             </SettingRow>
           );
-        }
-        if (how === "check") {
-          return (
-            <SettingRow key={name} id={id} label={label}>
-              <Switch
-                id={id}
-                aria-label={label}
-                checked={!!fields[name]}
-                onChange={(on) => setFields((f) => ({ ...f, [name]: on }))}
-              />
-            </SettingRow>
-          );
-        }
-        const secret = how.includes("secret");
-        const savedSecret = has.includes(name);
-        const status = missing === name ? "error" : undefined;
-        const value = String(fields[name] ?? "");
-        const change = (v: string) => setFields((f) => ({ ...f, [name]: v }));
-        return (
-          <SettingRow key={name} id={id} label={label} optional={optional}>
-            {secret ? (
-              <Input.Password
-                id={id}
-                value={value}
-                onChange={(e) => change(e.target.value)}
-                placeholder={savedSecret ? "Saved, leave empty to keep" : ""}
-                autoComplete="new-password"
-                status={status}
-                style={{ width: "min(440px, 100%)" }}
-              />
-            ) : (
-              <Input
-                id={id}
-                value={value}
-                onChange={(e) => change(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                status={status}
-                style={{ width: "min(440px, 100%)" }}
-              />
-            )}
-          </SettingRow>
-        );
-      })}
+        })}
 
-      {note && <Alert className="backend-kind-note" type={note.type} showIcon title={note.text} />}
+        {note && <Alert className="backend-kind-note" type={note.type} showIcon title={note.text} />}
 
-      <FeedbackAlert feedback={feedback} />
+        <FeedbackAlert feedback={feedback} />
 
-      <div className="settings-actions">
-        <Button type="primary" loading={saving} disabled={disabled} onClick={submit}>
-          Test and save
-        </Button>
-      </div>
+        <div className="settings-actions">
+          <Button type="primary" htmlType="submit" loading={saving} disabled={disabled}>
+            Test and save
+          </Button>
+        </div>
+      </form>
 
       <Modal
         open={switchOpen}
         title="Change where video is stored?"
         onCancel={() => setSwitchOpen(false)}
         footer={[
-          <Button key="cancel" onClick={() => setSwitchOpen(false)} disabled={saving}>
+          <Button key="cancel" htmlType="button" onClick={() => setSwitchOpen(false)} disabled={saving}>
             Cancel
           </Button>,
-          <Button key="change" type="primary" loading={saving} onClick={() => pending && void apply(pending)}>
+          <Button key="change" htmlType="button" type="primary" loading={saving} onClick={() => pending && void apply(pending)}>
             Change storage
           </Button>,
         ]}

@@ -19,4 +19,6 @@ var (
 	StyleSheet []byte
 	//go:embed logo.svg
 	Logo []byte
+	//go:embed login.html
+	LoginPage []byte
 )

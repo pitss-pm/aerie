@@ -157,15 +157,21 @@ export type SystemStatus = {
 // useSystemStatus reloads the status and health every `every` milliseconds
 // (0 loads once) and keeps when the latest data arrived for "last updated".
 export function useSystemStatus(every: number) {
+  const [pending, setPending] = useState(0);
   const load = useCallback(async () => {
-    const health = api<Health>("/api/health").catch(() => undefined);
-    const status = await api<SystemStatus>("/api/aerie/stats");
-    return { status, health: await health };
+    setPending((n) => n + 1);
+    try {
+      const health = api<Health>("/api/health").catch(() => undefined);
+      const status = await api<SystemStatus>("/api/aerie/stats");
+      return { status, health: await health };
+    } finally {
+      setPending((n) => n - 1);
+    }
   }, []);
   const { data, error, loading, reload } = usePolling(load, every);
   const [updatedAt, setUpdatedAt] = useState<Date>();
   useEffect(() => {
     if (data) setUpdatedAt(new Date());
   }, [data]);
-  return { status: data?.status, health: data?.health, updatedAt, error, loading, reload };
+  return { status: data?.status, health: data?.health, updatedAt, error, loading, refreshing: pending > 0, reload };
 }

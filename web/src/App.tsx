@@ -1,9 +1,12 @@
-import { useState } from "react";
-import { Button, Drawer, Grid, Layout, Menu, Tooltip } from "antd";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Button, Drawer, Dropdown, Layout, Tooltip } from "antd";
+import type { MenuProps } from "antd";
 import {
+  CheckOutlined,
   ClusterOutlined,
   DashboardOutlined,
   HistoryOutlined,
+  LogoutOutlined,
   MenuOutlined,
   MoonOutlined,
   PlayCircleOutlined,
@@ -13,7 +16,10 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
-import { useTheme } from "./theme";
+import { useTheme, type Mode } from "./theme";
+import StatusBar from "./components/StatusBar";
+import NotFound from "./components/NotFound";
+import ErrorBoundary from "./components/ErrorBoundary";
 import Live from "./pages/Live";
 import Events from "./pages/Events";
 import Playback from "./pages/Playback";
@@ -22,87 +28,221 @@ import Settings from "./pages/Settings";
 import System from "./pages/System";
 import Mesh from "./pages/mesh/Mesh";
 
-// The same shape as the static UI: a side bar on computers, a drawer on
-// phones, and the page in the rest.
+const NAV = [
+  { key: "/", label: "Live", icon: <VideoCameraOutlined /> },
+  { key: "/events", label: "Events", icon: <ThunderboltOutlined /> },
+  { key: "/playback", label: "Playback", icon: <PlayCircleOutlined /> },
+  { key: "/review", label: "Review", icon: <HistoryOutlined /> },
+  { key: "/system", label: "System", icon: <DashboardOutlined /> },
+  { key: "/mesh", label: "Mesh", icon: <ClusterOutlined /> },
+  { key: "/settings", label: "Settings", icon: <SettingOutlined /> },
+];
+
+const THEME_LABELS: Record<Mode, string> = { light: "Light", dark: "Dark", system: "System" };
+
+// useNarrow is computed synchronously so the first paint already has the right
+// frame (no rail/drawer jump on a phone or a desktop).
+function useNarrow() {
+  const query = "(max-width: 991px)";
+  const read = () =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false;
+  const [narrow, setNarrow] = useState(read);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(query);
+    const on = () => setNarrow(m.matches);
+    on();
+    m.addEventListener?.("change", on);
+    window.addEventListener("resize", on);
+    return () => {
+      m.removeEventListener?.("change", on);
+      window.removeEventListener("resize", on);
+    };
+  }, []);
+  return narrow;
+}
+
+// The shell: a fixed 52px icon rail on computers, a drawer on phones, an
+// opaque header, the page scrolling inside its own pane, and the fixed 32px
+// status bar along the bottom.
 export default function App() {
-  const where = useLocation().pathname;
-  const narrow = !Grid.useBreakpoint().lg;
+  const location = useLocation();
+  const where = location.pathname;
+  const narrow = useNarrow();
   const [open, setOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
   const { dark, mode, setMode } = useTheme();
+  const contentRef = useRef<HTMLElement | null>(null);
 
-  const items = [
-    { key: "/", icon: <VideoCameraOutlined />, label: <Link to="/">Live</Link> },
-    { key: "/events", icon: <ThunderboltOutlined />, label: <Link to="/events">Events</Link> },
-    { key: "/playback", icon: <PlayCircleOutlined />, label: <Link to="/playback">Playback</Link> },
-    { key: "/review", icon: <HistoryOutlined />, label: <Link to="/review">Review</Link> },
-    { key: "/system", icon: <DashboardOutlined />, label: <Link to="/system">System</Link> },
-    { type: "divider" as const },
-    { key: "/mesh", icon: <ClusterOutlined />, label: <Link to="/mesh">Mesh</Link> },
-    { key: "/settings", icon: <SettingOutlined />, label: <Link to="/settings">Settings</Link> },
-  ];
+  // Every route starts at the top of its own scroll pane.
+  useEffect(() => {
+    const el = contentRef.current;
+    if (el) {
+      el.scrollTop = 0;
+      el.scrollLeft = 0;
+    }
+  }, [where]);
 
-  const menu = (
-    <Menu
-      theme={dark ? "dark" : "light"}
-      mode="inline"
-      selectedKeys={[where]}
-      items={items}
-      onClick={() => setOpen(false)}
-      style={{ borderInlineEnd: 0 }}
-    />
+  const skipToContent = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    document.getElementById("main")?.focus();
+  };
+
+  const themeItems: MenuProps["items"] = (Object.keys(THEME_LABELS) as Mode[]).map((key) => ({
+    key,
+    label: (
+      <span className={`theme-option${mode === key ? " selected" : ""}`}>
+        <CheckOutlined aria-hidden="true" />
+        {THEME_LABELS[key]}
+      </span>
+    ),
+  }));
+
+  const themeMenu = (
+    <Dropdown
+      trigger={["click"]}
+      open={themeOpen}
+      onOpenChange={setThemeOpen}
+      menu={{
+        items: themeItems,
+        selectable: true,
+        selectedKeys: [mode],
+        onClick: ({ key }) => {
+          setMode(key as Mode);
+          setThemeOpen(false);
+        },
+      }}
+    >
+      <Button
+        type="text"
+        shape="circle"
+        className="shell-icon-btn"
+        icon={dark ? <SunOutlined /> : <MoonOutlined />}
+        aria-label={`Theme: ${mode}. Change theme`}
+        aria-haspopup="menu"
+        aria-expanded={themeOpen}
+      />
+    </Dropdown>
   );
+
+  const signOut = (
+    <Tooltip title="Sign out">
+      <a className="shell-icon-btn" href="/api/logout" aria-label="Sign out" title="Sign out">
+        <LogoutOutlined aria-hidden="true" />
+      </a>
+    </Tooltip>
+  );
+
   const brand = (
     <Link to="/" className="brand" aria-label="Aerie" onClick={() => setOpen(false)}>
       <img src="/aerie/logo.svg" alt="" width={28} height={28} />
       <span>Aerie</span>
     </Link>
   );
-  const themeButton = (
-    <Tooltip title={`Theme: ${mode}`}>
-      <Button
-        type="text"
-        shape="circle"
-        onClick={() => setMode(mode === "dark" ? "light" : mode === "light" ? "system" : "dark")}
-        icon={dark ? <SunOutlined /> : <MoonOutlined />}
-        aria-label="Change theme"
-      />
-    </Tooltip>
+
+  const drawerBrand = (
+    <div className="brand brand-drawer">
+      <img src="/aerie/logo.svg" alt="" width={28} height={28} />
+      <span>Aerie</span>
+    </div>
+  );
+
+  const rail = (
+    <aside className="app-rail">
+      <Link to="/" className="rail-brand" aria-label="Aerie" title="Aerie">
+        <img src="/aerie/logo.svg" alt="" width={32} height={32} />
+      </Link>
+      <nav aria-label="Main navigation" id="app-nav-rail" className="rail-nav">
+        {NAV.map((item) => {
+          const active = where === item.key;
+          return (
+            <Tooltip key={item.key} title={item.label} placement="right">
+              <Link
+                to={item.key}
+                className={`rail-link${active ? " ant-menu-item-selected" : ""}`}
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setOpen(false)}
+              >
+                {item.icon}
+                <span className="nav-sr-label">{item.label}</span>
+              </Link>
+            </Tooltip>
+          );
+        })}
+      </nav>
+    </aside>
   );
 
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      {!narrow && (
-        <Layout.Sider className="sider" width={224} theme={dark ? "dark" : "light"}>
-          <div className="sider-brand">{brand}</div>
-          {menu}
-        </Layout.Sider>
-      )}
-      <Layout>
+    <Layout hasSider className="app-shell">
+      <a className="skip-link" href="#main" onClick={skipToContent}>
+        Skip to content
+      </a>
+      {!narrow && rail}
+      <div className="app-main">
         <Layout.Header className="header">
           {narrow && (
-            <Button type="text" icon={<MenuOutlined />} onClick={() => setOpen(true)} aria-label="Menu" />
+            <Button
+              type="text"
+              icon={<MenuOutlined />}
+              onClick={() => setOpen(true)}
+              aria-label="Menu"
+              aria-expanded={open}
+              aria-controls="app-nav-drawer"
+            />
           )}
           {narrow && brand}
           <span style={{ flex: 1 }} />
-          {themeButton}
+          {themeMenu}
+          {signOut}
         </Layout.Header>
-        <Layout.Content className="content">
-          <div key={where} className="page">
-            <Routes>
-              <Route path="/" element={<Live />} />
-              <Route path="/events" element={<Events />} />
-              <Route path="/playback" element={<Playback />} />
-              <Route path="/review" element={<Review />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/system" element={<System />} />
-              <Route path="/mesh" element={<Mesh />} />
-              <Route path="*" element={<p>Nothing here.</p>} />
-            </Routes>
-          </div>
+        <Layout.Content className="content app-content" id="main" tabIndex={-1} ref={contentRef}>
+          <ErrorBoundary key={where}>
+            <div key={where} className="page">
+              <Routes>
+                <Route path="/" element={<Live />} />
+                <Route path="/events" element={<Events />} />
+                <Route path="/playback" element={<Playback />} />
+                <Route path="/review" element={<Review />} />
+                <Route path="/settings" element={<Settings />} />
+                <Route path="/system" element={<System />} />
+                <Route path="/mesh" element={<Mesh />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </div>
+          </ErrorBoundary>
         </Layout.Content>
-      </Layout>
-      <Drawer placement="left" open={open} onClose={() => setOpen(false)} width={240} title={brand} styles={{ body: { padding: 0 } }}>
-        {menu}
+      </div>
+      <StatusBar />
+      <Drawer
+        placement="left"
+        open={open}
+        onClose={() => setOpen(false)}
+        width={240}
+        title={drawerBrand}
+        styles={{ body: { padding: 0 } }}
+      >
+        <nav aria-label="Main navigation" id="app-nav-drawer" className="drawer-nav">
+          {NAV.map((item) => {
+            const active = where === item.key;
+            return (
+              <Link
+                key={item.key}
+                to={item.key}
+                className={`drawer-link${active ? " ant-menu-item-selected" : ""}`}
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                onClick={() => setOpen(false)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
       </Drawer>
     </Layout>
   );

@@ -1,7 +1,9 @@
 # UI
 
 Aerie's own web UI is the TypeScript app in `web/src`. It is served by the
-same Go binary as the API, under `/aerie/`.
+same Go binary as the API, under `/aerie/`. A node with an NVR
+configuration can also serve the static UI at `/` from `nvr.ui_dir`; Aerie's
+React app is always at `/aerie/`.
 
 ## Stack
 
@@ -9,27 +11,41 @@ same Go binary as the API, under `/aerie/`.
 |---|---|
 | **Vite** | Fast dev server with hot reload, and a small production build with hashed asset names. `base` is `/aerie/` because that is where the app is mounted. |
 | **React 19** | The UI is a component tree; hooks share the polling and live-player logic between pages. |
-| **TypeScript** | The API's shapes are declared in `types.ts`, so pages fail to compile when they read a field the API does not send. `tsconfig.json` is strict. |
-| **Ant Design (antd)** | Layout, menu, cards, tables, modals and tags out of the box, plus a theme algorithm through `ConfigProvider`. |
+| **TypeScript** | API shapes are declared in `types.ts` and the hooks, so pages fail to compile when they read a field the API does not send. `tsconfig.json` is strict. |
+| **Ant Design (antd)** | Layout, drawer, dropdown, cards, tables, modals and tags out of the box, plus a theme algorithm through `ConfigProvider`. |
 
 ## Source layout
 
 | File | |
 |---|---|
-| `web/index.html` | The Vite entry page: `#root` and `src/main.tsx`. |
-| `src/main.tsx` | Mounts the app: reads the theme, wraps it in antd's `ConfigProvider` and in `HashRouter`. |
-| `src/App.tsx` | The shell: header with the logo and menu, and the route table. |
-| `src/api.ts` | `api<T>()`, the fetch wrapper every page uses. On a 401 it goes to `/login`; other failures throw the server's `message`. |
-| `src/types.ts` | The API types the pages use: `Camera` and `Event`. |
-| `src/pages/Live.tsx` | The camera grid; live video for cameras running on this node. |
-| `src/pages/Events.tsx` | The event table, with clip playback and delete. |
-| `src/pages/Playback.tsx` | Placeholder ("This page is being built."). |
-| `src/pages/Review.tsx` | Placeholder ("This page is being built."). |
-| `src/pages/System.tsx` | Placeholder ("This page is being built."). |
-| `src/hooks/usePolling.ts` | Loads once and then every N milliseconds (0 = once), keeps the last value while reloading, and returns `{data, error, loading, reload}`. |
-| `src/hooks/useMsePlayer.ts` | Opens the MSE websocket for a camera, feeds the fragmented MP4 into a `SourceBuffer`, trims buffered video older than ~30 s, and reconnects 2 s after a close. |
-| `src/lib/format.ts` | Small display helpers: `size`, `rate`, `clock`, `count`. |
-| `src/components/MsePlayer.tsx` | A `<video>` element driven by `useMsePlayer`. |
+| `web/index.html` | The Vite entry page: `#root`, `theme-color` metas and an inline pre-paint theme script, then `src/main.tsx`. |
+| `src/main.tsx` | Mounts the app: `ThemeProvider` → `HashRouter` → `App`. |
+| `src/App.tsx` | The shell: skip link, 52px icon rail (or hamburger + drawer under 992px), opaque 48px header with theme menu and sign out, scrolling content pane, routes, `ErrorBoundary`, `NotFound` and `StatusBar`. |
+| `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` and JSON `aerie-ui-theme`, follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`colorPrimary #14b8a6`, slate surfaces, `Layout.headerHeight: 48`). |
+| `src/styles.css` | Shell CSS (frame, rail, header, drawer, skip link, theme menu, status bar, light/dark CSS variables) and page styles shared with Live. |
+| `src/components/StatusBar.tsx` | Fixed 32px bottom bar on every page: eight live items, right-side health indicator, 2s serial overview poll paused while hidden. |
+| `src/lib/statusbar.ts` | Pure status bar formatting/model helpers: `barSize`, `barRate`, `barPair`, `statusbarModel`, `statusbarHealthy`. |
+| `src/components/NotFound.tsx` | Styled 404 (`Result` + "Go to Live"), updates `document.title`. |
+| `src/components/ErrorBoundary.tsx` | Render-error fallback with a Reload action so a page error never blanks the shell. |
+| `src/api.ts` | `api<T>()` fetch wrapper, `redirectToLogin()` (one redirect for concurrent 401s, keeps `?next=`), `loginUrl()`. |
+| `src/types.ts` | Shared API types: `Camera`, `Event`. |
+| `src/pages/Live.tsx` | The camera wall, live MSE video for cameras on this node, filters, density, snapshot/expand controls. |
+| `src/pages/Events.tsx` | Event table/cards with filters, sorting, paging, detail drawer and delete. |
+| `src/pages/Playback.tsx` | Day timeline with recordings, motion and events, and the player. |
+| `src/pages/Review.tsx` | Motion/event day timeline, range selection, event cards and detail drawer. |
+| `src/pages/System.tsx` | Node status, health, overview metrics/charts, cameras, mesh, storage and logs. |
+| `src/pages/mesh/Mesh.tsx` | Mesh overview: summary, wire map, node cards, links/cameras/queues/uploads tables. |
+| `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings). |
+| `src/hooks/usePolling.ts` | Loads once and polls every N ms (0 = once); optional `serial` (wait for settlement, no overlap) and `pauseWhenHidden` (skip while hidden, refresh at once when visible); keeps the last value while reloading. |
+| `src/hooks/useSystemOverview.ts` | Overview types (`Overview`, `OverviewNode`, `NodeLoad`, ...) and a 5s overview poll used by System. |
+| `src/hooks/useSystemStatus.ts`, `useSystemDetails.ts`, `useSystemSeries.ts` | System page status/health, optional extended endpoints and chart series. |
+| `src/hooks/useLiveCameras.ts` | Cameras (10s) and overview figures (4s while cameras exist) for Live. |
+| `src/hooks/useMsePlayer.ts`, `useHlsPlayer.ts`, `useFullscreen.ts` | Media playback and fullscreen helpers. |
+| `src/hooks/usePlaybackDay.ts`, `useReviewDay.ts`, `useSystemView.ts` | Playback/Review day data and System URL-view state. |
+| `src/lib/format.ts`, `live.ts`, `review.ts`, `playback.ts`, `system.ts`, `spark.ts` | Display helpers and page logic. |
+| `src/components/*` | `MsePlayer`, `PlaybackPlayer`, `PlaybackTimeline`, `PlaybackHours`, `LiveCameraCard`, `LiveCameraModal`, `review/*`, `system/*`. |
+| `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when no configured `ui_dir` login page exists. |
+| `web/settings.html`, `web/mesh.html`, `web/menu.js`, `web/style.css`, `web/logo.svg` | Static HTML pages and assets served for `/aerie/settings` and `/aerie/mesh`. |
 | `vite.config.ts` | React plugin, `base: "/aerie/"`, build to `dist`. |
 | `tsconfig.json` | Strict TypeScript settings for `src`. |
 
@@ -46,15 +62,70 @@ then runs `npm run build`, that is `tsc && vite build`, and writes the app to
 `web/dist` is generated output and is not committed: `.gitignore` ignores it
 except for `web/dist/.gitkeep`, which keeps `//go:embed all:dist` in
 `web/web.go` compiling in a fresh checkout. `internal/api/nvr.go` serves the
-embedded tree: `GET /aerie` redirects to `/aerie/`, and `/aerie/` is an
-`http.FileServerFS` of `dist` with the prefix stripped (until the UI is built
-it answers 503 saying to run `make web`). The binary therefore needs no Node
-or npm at run time. `make build` runs `make web` first, and both `Dockerfile`s
-build the UI in a Node stage before the Go binary.
+embedded tree under `GET /aerie/` with `http.FileServerFS` wrapped with the
+deployed cache/frame policy: `index.html` is `Cache-Control: no-store` +
+`X-Frame-Options: SAMEORIGIN`, hashed `assets/*` are
+`public, max-age=31536000, immutable`, other files are `no-cache` (including
+404s). Until the UI is built `/aerie/` answers 503 saying to run `make web`.
+`GET /aerie` redirects to `/aerie/`. The binary therefore needs no Node or npm
+at run time. `make build` runs `make web` first, and both `Dockerfile`s build
+the UI in a Node stage before the Go binary.
+
+## Shell
+
+- **Frame:** the app is a fixed viewport frame (`100dvh`, no body scroll). On
+  desktop (≥ 992px) a fixed 52px icon rail on the left holds the logo and seven
+  tooltip-labeled icon links. Under 992px the rail is replaced by a hamburger
+  in the header and an antd `Drawer` with the same labeled links. The header
+  is an opaque 48px bar (`--header-bg`), so scrolled content never shows
+  through it. Only the content pane scrolls; navigating resets its scroll
+  position to the top. The fixed 32px status bar stays visible at the bottom.
+- **Accessibility:** skip link ("Skip to content", HashRouter-safe: focuses
+  `#main` without touching the hash), `<nav aria-label="Main navigation">` in
+  the rail and drawer, `aria-current="page"` on the active link, hamburger
+  `aria-expanded`/`aria-controls`, visible focus rings, labeled theme menu and
+  status bar `role="status" aria-live="off" aria-label="System status"`.
+- **Theme control:** the header button (`aria-label="Theme: <mode>. Change
+  theme"`, `aria-haspopup="menu"`) opens a menu with Light, Dark and System
+  and a check mark on the current mode.
+- **Sign out:** the header has a sign-out link to `/api/logout`, which clears
+  the session cookie and 303s to `/login`.
+- **Status bar:** matches the deployed static `menu.js` bar, on
+  every page, in this exact order: Storage (`<name> <used> of <total> ↑
+  <rate>` or `<name>: uploads failing` red; compact `<name> <pct>%`),
+  Memory (`Mem <used>/<budget>`), Disk free (`Disk <free> free`, red under
+  5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`), Net (`Net ↓
+  <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`) and
+  Mesh (`<n> node(s)`). Compact labels under 640px: `Mem`, `Disk`, `CPU `,
+  `Total `, `Net ` and `Disk read … write …` become `747 MB/5 GB`, `6 GB
+  free`, `18%`, `Σ…`, `↓… ↑… <unit>`, `R… W… <unit>`, `1`. Each item has
+  `title` and `aria-label` equal to its tooltip and a 14px `aria-hidden` SVG
+  icon; items hide when their data is absent. Size formatting is 1-decimal TB,
+  whole GB, rounded MB; rates are 1-decimal MB/s or whole KB/s; pairs switch
+  to MB/s together at 100 KB/s. Links are SPA routes:
+  storage → `#/settings?tab=storage`, memory → `#/settings?tab=memory`,
+  everything else → `#/mesh`. On failure (non-401) the storage slot shows red
+  "Aerie does not answer" with title "Trying again" and recovers on the next
+  poll. The right side shows a green "System is healthy" (compact "Healthy")
+  indicator driven by `/api/health`, the overview poll and storage/memory
+  critical flags; otherwise "System needs attention" (compact "Attention").
+  The bar polls `GET /api/aerie/overview` every 2s serially, pauses while
+  `document.hidden`, and refreshes immediately when the tab becomes visible
+  again.
+- **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
+  `EnableAerie`, so a standalone token-protected node has them even without an
+  NVR config. `/login` serves the configured `login.html` from
+  `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
+  (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
+  401/429 errors, honours a safe local `?next=` path, and links back to
+  `/aerie/`). `api()`, `useSystemDetails` and `lib/live.ts` share
+  `redirectToLogin()` in `api.ts`, which redirects once to
+  `/login?next=<current path>`. `web/src/pages/settings/api.ts` keeps its own
+  `ApiError`/401 redirect until the Settings branch is merged.
 
 ## Routing and navigation
 
-The app uses `HashRouter`, so the route lives in the URL fragment
+The React app uses `HashRouter`, so the route lives in the URL fragment
 (`/aerie/#/events`) and the server only ever serves static files.
 
 | Route | Page |
@@ -63,12 +134,21 @@ The app uses `HashRouter`, so the route lives in the URL fragment
 | `/events` | Events |
 | `/playback` | Playback |
 | `/review` | Review |
-| `/system` | System |
-| `*` | "Nothing here." |
+| `/system` | System (`?view=overview\|cameras\|mesh\|storage\|logs`) |
+| `/mesh` | Mesh |
+| `/settings` | Settings (`?tab=cameras\|storage\|memory\|features`; deep-link handling lives in the Settings page) |
+| `*` | NotFound ("Nothing here.", "Go to Live") |
 
-The header menu lists those five, then **Mesh** (`/aerie/mesh`) and
-**Settings** (`/aerie/settings`). Mesh and Settings are links to Aerie's Go
-pages, not React routes: they leave the app and load a full page.
+static routes stay available:
+
+| Server route | Behavior |
+|---|---|
+| `GET /aerie/settings` | static `web/settings.html` (session required when `api.token` is set), `no-store` + CSP `frame-ancestors 'self'`; back link → `/aerie/`. |
+| `GET /aerie/mesh` | static `web/mesh.html` (same auth/headers); back link → `/aerie/`. |
+| `GET /aerie/storage` | `302` → `/aerie/#/settings?tab=storage` (the React Settings storage tab). |
+| `GET /aerie/menu.js`, `/aerie/style.css`, `/aerie/logo.svg` | Static page assets, `Cache-Control: no-cache`. |
+| `GET /aerie/` | Built React app (`web/dist`), `no-store` + `X-Frame-Options: SAMEORIGIN`; assets immutable. |
+| `GET /login`, `POST /api/login`, `GET /api/logout` | Sign-in shell (see above). |
 
 ## Pages
 
@@ -90,32 +170,217 @@ pages, not React routes: they leave the app and load a full page.
   (stream stats, reload, snapshot, expand), and the expanded dialog adds
   fullscreen/fullscreen lock, PiP, zoom/pan and a link to the camera's Events.
   The empty pool links to the SPA Settings cameras tab.
-- **Events** shows `GET /api/events?limit=100` in a table (time, thumbnail,
-  camera, label, score, state). The thumbnail is
-  `/api/events/{id}/thumbnail.jpg`; **View** opens a modal playing
-  `/api/events/{id}/clip.mp4`; **Delete** calls `DELETE /api/events/{id}` and
-  reloads the table.
-- **Playback**, **Review** and **System** are placeholders.
+- **Events** shows `GET /api/events` in a table (desktop) or cards (phone)
+  with time, thumbnail, camera, label, score and state, filters, sorting,
+  paging, a detail drawer (snapshot/clip downloads, delete) and polling while
+  live updates are on.
+- **Playback** shows a day timeline with recordings, motion and events, day
+  navigation and a player with clip/snapshot controls.
+- **Review** shows the motion/event day timeline (hover tooltip, drag range
+  selection, marker jump, keyboard slider), filters, event cards and a detail
+  drawer.
+- **System** shows the node's own status from `/api/health` and
+  `/api/aerie/stats` plus the node overview from
+  `/api/aerie/overview`: identity/health/version/uptime tags, a Live switch
+  (5 s polling, paused = once), Refresh now with a loading spinner and "Last
+  refreshed" timestamp, memory/upload/archive/buffer cards, resource history
+  sparklines (memory, CPU, upload, camera FPS, network, disk I/O, buffer,
+  pending upload) with hover/focus readouts and 5 min min/max summaries, and the
+  Cameras, Mesh, Storage and Activity & logs panels. Cameras show the active recorder (`active || owner`),
+  Off/Moving/Recording/Not connected state, per-camera queue failures and
+  `queue.last_error` without expanding, and expanded detail with buffer, queue,
+  archive and per-camera FPS history from `/api/stats/history`. Storage computes
+  each camera's share of the quota total and adds Other (quota used outside
+  recordings) and Unused rows; recording days are requested in the browser's
+  local timezone. When the platform does not measure machine CPU or network
+  counters (`-1`), the CPU and Network tiles fall back to Aerie's own CPU and
+  camera/upload traffic and say so. Optional extended endpoints are probed;
+  on a standalone node without `nvr.config` the page shows one honest
+  "Not available – extended stats API is off" notice instead of raw 404s.
+- **Mesh** shows the mesh overview from `/api/aerie/overview` every 2s:
+  summary, wire map, node cards and links/cameras/queues/uploads tables.
+- **Settings** has Cameras, Storage, Memory and Features tabs talking to the
+  node's JSON API plus client UI preferences and read-only views of the
+  NVR config; the full view list is in the Settings section below. The
+  static page at `/aerie/settings` stays served unchanged for embedded
+  links.
+- **NotFound** is the styled 404 inside the shell for unknown hash routes.
+
+## Scope decision: Faces, Explore and Export
+
+The deployed box at `10.10.10.2:5080` serves the **static UI** at
+`/`, which shows additional pages: **Explore** (`/explore`), **Export**
+(`/export`) and **Faces** (`/faces`, only when the NVR config enables
+`face_recognition`; the live box does). Aerie's backend has no face
+recognition or exports; `/api/faces` is a empty `{}` placeholder.
+Aerie's own React IA is deliberately the seven screens above (Live, Events,
+Playback, Review, System, Mesh, Settings) and does not include a dead Faces,
+Explore or Export screen. If face recognition / exports are implemented later,
+they should arrive with their real backend endpoints and screens; see
+`docs/FEATURES.md`.
 
 ## Theming
 
-`main.tsx` picks dark or light in this order: `localStorage["aerie-ui-theme"]`,
-then the `aerie-ui-theme` key, then `prefers-color-scheme`. The
-value is passed to antd's `ConfigProvider` as `darkAlgorithm` or
-`defaultAlgorithm`, with `colorPrimary` set to `#0aac8b`.
+Theme is `light`, `dark` or `system`. `main.tsx` / `ThemeProvider` read
+`localStorage["aerie-ui-theme"]` first, then the
+`aerie-ui-theme` key, then `prefers-color-scheme` in `system` mode. Both
+plain modes (`"dark"`) and the JSON value
+(`{"theme":"dark","colorScheme":"blue"}`) are accepted; storage access is
+guarded so private mode/sandboxed frames do not throw. The chosen mode is
+written as a plain string to `aerie-ui-theme`, which the static pages read
+(their inline scripts parse both keys and JSON too). An inline script in
+`web/index.html` sets `data-theme` and `color-scheme` before the bundle loads
+to avoid a light flash, and `theme-color` metas exist for light/dark. In
+`system` mode the app listens for `prefers-color-scheme` changes.
+
+The approved new-UI palette is **slate surfaces with Aerie teal `#14b8a6`**
+(`theme.tsx` `colorPrimary`, shell CSS variables, page accents). This is an
+accepted intentional divergence from the blue (`#4d6ef5` selected nav /
+`#257de0` blue accent); the shell does not switch back to blue. The status
+bar keeps the live red `#eb6263` for bad values. `docs/UI.md` used to say
+`#0aac8b`; the current primary token is `#14b8a6`.
+
+## Settings
+
+`web/src/pages/Settings.tsx` is a single page with a wrapping tab strip.
+`web/src/pages/settings/useSettingsTab.ts` keeps the active view in the URL
+hash (replacing state, listening to `hashchange`/`popstate`):
+
+| View | URL | Content |
+|---|---|---|
+| Cameras | `?tab=cameras` | network discovery (`/api/aerie/discovery`) |
+| Storage (default) | no query, or `?tab=storage` | backend, file size and retention |
+| Memory | `?tab=memory` | memory budget, recording length, per-camera memory |
+| Features | `?tab=features` | motion, detection and events switches |
+| UI | `?page=ui` | client-only browser preferences |
+| Enrichments | `?page=enrichments` | read-only values from `GET /api/config` |
+| Camera settings | `?page=camera-settings&camera=<name>` | read-only camera values from `GET /api/config` |
+| Masks & zones | `?page=masks-zones&camera=<name>` | read-only zones and masks from `GET /api/config` |
+| Motion tuner | `?page=motion-tuner&camera=<name>` | read-only motion values from `GET /api/config` |
+| Debug | `?page=debug&camera=<name>` | version, health, labels, detectors and camera values |
+| Users | `?page=users` | read-only `GET /api/users` and `GET /api/profile` |
+| Notifications | `?page=notifications` | read-only notification config |
+| Plus | `?page=plus` | read-only service state and snapshot configuration |
+
+static trailing fragments (`#cameras`, `#storage`, `#memory`, `#features`)
+are also parsed. A default `storage` view omits `tab` from the hash; every
+other view appears in the URL so reload and deep links keep the view. The
+four camera-scoped pages keep `?camera=<name>` and share a camera selector.
+
+### Aerie tabs
+
+- **Storage**: usage, backend select/fields, Test and save with switch
+  confirmation, File size and Retention. `TogetherSummary` ("What these
+  settings add up to") sits at the top of Storage, Memory and Features
+  (hidden on Cameras) and renders live from the shared file-size and
+  recording drafts in `settings/drafts.tsx`.
+- **Retention is independent of the settings read**: when
+  `GET /api/aerie/settings` fails, Storage still renders the retention card
+  from `GET /api/aerie/retention`. 501 shows unsupported-storage guidance;
+  503 (archive still listing) shows its message with Try again and retries
+  every 3 s; other statuses show only the server message.
+- **Camera-rate refresh**: while `settings.system.rate <= 0`, the page calls
+  `refreshSystem()` every 4 s, merging only `system` and staying silent on
+  errors. Draft-reset effects depend on the saved data slices
+  (`files`, `memory`, `recording`, `cameras`, `extras`, storage fields) so
+  system-only merges keep typed drafts; a full reload still resets them.
+- **Forms**: every editable card is a native `<form>`; Enter submits it,
+  primary buttons use `htmlType="submit"`, and validation/loading states are
+  unchanged. Number fields pass `inputmode="numeric"` to AntD InputNumber.
+  Backend missing-field validation focuses the missing input and clears
+  `aria-invalid`/error status when edited.
+- **Unsaved changes**: editable forms register dirty state through
+  `settings/unsaved.tsx`; switching to another view asks before discarding
+  the changes.
+
+### UI preferences (`?page=ui`)
+
+Stored only in this browser's `localStorage` with the same key names and
+JSON values (defaults from the static UI):
+
+| Key | Default | Control |
+|---|---|---|
+| `autoLiveView` | `true` | Automatic Live View switch |
+| `alertVideos` | `true` | Play Alert Videos switch |
+| `playbackRate` | `1` (options 0.5, 1, 2, 4, 8, 16) | Default Playback Rate |
+| `weekStartsOn` | `0` (Sunday; 1 = Monday) | First Weekday |
+
+`Default Playback Rate` is applied by `PlaybackPlayer` and its speed options
+include 8× and 16×. The Live and Review views do not yet use automatic live
+switching, alert videos or the calendar week start; those preferences are
+persisted for when they do. **Clear All Layouts** removes
+`*-draggable-layout` keys (and best-effort matching keys from the shared
+browser IndexedDB store); **Clear All Streaming Settings** removes
+`streaming-settings` the same way.
+
+### Read-only / API-limited views
+
+The remaining settings surfaces are read-only: they render what existing
+Aerie APIs return and state "Aerie backend does not support editing this
+yet". No view shows a save control for an unsupported mutation.
+
+| View | Data read | Not supported yet |
+|---|---|---|
+| Enrichments | `GET /api/config` (`semantic_search`, `classification.bird`, `face_recognition`, `lpr`, `genai`) | enrichment models and config writes; `PUT /api/config` is 501 |
+| Camera settings | `GET /api/config` (`cameras[...]` streams, detection, review, recording, snapshots, audio) | editing camera config |
+| Masks & zones | `GET /api/config` (`zones`, `motion.mask`, `objects.mask`) | polygon editor and saving masks/zones |
+| Motion tuner | `GET /api/config` (`cameras[...] .motion`) | tuning motion values from the UI |
+| Debug | `GET /api/version`, `/api/health`, `/api/labels`, `/api/config` | live tracked objects/object detection |
+| Users | `GET /api/users`, `GET /api/profile` | adding/removing users or changing passwords; one admin whose password is `api.token` |
+| Notifications | `GET /api/config` (`notifications`) | web push registration, test notifications, notification settings |
+| Plus | `GET /api/config` (`plus`, `model`, camera snapshots) | Plus service connection, API key validation or model selection |
+
+Read-only views load `GET /api/config` only while active, share the loaded
+configuration across them, and show an error with Try again if it fails.
+All other JSON writes still need `api.token` on the server (403 otherwise).
 
 ## Endpoints used
 
-| Page | Endpoint |
+| Area | Endpoint |
 |---|---|
-| Live | `GET /api/cameras` (polled every 10 s) |
-| Live | `GET /api/aerie/overview` (polled every 4 s) |
-| Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached) |
-| Live | `GET /api/cameras/<camera>/latest.jpg` (stills and snapshots) |
-| Live | websocket `/live/mse/api/ws?src=<camera>` (fragmented MP4, not JSON) |
-| Events | `GET /api/events?limit=100` |
-| Events | `DELETE /api/events/{id}` |
-| Events | `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/clip.mp4` |
-| Playback, Review, System | none |
+| Shell / StatusBar | `GET /api/aerie/overview` (2s serial, visible only), `GET /api/health` |
+| Auth | `POST /api/login` (JSON `{user, password}`), `GET /api/logout` → 303 `/login` |
+| Live | `GET /api/cameras` (10s), `GET /api/aerie/overview` (4s while cameras exist), websocket `/live/mse/api/ws?src=<camera>` |
+| Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached), `GET /api/cameras/<camera>/latest.jpg` (stills/snapshots) |
+| Events | `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/snapshot.jpg`, `GET /api/events/{id}/clip.mp4`; options from `/api/cameras`, `/api/labels`, `/api/config` |
+| Playback | `GET /api/cameras`, `GET /api/{camera}/recordings`, `GET /api/{camera}/recordings/summary`, `GET /api/recordings/summary`, `GET /api/{camera}/recordings/{at}/snapshot.jpg`, `GET /api/{camera}/recordings/{start}/{end}/clip.mp4`, `GET /api/events` |
+| Review | `GET /api/cameras`, `GET /api/labels`, `GET /api/recordings/summary`, `GET /api/review/activity/motion`, `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, event snapshot/clip |
+| System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
+| Mesh | `GET /api/aerie/overview` (2s) |
+| Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras`, `/cameras` |
+| Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
-All JSON requests go through `api()` in `api.ts`.
+All JSON requests go through `api()` in `api.ts` except the Settings client
+(`src/pages/settings/api.ts`), which keeps HTTP status codes in `ApiError`.
+
+System API limitations:
+
+- Processes, detectors, GPU/NPU usage, temperatures and embeddings are not
+  collected: `/api/stats` returns empty `{}` maps for `detectors`,
+  `cpu_usages`, `gpu_usages`, `npu_usages`, `processes`, `embeddings`,
+  `bandwidth_usages` and `service.temperatures`. Only per-camera `camera_fps`
+  and `process_fps` are populated, which feeds the aggregate and per-camera FPS
+  history. Per-camera CPU series and `/api/ffprobe` camera info are not shown
+  because the API cannot answer them.
+- `/api/logs/aerie` (and all `/api/logs/*`) returns the fixed placeholder line
+  "Aerie logs to its standard error; see docker logs." The node log panel shows
+  that and explains it; real log capture needs a backend change.
+- Without `nvr.config`, the extended routes (`/api/version`,
+  `/api/stats/history`, `/api/recordings/summary`, `/api/recordings/storage`,
+  `/api/logs/aerie`) are not registered and `/api/stats` serves Aerie's own
+  status shape. The page detects this and shows unified unavailable states
+  rather than treating the status shape as extended stats.
+- On non-Linux platforms `net_in`, `net_out`, `disk_read` and `disk_write` are
+  `-1` (unknown). Network falls back to Aerie camera rates in and upload rate
+  out, labelled "Aerie traffic (camera + upload rates)"; whole-machine disk I/O
+  remains "not measured on this platform".
+
+## Screenshots
+
+Full-page UI captures live in `docs/screenshots/` (`<screen>-*.png`,
+including `shell-*.png` and per-gap `shell-gap-SHELL-*.png`).
+They are captured with Playwright/Chromium against a local devlab instance
+(`cmd/aerie-devlab` + `bin/aerie` with the lab config) at 1440×900 desktop,
+1024×768, 768×1024 and 390×844 mobile, in light and dark themes. The status
+bar is fixed at the bottom, so it is visible in viewport captures; the shell
+does not use a `position: static` override for shell captures.

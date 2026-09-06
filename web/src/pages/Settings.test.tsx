@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Settings from "./Settings";
 import { makeDiscovery, makeRetention, makeSettings } from "./settings/testData";
@@ -14,12 +14,15 @@ function calls(fetchMock: ReturnType<typeof stubFetch>, url: string, method: str
 
 beforeEach(() => {
   stubAntdEnvironment();
+  window.history.replaceState(null, "", "/");
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("Settings page", () => {
@@ -101,6 +104,191 @@ describe("Settings page", () => {
     expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
   });
 
+  it("opens the tab from a deep link and keeps the URL hash in step", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/aerie/#/settings?tab=features");
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery") return jsonResponse(makeDiscovery());
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+
+    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Features/ })).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#/settings?tab=features");
+
+    await user.click(screen.getByRole("tab", { name: /Memory/ }));
+    expect(await screen.findByText("Memory for video")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings?tab=memory");
+    expect(screen.getByRole("tab", { name: /Memory/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("refreshes only system figures while the rate is zero and keeps typed drafts", async () => {
+    vi.useFakeTimers();
+    const base = makeSettings().system;
+    let settingsCalls = 0;
+    const fetchMock = stubFetch((url) => {
+      if (url === "/api/aerie/settings") {
+        settingsCalls += 1;
+        if (settingsCalls === 1) return jsonResponse(makeSettings({ system: { ...base, rate: 0 } }));
+        if (settingsCalls === 2) return jsonResponse(makeSettings({ system: { ...base, rate: 0 } }));
+        if (settingsCalls === 3) return jsonResponse({ message: "temporary failure" }, 500, "Internal Server Error");
+        return jsonResponse(makeSettings({ system: { ...base, rate: 2_000_000 } }));
+      }
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText("Where recordings are stored")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for camera data to estimate.")).toBeInTheDocument();
+    expect(settingsCalls).toBe(1);
+
+    const minSize = screen.getByLabelText("Smallest file to upload");
+    fireEvent.change(minSize, { target: { value: "16" } });
+    expect(minSize).toHaveValue("16");
+
+    // 4 s later the second read still has no rate: retry again, keeping the draft.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(settingsCalls).toBe(2);
+    expect(minSize).toHaveValue("16");
+    expect(screen.getByText("Waiting for camera data to estimate.")).toBeInTheDocument();
+
+    // A failing background read stays silent: no page error, draft intact, re-arms.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(settingsCalls).toBe(3);
+    expect(screen.queryByText("Settings could not be read")).not.toBeInTheDocument();
+    expect(minSize).toHaveValue("16");
+    expect(screen.getByText("Waiting for camera data to estimate.")).toBeInTheDocument();
+
+    // The next read brings a rate; the summary and effect update, the draft stays.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(settingsCalls).toBe(4);
+    expect(minSize).toHaveValue("16");
+    expect(screen.getByText(/2 cameras send 2\.00 MB a second/)).toBeInTheDocument();
+    expect(screen.getByText(/Video reaches storage about 17 seconds after it was recorded/)).toBeInTheDocument();
+    expect(screen.getByText(/video reaches storage later/)).toBeInTheDocument();
+    expect(screen.queryByText("Settings could not be read")).not.toBeInTheDocument();
+
+    // Once the rate is known no more background reads are scheduled.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12_000);
+    });
+    expect(settingsCalls).toBe(4);
+    expect(calls(fetchMock, "/api/aerie/retention", "GET").length).toBeGreaterThan(0);
+  });
+
+  it("shows the summary on Storage and Features but not on Cameras", async () => {
+    const user = userEvent.setup();
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery") return jsonResponse(makeDiscovery());
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+
+    expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
+    expect(screen.getAllByText("What these settings add up to")).toHaveLength(1);
+
+    const minSize = screen.getByLabelText("Smallest file to upload");
+    await user.clear(minSize);
+    await user.type(minSize, "16");
+    expect(await screen.findByText(/Video reaches storage about 17 seconds after it was recorded/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Memory/ }));
+    await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Memory for video")).toBeInTheDocument();
+    expect(screen.getByText("What these settings add up to")).toBeInTheDocument();
+    expect(screen.getByText(/Video reaches storage about 8 seconds after it was recorded/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Features/ }));
+    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(screen.getByText("What these settings add up to")).toBeInTheDocument();
+    expect(screen.getByText(/Video reaches storage about 8 seconds after it was recorded/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Cameras/ }));
+    expect(await screen.findByText("Find cameras")).toBeInTheDocument();
+    expect(screen.queryByText("What these settings add up to")).not.toBeInTheDocument();
+  });
+
+  it("keeps retention usable when the settings read fails", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch((url, init) => {
+      if (url === "/api/aerie/settings") return jsonResponse({ message: "settings are down" }, 500, "Internal Server Error");
+      if (url === "/api/aerie/retention" && (!init || init.method === "GET")) {
+        return jsonResponse(makeRetention({ enabled: false, days: 30 }));
+      }
+      if (url === "/api/aerie/retention/preview" && init?.method === "POST") {
+        return jsonResponse({ recordings: 0, bytes: 0, cameras: {} });
+      }
+      if (url === "/api/aerie/retention" && init?.method === "PUT") return jsonResponse({ success: true });
+      throw new Error(`unexpected request ${url} ${init?.method}`);
+    });
+    render(<Settings />);
+
+    expect(await screen.findByText("Settings could not be read")).toBeInTheDocument();
+    expect(screen.getByText("settings are down")).toBeInTheDocument();
+    expect(await screen.findByText("Settings are not available right now.")).toBeInTheDocument();
+    expect(await screen.findByText("How long video is kept")).toBeInTheDocument();
+    expect(screen.queryByText("Where recordings are stored")).not.toBeInTheDocument();
+
+    const days = await screen.findByLabelText("Keep video for");
+    await user.clear(days);
+    await user.type(days, "14");
+    const retentionCard = screen.getByText("How long video is kept").closest(".ant-card") as HTMLElement;
+    await user.click(within(retentionCard).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/retention", "PUT")).toEqual([
+        {
+          settings: { enabled: false, days: 14, quiet_days: 0, max_size: 0, min_free: 0, camera_days: {} },
+          confirmed: false,
+        },
+      ]),
+    );
+    expect(await screen.findByText("Saved. Nothing will be deleted.")).toBeInTheDocument();
+  });
+
+  it("asks before leaving a tab with unsaved changes", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/aerie/#/settings");
+    stubFetch((url) => {
+      if (url === "/api/aerie/settings") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Settings />);
+
+    const minSize = await screen.findByLabelText("Smallest file to upload");
+    await user.clear(minSize);
+    await user.type(minSize, "16");
+
+    await user.click(screen.getByRole("tab", { name: /Features/ }));
+    expect(await screen.findByText("You have unsaved changes.")).toBeInTheDocument();
+    expect(screen.queryByText("Work that can be switched off")).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Smallest file to upload")).toHaveValue("16");
+    expect(window.location.hash).toBe("#/settings");
+
+    await user.click(screen.getByRole("tab", { name: /Features/ }));
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings?tab=features");
+  });
+
   it("saves features and warns when motion is turned off", async () => {
     const user = userEvent.setup();
     const current = makeSettings();
@@ -129,6 +317,27 @@ describe("Settings page", () => {
     );
     expect(await screen.findByText("Saved. Cameras reconnect without motion analysis.")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Analyse video for motion" })).not.toBeChecked();
+  });
+
+  it("submits the features card through its form", async () => {
+    const fetchMock = stubFetch((url, init) => {
+      if (url === "/api/aerie/settings" && (!init || init.method === "GET")) return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/settings/extras" && init?.method === "PUT") return jsonResponse({ success: true });
+      throw new Error(`unexpected request ${init?.method ?? "GET"} ${url}`);
+    });
+    const user = userEvent.setup();
+    render(<Settings />);
+    await user.click(await screen.findByRole("tab", { name: /Features/ }));
+    const save = await screen.findByRole("button", { name: /Save$/ });
+    expect(save).toHaveAttribute("type", "submit");
+    const form = save.closest("form");
+    expect(form).not.toBeNull();
+    await act(async () => {
+      fireEvent.submit(form!);
+    });
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/settings/extras", "PUT")).toHaveLength(1));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
   });
 
   it("shows the API error when features cannot be saved", async () => {

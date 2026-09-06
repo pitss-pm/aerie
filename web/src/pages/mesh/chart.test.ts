@@ -36,17 +36,14 @@ describe("seriesPath", () => {
 });
 
 describe("chartWindow", () => {
-  it("uses the full five minutes until samples have accumulated", () => {
+  it("is always the fixed five minutes ending now", () => {
     expect(chartWindow([], T0)).toEqual({ t0: T0 - CHART_WINDOW_MS, t1: T0 });
     expect(chartWindow([{ at: T0, cpu: 1, in: 0, out: 0 }], T0)).toEqual({ t0: T0 - CHART_WINDOW_MS, t1: T0 });
-  });
-
-  it("stretches the early samples across the chart, capped at five minutes", () => {
     const fresh: Sample[] = [
       { at: T0 - 20_000, cpu: 1, in: 0, out: 0 },
       { at: T0, cpu: 2, in: 0, out: 0 },
     ];
-    expect(chartWindow(fresh, T0)).toEqual({ t0: T0 - 20_000, t1: T0 });
+    expect(chartWindow(fresh, T0)).toEqual({ t0: T0 - CHART_WINDOW_MS, t1: T0 });
     const old: Sample[] = [
       { at: T0 - 600_000, cpu: 1, in: 0, out: 0 },
       { at: T0, cpu: 2, in: 0, out: 0 },
@@ -54,13 +51,17 @@ describe("chartWindow", () => {
     expect(chartWindow(old, T0)).toEqual({ t0: T0 - CHART_WINDOW_MS, t1: T0 });
   });
 
-  it("places early samples across the full chart width", () => {
+  it("keeps early samples in the right-hand part of the chart", () => {
     const early: Sample[] = [
-      { at: T0, cpu: 0, in: 0, out: 0 },
-      { at: T0 + 20_000, cpu: 50, in: 0, out: 0 },
+      { at: T0 - 20_000, cpu: 0, in: 0, out: 0 },
+      { at: T0, cpu: 50, in: 0, out: 0 },
     ];
-    expect(chartWindow(early, T0 + 20_000)).toEqual({ t0: T0, t1: T0 + 20_000 });
-    expect(seriesPath(early, "cpu", T0, 100, T0 + 20_000)).toBe("M0.0 41.0L300.0 22.0");
+    const now = T0;
+    const w = chartWindow(early, now);
+    expect(w).toEqual({ t0: T0 - CHART_WINDOW_MS, t1: T0 });
+    expect(chartX(early[0].at, w.t0, w.t1)).toBeCloseTo(280, 1);
+    expect(chartX(early[1].at, w.t0, w.t1)).toBeCloseTo(300, 1);
+    expect(seriesPath(early, "cpu", w.t0, 100, w.t1)).toBe("M280.0 41.0L300.0 22.0");
   });
 });
 

@@ -25,11 +25,13 @@ const originalRevoke = URL.revokeObjectURL;
 
 beforeEach(() => {
   stubAntdEnvironment();
+  localStorage.clear();
   vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
 });
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   if (originalCreate) URL.createObjectURL = originalCreate;
@@ -112,6 +114,13 @@ describe("PlaybackPlayer", () => {
     expect(video.muted).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Mute" }));
     expect(video.muted).toBe(true);
+  });
+
+  it("starts at the stored default playback rate from UI settings", () => {
+    localStorage.setItem("playbackRate", "8");
+    const { video } = renderPlayer();
+    expect(video.playbackRate).toBe(8);
+    expect(screen.getByRole("radio", { name: "8×" })).toBeChecked();
   });
 
   it("skips back and forward ten seconds", () => {
