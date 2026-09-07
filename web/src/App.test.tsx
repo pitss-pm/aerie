@@ -228,7 +228,7 @@ describe("App shell", () => {
 
     await user.click(screen.getByRole("link", { name: "Go to Live" }));
     expect(await screen.findByText("No cameras in the pool.")).toBeInTheDocument();
-    expect(document.title).toBe("Aerie");
+    expect(document.title).toBe("Live - Aerie");
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     expect(within(nav).getByRole("link", { name: "Live" })).toHaveAttribute("aria-current", "page");
   });

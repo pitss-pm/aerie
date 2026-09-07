@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearAudioCache,
   downloadSnapshot,
+  elsewhereNode,
+  liveCameraHref,
   mergeCameras,
   parseStreamStatus,
+  playableHere,
+  prettyCameraName,
   snapshotFilename,
   snapshotUrl,
+  streamHasAudio,
+  supportsAudio,
+  tileState,
+  type LiveCamera,
   type OverviewCamera,
 } from "./live";
 import { jsonResponse, stubFetch } from "../test/helpers";
@@ -28,6 +37,7 @@ const overview: OverviewCamera = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  clearAudioCache();
 });
 
 describe("live helpers", () => {
@@ -36,6 +46,68 @@ describe("live helpers", () => {
     expect(merged[0].overview).toEqual(overview);
     expect(merged[1].overview).toBeUndefined();
     expect(mergeCameras([camera], undefined)[0].overview).toBeUndefined();
+  });
+
+  it("prettifies camera names for display", () => {
+    expect(prettyCameraName("front_yard")).toBe("Front Yard");
+    expect(prettyCameraName("cpplus_55")).toBe("Cpplus 55");
+    expect(prettyCameraName("cam0")).toBe("Cam0");
+    expect(prettyCameraName("front")).toBe("Front");
+    expect(prettyCameraName("side-yard")).toBe("Side Yard");
+    expect(prettyCameraName("")).toBe("");
+  });
+
+  it("classifies tiles as live, connecting, error, disabled, elsewhere or unassigned", () => {
+    const base: LiveCamera = { name: "front", running_here: true };
+    expect(tileState({ ...base, runtime: { state: "streaming", source: "rtsp", fps: 20, restarts: 0 } })).toBe("live");
+    expect(tileState({ ...base, runtime: { state: "starting", source: "rtsp", fps: 0, restarts: 0 } })).toBe("connecting");
+    expect(tileState({ ...base, runtime: { state: "error", source: "rtsp", fps: 0, restarts: 1 } })).toBe("error");
+    expect(tileState({ ...base, overview: { ...overview, on: false } })).toBe("disabled");
+    expect(tileState({ ...base, running_here: false, overview: { ...overview, active: "nvr-b" } })).toBe("elsewhere");
+    expect(tileState({ ...base, running_here: false, owner: "nvr-b" })).toBe("elsewhere");
+    expect(tileState({ ...base, running_here: false })).toBe("unassigned");
+    expect(playableHere({ ...base, runtime: { state: "error", source: "rtsp", fps: 0, restarts: 1 } })).toBe(true);
+    expect(playableHere({ ...base, overview: { ...overview, on: false } })).toBe(false);
+    expect(elsewhereNode({ ...base, running_here: false, overview: { ...overview, active: "nvr-b" }, owner: "nvr-a" })).toBe("nvr-b");
+    expect(elsewhereNode({ ...base, running_here: false, owner: "nvr-a" })).toBe("nvr-a");
+    expect(elsewhereNode({ ...base, running_here: false })).toBe("another node");
+  });
+
+  it("builds deep links to the expanded camera", () => {
+    expect(liveCameraHref("front_yard", "/aerie/")).toBe("/aerie/#/?camera=front_yard");
+    expect(liveCameraHref("front yard", "/")).toBe("/#/?camera=front%20yard");
+  });
+
+  it("detects audio only when stream metadata advertises it", async () => {
+    expect(streamHasAudio(null)).toBe(false);
+    expect(streamHasAudio({})).toBe(false);
+    expect(streamHasAudio({ producers: [{ medias: ["video, recvonly"] }], consumers: [] })).toBe(false);
+    expect(streamHasAudio({ producers: [{ medias: ["video, recvonly", "audio, recvonly"] }], consumers: [] })).toBe(true);
+  });
+
+  it("caches stream audio support and treats failures as no audio", async () => {
+    const fetchMock = stubFetch((url) => {
+      if (url.endsWith("/streams/here")) {
+        return jsonResponse({ producers: [{ medias: ["video, recvonly", "audio, recvonly"] }], consumers: [] });
+      }
+      if (url.endsWith("/streams/broken")) return jsonResponse({ message: "nope" }, 501, "Not Implemented");
+      return { status: 404, ok: false, json: async () => ({ message: "missing" }) } as unknown as Response;
+    });
+
+    await expect(supportsAudio("here")).resolves.toBe(true);
+    await expect(supportsAudio("here")).resolves.toBe(true);
+    await expect(supportsAudio("missing")).resolves.toBe(false);
+    await expect(supportsAudio("broken")).resolves.toBe(false);
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/streams/here"))).toHaveLength(1);
+  });
+
+  it("treats rejected or unparseable stream metadata as no audio", async () => {
+    stubFetch((url) => {
+      if (url.endsWith("/streams/throws")) throw new Error("offline");
+      return { status: 200, ok: true, json: async () => { throw new Error("not json"); } } as unknown as Response;
+    });
+    await expect(supportsAudio("throws")).resolves.toBe(false);
+    await expect(supportsAudio("badjson")).resolves.toBe(false);
   });
 
   it("builds snapshot URLs with an encoded camera name", () => {

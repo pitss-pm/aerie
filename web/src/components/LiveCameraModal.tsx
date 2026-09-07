@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Descriptions, Modal, Space, Tag, Tooltip } from "antd";
+import { Alert, Button, Descriptions, Modal, Space, Tag, Tooltip, Typography } from "antd";
 import {
+  BarChartOutlined,
   CameraOutlined,
   CaretRightOutlined,
   ExclamationCircleOutlined,
@@ -9,43 +10,111 @@ import {
   LoadingOutlined,
   MutedOutlined,
   PauseOutlined,
+  PictureOutlined,
   ReloadOutlined,
   SoundOutlined,
   ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
+import { Link } from "react-router-dom";
 import MsePlayer from "./MsePlayer";
+import LiveStreamStats from "./LiveStreamStats";
+import LiveZoomPan from "./LiveZoomPan";
 import { useFullscreen } from "../hooks/useFullscreen";
 import { count, rate as formatRate, size } from "../lib/format";
 import {
   downloadSnapshot,
+  elsewhereNode,
   parseStreamStatus,
+  playableHere,
+  prettyCameraName,
   streamBadge,
+  supportsAudio,
+  tileState,
   type LiveCamera,
-  type Notify,
   type StreamState,
+  type StreamStats,
 } from "../lib/live";
 
 type Props = {
   camera: LiveCamera;
   onClose: () => void;
-  onNotify: Notify;
 };
 
+type VideoWithPip = HTMLVideoElement & { requestPictureInPicture?: () => Promise<unknown> };
+
+function pipAvailable(): boolean {
+  if (typeof document === "undefined" || typeof HTMLVideoElement === "undefined") return false;
+  const doc = document as Document & { pictureInPictureEnabled?: boolean };
+  const proto = HTMLVideoElement.prototype as unknown as { requestPictureInPicture?: unknown };
+  return doc.pictureInPictureEnabled === true && typeof proto.requestPictureInPicture === "function";
+}
+
 // LiveCameraModal is the expanded view of one camera: a larger player with
-// its controls, fullscreen, snapshot and the camera's runtime details.
-export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props) {
+// its controls, fullscreen, PiP, zoom, snapshot, stream stats and the camera's
+// runtime details. The stream in the modal stays live even when the wall is
+// showing stills.
+export default function LiveCameraModal({ camera: c, onClose }: Props) {
+  const state = tileState(c);
+  const here = playableHere(c);
+  const pretty = prettyCameraName(c.name);
+  const ov = c.overview;
+  const runtimeState = c.runtime?.state;
+
   const [paused, setPaused] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [muted, setMuted] = useState(true);
   const [stream, setStream] = useState<StreamState>({ status: "connecting" });
   const [snapping, setSnapping] = useState(false);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const { fullscreen, toggle: toggleFullscreen } = useFullscreen(stageRef);
+  const [hasAudio, setHasAudio] = useState(false);
+  const [showStats, setShowStats] = useState(false);
+  const [stats, setStats] = useState<StreamStats>();
+  const [resolution, setResolution] = useState<{ width: number; height: number }>();
+  const [pipOk] = useState(pipAvailable);
+  const [inPip, setInPip] = useState(false);
 
-  const here = c.running_here;
-  const ov = c.overview;
-  const runtimeState = c.runtime?.state;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen, supportsFullScreen, error: fsError } = useFullscreen(stageRef);
+  const [toast, setToast] = useState<{ kind: string; text: string } | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  const notify = useCallback((kind: "success" | "error" | "info", text: string) => {
+    setToast({ kind, text });
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (fsError) notify("error", fsError);
+  }, [fsError, notify]);
+
+  useEffect(() => {
+    setResolution(undefined);
+    setStats(undefined);
+    setStream({ status: "connecting" });
+    setShowStats(false);
+  }, [c.name]);
+
+  useEffect(() => {
+    if (!here) {
+      setHasAudio(false);
+      return;
+    }
+    let alive = true;
+    void supportsAudio(c.name).then((supported) => {
+      if (alive) setHasAudio(supported);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [c.name, here]);
 
   const onState = useCallback((status: string, detail?: string) => {
     setStream({ status: parseStreamStatus(status), detail });
@@ -64,13 +133,66 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
     return () => window.removeEventListener("keydown", onKey);
   }, [here, toggleFullscreen]);
 
+  // Escape leaves fullscreen first; only a second Escape (not fullscreen any
+  // more) closes the dialog through the modal's own keyboard handler.
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      exitFullscreen();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [fullscreen, exitFullscreen]);
+
+  // Lock the screen orientation while fullscreen on devices that support it.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.screen) return;
+    const orientation = (window.screen as Screen & { orientation?: { lock?: (o: string) => Promise<void>; unlock?: () => void } }).orientation;
+    if (!orientation) return;
+    if (fullscreen) {
+      const el = videoRef.current;
+      const width = resolution?.width || (el && el.videoWidth) || window.innerWidth;
+      const height = resolution?.height || (el && el.videoHeight) || window.innerHeight;
+      const mode = width >= height ? "landscape" : "portrait";
+      try {
+        const pending = orientation.lock?.(mode);
+        if (pending && typeof pending.catch === "function") pending.catch(() => {});
+      } catch {
+        /* orientation lock is optional and often refused on desktop */
+      }
+    } else {
+      try {
+        orientation.unlock?.();
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [fullscreen, resolution]);
+
+  useEffect(() => {
+    const el = videoRef.current as VideoWithPip | null;
+    if (!el || !pipOk) return;
+    const onEnter = () => setInPip(true);
+    const onLeave = () => setInPip(false);
+    el.addEventListener("enterpictureinpicture", onEnter);
+    el.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      el.removeEventListener("enterpictureinpicture", onEnter);
+      el.removeEventListener("leavepictureinpicture", onLeave);
+    };
+  }, [pipOk, here]);
+
   const takeSnapshot = async () => {
+    if (snapping) return;
     setSnapping(true);
     try {
       const name = await downloadSnapshot(c.name);
-      onNotify("success", `Snapshot saved: ${name}`);
+      notify("success", `Snapshot saved: ${name}`);
     } catch (e) {
-      onNotify("error", (e as Error).message);
+      notify("error", (e as Error).message);
     } finally {
       setSnapping(false);
     }
@@ -79,6 +201,22 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
   const retry = () => {
     setPaused(false);
     setReloadKey((k) => k + 1);
+  };
+
+  const togglePip = async () => {
+    const el = videoRef.current as VideoWithPip | null;
+    const doc = document as Document & { pictureInPictureElement?: Element | null; exitPictureInPicture?: () => Promise<void> };
+    try {
+      if (doc.pictureInPictureElement) {
+        await doc.exitPictureInPicture?.();
+        setInPip(false);
+      } else if (el && typeof el.requestPictureInPicture === "function") {
+        await el.requestPictureInPicture();
+        setInPip(true);
+      }
+    } catch (e) {
+      notify("error", (e as Error)?.message || "Picture in picture is not available");
+    }
   };
 
   const failed = here && (stream.status === "error" || (runtimeState === "error" && stream.status !== "live"));
@@ -91,6 +229,25 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
   const pendingSegments = c.buffer?.pending_segments ?? c.buffer?.pending_count ?? ov?.pending_segments ?? 0;
   const badgeColor = badge === "error" ? "error" : badge === "live" ? "success" : badge === "paused" ? "default" : "processing";
   const videoMaxHeight = fullscreen ? "calc(100vh - 104px)" : "64vh";
+  const mutedValue = hasAudio ? muted : true;
+
+  const stateTag =
+    state === "disabled" ? (
+      <Tag>disabled</Tag>
+    ) : state === "unassigned" ? (
+      <Tag>unassigned</Tag>
+    ) : state === "elsewhere" ? (
+      <Tag>on {elsewhereNode(c)}</Tag>
+    ) : (
+      <Tag color="green">here</Tag>
+    );
+
+  const offLabel =
+    state === "disabled"
+      ? "Disabled in pool"
+      : state === "unassigned"
+        ? "Not assigned to a node"
+        : `Recorded by ${elsewhereNode(c)}`;
 
   return (
     <Modal
@@ -100,12 +257,13 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
       width="min(1100px, 96vw)"
       centered
       destroyOnHidden
+      keyboard={!fullscreen}
       className="live-expand-modal"
       title={
         <Space wrap size={8}>
-          <span>{c.name}</span>
-          {here ? <Tag color="green">here</Tag> : <Tag>on {c.owner || "another device"}</Tag>}
-          <Tag color={badgeColor}>{streamBadge[badge]}</Tag>
+          <span>{pretty}</span>
+          {stateTag}
+          {here && <Tag color={badgeColor}>{streamBadge[badge]}</Tag>}
           {ov?.motion && (
             <Tag color="orange" icon={<ThunderboltOutlined />}>
               motion
@@ -139,16 +297,22 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
         >
           {here ? (
             <>
-              <MsePlayer
-                camera={c.name}
-                paused={paused}
-                reloadKey={reloadKey}
-                muted={muted}
-                onState={onState}
-                style={{ maxHeight: videoMaxHeight, aspectRatio: "16 / 9", objectFit: "contain" }}
-              />
-              <div className={`cam-overlay cam-overlay-${badge}`}>
-                <span className={`dot ${badge === "live" ? "live" : badge}`} />
+              <LiveZoomPan resetKey={c.name} enabled={here}>
+                <MsePlayer
+                  camera={c.name}
+                  videoRef={videoRef}
+                  paused={paused}
+                  reloadKey={reloadKey}
+                  muted={mutedValue}
+                  label={`${pretty} live stream`}
+                  onState={onState}
+                  onResolution={setResolution}
+                  onStats={showStats ? setStats : undefined}
+                  style={{ maxHeight: videoMaxHeight, aspectRatio: "16 / 9", objectFit: "contain" }}
+                />
+              </LiveZoomPan>
+              <div className={`cam-overlay cam-overlay-${badge}`} aria-hidden="true">
+                <span className={`dot ${badge === "live" ? "live" : badge}`} aria-hidden="true" />
                 {streamBadge[badge]}
               </div>
               {badge === "paused" && (
@@ -174,11 +338,17 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
               )}
             </>
           ) : (
-            <div className="cam-off" style={{ aspectRatio: "16 / 9", maxHeight: videoMaxHeight, width: "100%" }}>
-              <VideoCameraOutlined style={{ fontSize: 44, opacity: 0.7 }} />
-              <strong>{c.name}</strong>
-              <span>Recorded by {c.owner || "another device"}</span>
+            <div className="cam-off live-expand-off" style={{ aspectRatio: "16 / 9", maxHeight: videoMaxHeight, width: "100%" }}>
+              <VideoCameraOutlined style={{ fontSize: 44, opacity: 0.7 }} aria-hidden="true" />
+              <strong>{pretty}</strong>
+              <span>{offLabel}</span>
+              {state === "elsewhere" && (
+                <span className="live-off-note">Snapshots are only available on the node that records this camera.</span>
+              )}
             </div>
+          )}
+          {here && showStats && (
+            <LiveStreamStats stats={stats} variant="full" className="live-expand-stats" />
           )}
         </div>
 
@@ -195,30 +365,64 @@ export default function LiveCameraModal({ camera: c, onClose, onNotify }: Props)
               <Button icon={<ReloadOutlined />} aria-label="Reload stream" onClick={retry}>
                 Reload stream
               </Button>
-              <Tooltip title="Streams play muted by default">
+              {hasAudio && (
+                <Tooltip title={muted ? "Unmute audio" : "Mute audio"}>
+                  <Button
+                    icon={muted ? <MutedOutlined /> : <SoundOutlined />}
+                    aria-label={muted ? "Unmute audio" : "Mute audio"}
+                    onClick={() => setMuted((m) => !m)}
+                  >
+                    {muted ? "Unmute" : "Mute"}
+                  </Button>
+                </Tooltip>
+              )}
+              <Button icon={<CameraOutlined />} loading={snapping} aria-label="Snapshot" onClick={() => void takeSnapshot()}>
+                Snapshot
+              </Button>
+              <Button
+                icon={<BarChartOutlined />}
+                aria-label={showStats ? "Hide stream stats" : "Show stream stats"}
+                aria-pressed={showStats}
+                onClick={() => setShowStats((v) => !v)}
+              >
+                {showStats ? "Hide stats" : "Show stats"}
+              </Button>
+              {pipOk && (
                 <Button
-                  icon={muted ? <MutedOutlined /> : <SoundOutlined />}
-                  aria-label={muted ? "Muted" : "Sound on"}
-                  onClick={() => setMuted((m) => !m)}
+                  icon={<PictureOutlined />}
+                  aria-label={inPip ? "Exit picture in picture" : "Picture in picture"}
+                  onClick={() => void togglePip()}
                 >
-                  {muted ? "Muted" : "Sound on"}
+                  {inPip ? "Exit PiP" : "PiP"}
                 </Button>
-              </Tooltip>
+              )}
+              {supportsFullScreen && (
+                <Button
+                  icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                  aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  onClick={toggleFullscreen}
+                >
+                  {fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                </Button>
+              )}
             </>
           )}
-          <Button icon={<CameraOutlined />} loading={snapping} aria-label="Snapshot" onClick={() => void takeSnapshot()}>
-            Snapshot
-          </Button>
-          {here && (
-            <Button
-              icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-              aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-              onClick={toggleFullscreen}
-            >
-              {fullscreen ? "Exit fullscreen" : "Fullscreen"}
-            </Button>
-          )}
+          <Link
+            to={`/events?cameras=${encodeURIComponent(c.name)}`}
+            className="live-link-button"
+            aria-label={`Events for ${pretty}`}
+          >
+            <ThunderboltOutlined /> Events
+          </Link>
         </Space>
+
+        {!here && <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>{offLabel}.</Typography.Paragraph>}
+
+        {toast && (
+          <div className={`live-stage-toast live-stage-toast-${toast.kind}`} role="status" aria-live="polite">
+            {toast.text}
+          </div>
+        )}
       </div>
 
       {!failed && c.runtime?.last_error && (

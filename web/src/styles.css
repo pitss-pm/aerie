@@ -196,6 +196,9 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
   .camera-card, .camera-card:hover { transition: none; transform: none; }
 }
 
+/* Text that only assistive technology reads. */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
 /* A camera tile: the picture with a live badge over it. */
 .cam-body { position: relative; }
 .cam-overlay { position: absolute; z-index: 2; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: #000000a6; color: #fff; font-size: 11px; font-weight: 600; letter-spacing: .8px; backdrop-filter: blur(4px); }
@@ -207,9 +210,12 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 .cam-overlay-error { background: #7f1d1dc9; }
 .cam-overlay-paused { background: #334155d9; }
 @keyframes beat { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 #22c55e88; } 50% { opacity: .6; box-shadow: 0 0 0 5px transparent; } }
-.cam-off { aspect-ratio: 16/9; display: grid; place-items: center; gap: 6px; background: linear-gradient(160deg, #0e1726, #0b1220); color: #7c8aa5; }
+.cam-off { aspect-ratio: 16/9; display: grid; place-items: center; align-content: center; gap: 6px; padding: 12px; text-align: center; background: linear-gradient(160deg, #0e1726, #0b1220); color: #7c8aa5; }
 .cam-off strong { color: #cbd5e1; }
 .cam-off-wrap { position: relative; }
+:root[data-theme="light"] .cam-off { background: linear-gradient(160deg, #f1f5f9, #e2e8f0); color: #52627a; border: 1px solid #e2e8f0; }
+:root[data-theme="light"] .cam-off strong { color: #0f172a; }
+.live-off-note { max-width: 36ch; font-size: 12px; line-height: 1.4; opacity: .85; }
 
 /* Live page: toolbar, camera tile overlays and the expanded camera view. */
 .live-shell { min-height: 100%; }
@@ -222,24 +228,66 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 .live-state-dot.wait { background: #f59e0b; animation: beat 1.4s ease-in-out infinite; }
 .live-state-dot.bad { background: #ef4444; }
 .live-state-dot.off { background: #64748b; }
+.live-empty-link { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 4px 16px; border-radius: 8px; background: #14b8a6; color: #fff; font-weight: 500; text-decoration: none; }
+.live-empty-link:hover { background: #0d9488; color: #fff; }
+.live-empty-link:focus-visible { outline: 2px solid #14b8a6; outline-offset: 2px; }
 
-.cam-media { position: relative; cursor: zoom-in; }
-.cam-actions { position: absolute; z-index: 3; right: 8px; top: 8px; display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: #0f172acc; backdrop-filter: blur(6px); opacity: .9; transition: opacity .15s ease; }
+.live-card-media { position: relative; }
+.live-context-target { position: relative; }
+.live-menu-name { font-weight: 600; }
+
+.cam-media { position: relative; cursor: zoom-in; background: #000; overflow: hidden; }
+.cam-media:focus-visible, .cam-off:focus-visible { outline: 3px solid #38bdf8; outline-offset: -3px; }
+.aspect-video { aspect-ratio: 16 / 9; }
+.aspect-wide { aspect-ratio: 2.4 / 1; }
+.aspect-tall { aspect-ratio: 3 / 4; }
+.cam-media video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-still { width: 100%; height: 100%; background: #000; }
+.cam-still img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.cam-still-empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #94a3b8; font-size: 12px; background: #020617; }
+.cam-still-empty .anticon { font-size: 22px; }
+
+.cam-actions { position: absolute; z-index: 4; right: 8px; top: 8px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; max-width: calc(100% - 16px); padding: 2px; border-radius: 10px; background: #0f172acc; backdrop-filter: blur(6px); opacity: .9; transition: opacity .15s ease; }
 .cam-actions:hover, .cam-actions:focus-within { opacity: 1; }
 .cam-actions .ant-btn { color: #fff !important; width: 28px; height: 28px; min-width: 28px; }
 .cam-actions .ant-btn:hover { background: #ffffff26 !important; }
-@media (hover: hover) { .cam-actions { opacity: .62; } .cam-media:hover .cam-actions { opacity: 1; } }
-.cam-center { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: #e2e8f0; background: #020617b8; font-size: 13px; pointer-events: none; backdrop-filter: blur(2px); }
+.cam-actions-off { z-index: 3; }
+@media (hover: hover) { .cam-actions { opacity: .62; } .cam-media:hover .cam-actions, .cam-off-wrap:hover .cam-actions, .cam-actions:focus-within { opacity: 1; } }
+.cam-center { position: absolute; z-index: 2; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; color: #e2e8f0; background: #020617b8; font-size: 13px; pointer-events: none; backdrop-filter: blur(2px); }
 .cam-center .ant-btn { pointer-events: auto; }
 .cam-center .anticon { font-size: 20px; }
 .cam-center.cam-error { background: #1f0a0ac9; color: #fecaca; }
 .cam-center.cam-connecting { background: #02061766; }
-.cam-bottom { position: absolute; z-index: 2; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; pointer-events: none; }
+.cam-bottom { position: absolute; z-index: 3; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; pointer-events: none; }
 .cam-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: #0f172ab8; color: #e2e8f0; font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; backdrop-filter: blur(4px); }
 .cam-chip.cam-motion { background: #c2410ccc; color: #fff; animation: beat 1.2s ease-in-out infinite; }
 .cam-chip.cam-chip-action { pointer-events: auto; padding: 0 2px; }
 .cam-chip-action .ant-btn { color: #e2e8f0 !important; width: 22px; height: 20px; min-width: 22px; }
 .cam-chip-action .ant-btn:hover { background: #ffffff26 !important; }
+
+/* Stream stats overlays. */
+.live-stream-stats { z-index: 5; border-radius: 8px; background: #0f172ae6; color: #e2e8f0; font-size: 11px; line-height: 1.5; box-shadow: 0 4px 14px #0006; backdrop-filter: blur(6px); }
+.live-stream-stats-compact { position: absolute; left: 8px; bottom: 34px; padding: 4px 8px; display: grid; gap: 1px; pointer-events: none; }
+.live-stats-row { display: flex; gap: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-stats-row span + span { color: #cbd5e1; }
+.live-stream-stats-full { padding: 10px 12px; }
+.live-stats-title { font-weight: 600; margin-bottom: 6px; letter-spacing: .2px; }
+.live-stats-grid { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; }
+.live-stats-item { display: flex; justify-content: space-between; gap: 8px; }
+.live-stats-item dt { color: #94a3b8; }
+.live-stats-item dd { margin: 0; font-variant-numeric: tabular-nums; }
+.live-expand-stats { position: absolute; left: 12px; bottom: 12px; max-width: min(360px, calc(100% - 120px)); }
+
+/* Expanded view: zoom/pan wrapper. */
+.live-zoom-viewport { position: relative; overflow: hidden; width: 100%; touch-action: none; }
+.live-zoom-viewport.dragging { cursor: grabbing; }
+.live-zoom-stage { transform-origin: center center; transition: transform .08s linear; will-change: transform; }
+.live-zoom-viewport.dragging .live-zoom-stage { transition: none; }
+.live-zoom-controls { position: absolute; right: 8px; bottom: 8px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 8px; background: #0f172acc; color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; backdrop-filter: blur(4px); }
+.live-zoom-controls .ant-btn { color: #fff !important; }
+.live-zoom-controls .ant-btn[disabled] { color: #ffffff66 !important; }
+.live-link-button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 4px 14px; border-radius: 8px; border: 1px solid #94a3b855; color: inherit; text-decoration: none; font-size: 14px; }
+.live-link-button:hover { border-color: #14b8a6; color: inherit; text-decoration: none; }
 
 .live-expand-player video { display: block; width: 100%; }
 .live-expand-stage:fullscreen { width: 100vw; height: 100vh; padding: 16px; box-sizing: border-box; background: #000; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
@@ -247,9 +295,25 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 @media (max-width: 575px) {
   .live-toolbar-controls { width: 100%; }
   .live-toolbar-controls .ant-input-affix-wrapper { flex: 1 1 140px; width: auto !important; }
+  .ant-col-xs-12 .cam-actions { right: 4px; top: 4px; gap: 0; padding: 1px; }
+  .ant-col-xs-12 .cam-actions .ant-btn { width: 22px; height: 22px; min-width: 22px; }
+  .ant-col-xs-12 .cam-overlay { left: 4px; top: 4px; padding: 1px 5px; font-size: 10px; }
+  .ant-col-xs-12 .cam-bottom { left: 4px; right: 4px; bottom: 4px; gap: 2px; }
+  .ant-col-xs-12 .cam-chip { font-size: 10px; padding: 0 4px; }
+  .ant-col-xs-12 .cam-bottom .cam-chip:nth-child(3) { display: none; }
+  .ant-col-xs-12 .live-stream-stats-compact { display: none; }
+  .ant-col-xs-12 .cam-off { padding: 4px 4px 20px; gap: 1px; }
+  .ant-col-xs-12 .cam-off > .anticon { display: none; }
+  .ant-col-xs-12 .cam-off strong { font-size: 12px; line-height: 1.25; }
+  .ant-col-xs-12 .cam-off span { font-size: 10px; line-height: 1.2; }
+  .ant-col-xs-12 .cam-off-wrap .cam-bottom { left: 4px; right: 4px; bottom: 4px; gap: 2px; }
+  .ant-col-xs-12 .cam-off-wrap .cam-chip { font-size: 9px; line-height: 14px; padding: 0 3px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cam-overlay .dot.live, .cam-overlay .dot.connecting, .cam-overlay .dot.reconnecting,
   .live-state-dot.wait, .cam-chip.cam-motion { animation: none; }
+  .live-zoom-stage { transition: none; }
 }
+.live-stage-toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 2000; padding: 8px 14px; border-radius: 8px; background: #0f172ae6; color: #fff; font-size: 14px; box-shadow: 0 6px 20px #0007; border: 1px solid #ffffff26; backdrop-filter: blur(6px); }
+.live-stage-toast-error { background: #7f1d1de6; }

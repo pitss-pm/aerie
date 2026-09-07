@@ -152,14 +152,24 @@ static routes stay available:
 
 ## Pages
 
-- **Live** polls `GET /api/cameras` every 10s (and `/api/aerie/overview` every
-  4s while there are cameras) and lays cameras out in cards with search,
-  density and status filters. A camera running on this node gets an
+- **Live** polls `GET /api/cameras` every 10 s and `GET /api/aerie/overview`
+  every 4 s (both pause in hidden tabs) and lays the cameras out in cards.
+  With auto-live on (persisted `aerie-live-auto`, default on) an idle camera
+  shows a cache-busted `latest.jpg` still and only opens its stream while
+  `overview.motion` is true plus a 15 s grace; tiles off screen or in hidden
+  tabs also fall back to stills. A camera that is `running_here` gets an
   `MsePlayer`: the server sends fragmented MP4 over
   `/live/mse/api/ws?src=<camera>` and the browser plays it with Media Source
-  Extensions; cameras running elsewhere show their owner. The empty pool
-  shows "No cameras in the pool." with an "Add cameras in Settings" link
-  (owned by the Live page).
+  Extensions (codecs negotiated with `isTypeSupported`, `ManagedMediaSource`
+  preferred). Audio controls appear only when
+  `GET /api/go2rtc/streams/<camera>` advertises an audio track; Aerie's
+  streams are video only. Cameras that are disabled, elsewhere or unassigned
+  show honest placeholders, and only cameras recording on this node can take
+  a snapshot. Clicking a tile opens `#/?camera=<name>` (deep-linkable, with
+  document title and Back/Forward), right-click or `⋯` opens the context menu
+  (stream stats, reload, snapshot, expand), and the expanded dialog adds
+  fullscreen/fullscreen lock, PiP, zoom/pan and a link to the camera's Events.
+  The empty pool links to the SPA Settings cameras tab.
 - **Events** shows `GET /api/events` in a table (desktop) or cards (phone)
   with time, thumbnail, camera, label, score and state, filters, sorting,
   paging, a detail drawer (snapshot/clip downloads, delete) and polling while
@@ -331,6 +341,7 @@ All other JSON writes still need `api.token` on the server (403 otherwise).
 | Shell / StatusBar | `GET /api/aerie/overview` (2s serial, visible only), `GET /api/health` |
 | Auth | `POST /api/login` (JSON `{user, password}`), `GET /api/logout` → 303 `/login` |
 | Live | `GET /api/cameras` (10s), `GET /api/aerie/overview` (4s while cameras exist), websocket `/live/mse/api/ws?src=<camera>` |
+| Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached), `GET /api/cameras/<camera>/latest.jpg` (stills/snapshots) |
 | Events | `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/snapshot.jpg`, `GET /api/events/{id}/clip.mp4`; options from `/api/cameras`, `/api/labels`, `/api/config` |
 | Playback | `GET /api/cameras`, `GET /api/{camera}/recordings`, `GET /api/{camera}/recordings/summary`, `GET /api/recordings/summary`, `GET /api/{camera}/recordings/{at}/snapshot.jpg`, `GET /api/{camera}/recordings/{start}/{end}/clip.mp4`, `GET /api/events` |
 | Review | `GET /api/cameras`, `GET /api/labels`, `GET /api/recordings/summary`, `GET /api/review/activity/motion`, `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, event snapshot/clip |

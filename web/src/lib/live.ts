@@ -35,6 +35,52 @@ export function mergeCameras(cameras: Camera[], overview?: OverviewCamera[]): Li
   return cameras.map((c) => ({ ...c, overview: byName.get(c.name) }));
 }
 
+// prettyCameraName turns API names like cpplus_55 or front_yard into display
+// names: "Cpplus 55", "Front Yard". API paths, websocket sources and snapshot
+// filenames keep the raw name.
+export function prettyCameraName(name: string): string {
+  const words = name.split(/[\s_-]+/).filter(Boolean);
+  if (words.length === 0) return name;
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+export type TileState = "live" | "connecting" | "error" | "disabled" | "elsewhere" | "unassigned";
+
+// tileState says what kind of tile a camera needs. A camera turned off in the
+// pool is disabled even if its status still mentions a node; a camera that
+// runs here can be live, connecting or in error; one that runs elsewhere is
+// assigned to a node, and anything else is unassigned.
+export function tileState(c: LiveCamera): TileState {
+  if (c.overview?.on === false) return "disabled";
+  if (c.running_here) {
+    const state = c.runtime?.state;
+    if (state === "error") return "error";
+    if (state === "streaming") return "live";
+    return "connecting";
+  }
+  if (c.overview?.active || c.overview?.owner || c.owner) return "elsewhere";
+  return "unassigned";
+}
+
+// playableHere is true for tiles that can show a live stream on this node.
+export function playableHere(c: LiveCamera): boolean {
+  const s = tileState(c);
+  return s === "live" || s === "connecting" || s === "error";
+}
+
+// elsewhereNode is the node that records a camera which is not on this one.
+export function elsewhereNode(c: LiveCamera): string {
+  return c.overview?.active || c.overview?.owner || c.owner || "another node";
+}
+
+// liveCameraHref is the address of the expanded view of a camera.
+export function liveCameraHref(camera: string, base?: string): string {
+  const where =
+    base ??
+    (typeof location === "undefined" ? "/" : `${location.pathname}${location.search}`);
+  return `${where}#/?camera=${encodeURIComponent(camera)}`;
+}
+
 export type StreamStatus = "connecting" | "live" | "reconnecting" | "paused" | "error";
 export type StreamState = { status: StreamStatus; detail?: string };
 
@@ -54,6 +100,60 @@ export function parseStreamStatus(state: string): StreamStatus {
 }
 
 export type Notify = (kind: "success" | "error" | "info", text: string) => void;
+
+// StreamStats is what the stream-stats overlay shows: bytes per second from
+// the websocket and frame counts from the video element's playback quality.
+export type StreamStats = {
+  streamType: string;
+  bandwidth: number;
+  totalBytes: number;
+  totalFrames: number;
+  droppedFrames: number;
+  decodedFrames: number;
+  droppedFrameRate: number;
+  latency: number;
+  width: number;
+  height: number;
+};
+
+// supportsAudio answers whether the camera's stream advertises an audio
+// track. Aerie's MSE streams are video only; the answer is cached per camera
+// and any error (404, 501, a non-JSON reply) means no audio.
+export type Go2rtcStream = {
+  producers?: Array<{ medias?: string[] }>;
+  consumers?: Array<{ medias?: string[] }>;
+};
+
+export function streamHasAudio(stream: unknown): boolean {
+  if (!stream || typeof stream !== "object") return false;
+  const s = stream as Go2rtcStream;
+  const groups = [...(Array.isArray(s.producers) ? s.producers : []), ...(Array.isArray(s.consumers) ? s.consumers : [])];
+  return groups.some((g) => Array.isArray(g?.medias) && g.medias.some((m) => typeof m === "string" && /(^|,)\s*audio\b/i.test(m)));
+}
+
+const audioCache = new Map<string, Promise<boolean>>();
+
+export function supportsAudio(camera: string): Promise<boolean> {
+  const cached = audioCache.get(camera);
+  if (cached) return cached;
+  const answer = (async () => {
+    try {
+      const res = await fetch(`/api/go2rtc/streams/${encodeURIComponent(camera)}`);
+      if (!res || !res.ok) return false;
+      const body = await res.json().catch(() => null);
+      return streamHasAudio(body);
+    } catch {
+      return false;
+    }
+  })();
+  audioCache.set(camera, answer);
+  return answer;
+}
+
+// clearAudioCache forgets cached stream metadata (used by tests).
+export function clearAudioCache() {
+  audioCache.clear();
+}
 
 // snapshotUrl is the newest JPEG this node has for a camera.
 export function snapshotUrl(camera: string) {
