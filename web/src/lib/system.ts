@@ -123,9 +123,64 @@ export function stateColor(state?: string): "success" | "error" | "warning" | "d
   }
 }
 
-// ownerText says where a camera records: here, on its assigned owner after the
-// word "on", or on whichever node reports it active.
-export function ownerText(camera: CameraStatus, overview?: { owner?: string; active?: string }): string {
+export type CameraState = "off" | "moving" | "recording" | "offline" | "unknown";
+
+// recordingNode says where a camera actually records: here, on the node that
+// reports it active, or else on its assigned owner. An assignment to another
+// node is only the fallback when no node is active.
+export function recordingNode(camera: CameraStatus, overview?: { owner?: string; active?: string }): string {
   if (camera.running_here) return "here";
-  return camera.owner || overview?.active || "another device";
+  return overview?.active || camera.owner || overview?.owner || "another device";
+}
+
+// ownerText is kept as the name older callers know for recordingNode.
+export function ownerText(camera: CameraStatus, overview?: { owner?: string; active?: string }): string {
+  return recordingNode(camera, overview);
+}
+
+// cameraState follows the static mesh page: a disabled camera is off, a camera
+// active elsewhere while assigned to another node is moving, a camera with an
+// active recorder is recording, and a camera expected to run but with no active
+// recorder is offline.
+export function cameraState(
+  camera: CameraStatus,
+  overview?: { owner?: string; active?: string; on?: boolean },
+): CameraState {
+  if (overview?.on === false) return "off";
+  if (camera.running_here) return "recording";
+  if (!overview) return "unknown";
+  if (!overview.active) return "offline";
+  const assigned = camera.owner || overview.owner;
+  if (assigned && assigned !== overview.active) return "moving";
+  return "recording";
+}
+
+// cameraHistoryFps pulls one camera's camera and motion FPS out of the server
+// stats history, leaving null for samples where the camera is not reported.
+export function cameraHistoryFps(
+  history:
+    | { cameras?: Record<string, { camera_fps?: number; process_fps?: number }> }[]
+    | null
+    | undefined,
+  camera: string,
+): { camera: (number | null)[]; motion: (number | null)[] } {
+  const fps: (number | null)[] = [];
+  const motion: (number | null)[] = [];
+  for (const entry of history ?? []) {
+    const c = entry?.cameras?.[camera];
+    fps.push(c && known(c.camera_fps) ? c.camera_fps : null);
+    motion.push(c && known(c.process_fps) ? c.process_fps : null);
+  }
+  return { camera: fps, motion };
+}
+
+// historyTimes turns the server stats history samples into timestamps in
+// milliseconds from service.last_updated (seconds), when reported.
+export function historyTimes(
+  history: { service?: { last_updated?: number } }[] | null | undefined,
+): (number | undefined)[] {
+  return (history ?? []).map((entry) => {
+    const t = entry?.service?.last_updated;
+    return known(t) && t! > 0 ? t! * 1000 : undefined;
+  });
 }

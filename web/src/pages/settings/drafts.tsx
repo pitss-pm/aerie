@@ -1,0 +1,98 @@
+// Shared drafts for the fields that drive "What these settings add up to":
+// file size and recording length/hot window. Lifting them to the Settings
+// page keeps the summary live on Storage, Memory and Features and keeps what
+// was typed when switching tabs. Rendered on its own (unit tests), each hook
+// falls back to local state.
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import { MB } from "./format";
+import type { SettingsData } from "./types";
+
+export type FilesDraft = { minSize: number | null; maxWait: number | null };
+export type RecDraft = { segment: number | null; hot: number | null };
+
+export const filesDraftFrom = (settings: SettingsData): FilesDraft => ({
+  minSize: settings.files.min_size ? Math.round(settings.files.min_size / MB) : null,
+  maxWait: Math.round(settings.files.max_wait),
+});
+
+export const recDraftFrom = (settings: SettingsData): RecDraft => ({
+  segment: Math.round(settings.recording.segment),
+  hot: Math.round(settings.recording.hot_window),
+});
+
+type Drafts = {
+  files: FilesDraft;
+  setFiles: Dispatch<SetStateAction<FilesDraft>>;
+  rec: RecDraft;
+  setRec: Dispatch<SetStateAction<RecDraft>>;
+};
+
+const DraftsContext = createContext<Drafts | null>(null);
+
+// SettingsDraftsProvider shares one set of drafts across the Settings page.
+// Nested providers (a tab component rendered on its own in a unit test) reuse
+// the surrounding drafts instead of creating a second copy.
+export function SettingsDraftsProvider({
+  settings,
+  children,
+}: {
+  settings?: SettingsData;
+  children: ReactNode;
+}) {
+  const parent = useContext(DraftsContext);
+  if (parent) return <>{children}</>;
+  return <LocalDraftsProvider settings={settings}>{children}</LocalDraftsProvider>;
+}
+
+function LocalDraftsProvider({
+  settings,
+  children,
+}: {
+  settings?: SettingsData;
+  children: ReactNode;
+}) {
+  const [files, setFiles] = useState<FilesDraft>(() =>
+    settings ? filesDraftFrom(settings) : { minSize: null, maxWait: null },
+  );
+  const [rec, setRec] = useState<RecDraft>(() =>
+    settings ? recDraftFrom(settings) : { segment: null, hot: null },
+  );
+
+  // A full reload gives fresh settings objects and resets the drafts; a
+  // system-only refresh keeps these references, so typed values survive.
+  useEffect(() => {
+    if (settings) setFiles(filesDraftFrom(settings));
+  }, [settings?.files]);
+  useEffect(() => {
+    if (settings) setRec(recDraftFrom(settings));
+  }, [settings?.recording]);
+
+  return <DraftsContext.Provider value={{ files, setFiles, rec, setRec }}>{children}</DraftsContext.Provider>;
+}
+
+export function useFilesDraft(settings: SettingsData): [FilesDraft, Dispatch<SetStateAction<FilesDraft>>] {
+  const ctx = useContext(DraftsContext);
+  const [local, setLocal] = useState<FilesDraft>(() => filesDraftFrom(settings));
+  useEffect(() => {
+    if (!ctx) setLocal(filesDraftFrom(settings));
+  }, [ctx, settings.files]);
+  return ctx ? [ctx.files, ctx.setFiles] : [local, setLocal];
+}
+
+export function useRecDraft(settings: SettingsData): [RecDraft, Dispatch<SetStateAction<RecDraft>>] {
+  const ctx = useContext(DraftsContext);
+  const [local, setLocal] = useState<RecDraft>(() => recDraftFrom(settings));
+  useEffect(() => {
+    if (!ctx) setLocal(recDraftFrom(settings));
+  }, [ctx, settings.recording]);
+  return ctx ? [ctx.rec, ctx.setRec] : [local, setLocal];
+}

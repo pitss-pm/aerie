@@ -1,11 +1,12 @@
 // StoragePanel shows where recordings go, the quota and disk headroom, the
-// retention range, recording days and each camera's share of the archive.
-import { Alert, Card, Col, Empty, Progress, Row, Space, Table, Tag, Typography, theme } from "antd";
+// retention range, recording days and each camera's share of the quota.
+import { Alert, Card, Col, Empty, Progress, Row, Space, Table, Tag, Tooltip, Typography, theme } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { count, rate, size } from "../../lib/format";
 import { formatWhen, known, percent, storageOldest } from "../../lib/system";
 import type { ArchiveUse, SystemStatus } from "../../hooks/useSystemStatus";
 import type { Overview, OverviewCamera } from "../../hooks/useSystemOverview";
+import { STATS_API_OFF } from "../../hooks/useSystemDetails";
 import type { SystemDetails, NvrCameraStorage } from "../../hooks/useSystemDetails";
 import type { Fact } from "./parts";
 import { Facts, SectionHead } from "./parts";
@@ -21,6 +22,7 @@ type StorageRow = {
   camera?: OverviewCamera;
   archive?: ArchiveUse;
   storage?: NvrCameraStorage;
+  aggregate?: { bytes: number; share: number; hint: string };
 };
 
 export default function StoragePanel({ status, overview, details }: Props) {
@@ -54,6 +56,9 @@ export default function StoragePanel({ status, overview, details }: Props) {
   const totalArchive =
     arc.bytes ||
     Object.values(archiveCameras).reduce((n, a) => n + a.bytes, 0);
+  const shareBasis = quotaTotal > 0 ? quotaTotal : totalArchive;
+  const otherBytes = quotaTotal > 0 ? Math.max(quotaUsed - totalArchive, 0) : 0;
+  const unusedBytes = quotaTotal > 0 ? Math.max(quotaTotal - quotaUsed, 0) : 0;
   const byName = new Map((overview?.cameras ?? []).map((c) => [c.name, c]));
   const names = Array.from(new Set([...status.cameras.map((c) => c.name), ...Object.keys(archiveCameras)])).sort();
   const rows: StorageRow[] = names.map((name) => ({
@@ -62,6 +67,37 @@ export default function StoragePanel({ status, overview, details }: Props) {
     archive: archiveCameras[name],
     storage: details.storageByCamera?.[name],
   }));
+  const quotaRows: StorageRow[] =
+    quotaTotal > 0
+      ? [
+          {
+            name: "Other",
+            aggregate: {
+              bytes: otherBytes,
+              share: percent(otherBytes, quotaTotal),
+              hint: "Storage quota used outside Aerie's recordings.",
+            },
+          },
+          {
+            name: "Unused",
+            aggregate: {
+              bytes: unusedBytes,
+              share: percent(unusedBytes, quotaTotal),
+              hint: "Storage quota still unused.",
+            },
+          },
+        ]
+      : [];
+
+  const sharePercent = (row: StorageRow): number | null => {
+    if (row.aggregate) return row.aggregate.share;
+    if (shareBasis <= 0) return null;
+    if (row.archive) return percent(row.archive.bytes, shareBasis);
+    if (row.storage && Number.isFinite(row.storage.usage_percent)) {
+      return Math.min(100, Math.max(0, row.storage.usage_percent));
+    }
+    return null;
+  };
 
   const retentionFacts: Fact[] = [
     { label: "Oldest recording", value: oldest ? formatWhen(oldest) : "–" },
@@ -82,25 +118,39 @@ export default function StoragePanel({ status, overview, details }: Props) {
     {
       title: "Camera",
       key: "camera",
-      render: (_, row) => <Typography.Text strong>{row.name}</Typography.Text>,
+      render: (_, row) =>
+        row.aggregate ? (
+          <Space size={4}>
+            <Typography.Text strong>{row.name}</Typography.Text>
+            <Tooltip title={row.aggregate.hint}>
+              <Typography.Text type="secondary" aria-label={`About ${row.name}`} style={{ cursor: "help" }}>
+                ⓘ
+              </Typography.Text>
+            </Tooltip>
+          </Space>
+        ) : (
+          <Typography.Text strong>{row.name}</Typography.Text>
+        ),
     },
     {
       title: "Recordings",
       key: "recordings",
-      render: (_, row) => row.archive?.recordings ?? 0,
+      render: (_, row) => (row.aggregate ? "—" : row.archive?.recordings ?? 0),
     },
     {
       title: "Stored",
       key: "stored",
-      render: (_, row) => (row.archive ? size(row.archive.bytes) : "–"),
+      render: (_, row) =>
+        row.aggregate ? size(row.aggregate.bytes) : row.archive ? size(row.archive.bytes) : "–",
     },
     {
       title: "Share",
       key: "share",
       width: 180,
       render: (_, row) => {
-        if (!row.archive || totalArchive <= 0) return <Typography.Text type="secondary">–</Typography.Text>;
-        const p = percent(row.archive.bytes, totalArchive);
+        const p = sharePercent(row);
+        if (p === null) return <Typography.Text type="secondary">–</Typography.Text>;
+        const label = quotaTotal > 0 ? "share of quota" : "share of the archive";
         return (
           <Space size={8} style={{ width: "100%" }}>
             <Progress
@@ -108,7 +158,7 @@ export default function StoragePanel({ status, overview, details }: Props) {
               size="small"
               showInfo={false}
               style={{ width: 90, margin: 0 }}
-              aria-label={`${row.name} share of the archive`}
+              aria-label={`${row.name} ${label}`}
             />
             <Typography.Text style={{ fontSize: 12 }}>{p.toFixed(1)}%</Typography.Text>
           </Space>
@@ -118,18 +168,22 @@ export default function StoragePanel({ status, overview, details }: Props) {
     {
       title: "Oldest",
       key: "oldest",
-      render: (_, row) => (row.archive?.oldest ? formatWhen(row.archive.oldest) : "–"),
+      render: (_, row) => (row.aggregate ? "—" : row.archive?.oldest ? formatWhen(row.archive.oldest) : "–"),
     },
     {
       title: "Avg bandwidth",
       key: "bandwidth",
       render: (_, row) =>
-        row.storage && Number.isFinite(row.storage.bandwidth) ? `${row.storage.bandwidth.toFixed(1)} MB/h` : "–",
+        row.aggregate
+          ? "—"
+          : row.storage && Number.isFinite(row.storage.bandwidth)
+            ? `${row.storage.bandwidth.toFixed(1)} MB/h`
+            : "–",
     },
     {
       title: "Live stream",
       key: "rate",
-      render: (_, row) => (row.camera && known(row.camera.rate) ? rate(row.camera.rate) : "–"),
+      render: (_, row) => (row.aggregate ? "—" : row.camera && known(row.camera.rate) ? rate(row.camera.rate) : "–"),
     },
   ];
 
@@ -242,7 +296,11 @@ export default function StoragePanel({ status, overview, details }: Props) {
               <Typography.Text type="secondary" className="sys-label" style={{ display: "block", marginBottom: 6 }}>
                 Days with recordings
               </Typography.Text>
-              {details.recordingDaysError ? (
+              {details.statsApiAvailable === false ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {STATS_API_OFF}
+                </Typography.Text>
+              ) : details.recordingDaysError ? (
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   Recording days unavailable: {details.recordingDaysError}
                 </Typography.Text>
@@ -286,10 +344,10 @@ export default function StoragePanel({ status, overview, details }: Props) {
         }
       >
         <Table<StorageRow>
-          rowKey="name"
+          rowKey={(row) => (row.aggregate ? `__${row.name}` : row.name)}
           size="small"
           columns={columns}
-          dataSource={rows}
+          dataSource={[...rows, ...quotaRows]}
           pagination={false}
           scroll={{ x: 880 }}
           locale={{ emptyText: <Empty description="No data" /> }}
