@@ -32,7 +32,7 @@ React app is always at `/aerie/`.
 | `src/pages/Live.tsx` | The camera wall, live MSE video for cameras on this node, filters, density, snapshot/expand controls. |
 | `src/pages/Events.tsx` | Event table/cards with filters, sorting, paging, detail drawer and delete. |
 | `src/pages/Playback.tsx` | Day timeline with recordings, motion and events, and the player. |
-| `src/pages/Review.tsx` | Motion/event day timeline, range selection, event cards and detail drawer. |
+| `src/pages/Review.tsx` | Review: rolling Last 24 Hours or a chosen day, filters, timeline, event cards, Motion mode, detail drawer, share/deep links, multi-select and bulk delete. Components live in `src/components/review/`, polling in `src/hooks/useReviewDay.ts`, pure helpers in `src/lib/review.ts`. |
 | `src/pages/System.tsx` | Node status, health, overview metrics/charts, cameras, mesh, storage and logs. |
 | `src/pages/mesh/Mesh.tsx` | Mesh overview: summary, wire map, node cards, links/cameras/queues/uploads tables. |
 | `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings). |
@@ -176,9 +176,28 @@ static routes stay available:
   live updates are on.
 - **Playback** shows a day timeline with recordings, motion and events, day
   navigation and a player with clip/snapshot controls.
-- **Review** shows the motion/event day timeline (hover tooltip, drag range
-  selection, marker jump, keyboard slider), filters, event cards and a detail
-  drawer.
+- **Review** opens on a rolling **Last 24 Hours** window (a day can be picked
+  from the calendar, with a reset back to the rolling window). It loads all
+  events up to the node's 500 event limit, polls events and motion every 30 s
+  while visible, and shows **New Items To Review** when new event ids arrive.
+  Filters (cameras, labels, zones, search, camera groups) come from
+  `/api/config`, `/api/cameras`, `/api/labels` and observed events; zones match
+  either entered or current zones client-side. The shared timeline shows motion
+  bins and event spans with zoom, minimap, selection and a draggable handlebar.
+  Cards show a loading thumbnail, clip affordance, 500 ms hover preview (a
+  right swipe on touch) and multi-select for bulk delete; Export and Mark
+  reviewed are disabled with an honest note because the node answers 501 for
+  those endpoints. **Motion** mode shows per-camera preview tiles from
+  `/api/preview` ("No Preview Found" when no recording covers the segment),
+  playback controls (play/pause, 4–16× speed, next/previous motion, seek,
+  motion-only) and opens Playback URLs. The event drawer probes the clip
+  endpoint instead of trusting `has_clip`, and offers downloads, Open in
+  playback, Copy link and Prev/Next (also with arrow keys, Esc closes and
+  focus returns to the card). Filtering, range, mode and the open event live in
+  the `#/review?...` hash for sharing and refresh. Settings from `/api/config`
+  (`ui.timezone`, `ui.time_format`, camera zones and groups) drive day bounds,
+  clock format and options. Alerts/Detections severity counts, reviewed state
+  and exports remain API-limited (see `docs/FEATURES.md`).
 - **System** shows the node's own status from `/api/health` and
   `/api/aerie/stats` plus the node overview from
   `/api/aerie/overview`: identity/health/version/uptime tags, a Live switch
@@ -344,7 +363,9 @@ All other JSON writes still need `api.token` on the server (403 otherwise).
 | Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached), `GET /api/cameras/<camera>/latest.jpg` (stills/snapshots) |
 | Events | `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/snapshot.jpg`, `GET /api/events/{id}/clip.mp4`; options from `/api/cameras`, `/api/labels`, `/api/config` |
 | Playback | `GET /api/cameras`, `GET /api/{camera}/recordings`, `GET /api/{camera}/recordings/summary`, `GET /api/recordings/summary`, `GET /api/{camera}/recordings/{at}/snapshot.jpg`, `GET /api/{camera}/recordings/{start}/{end}/clip.mp4`, `GET /api/events` |
-| Review | `GET /api/cameras`, `GET /api/labels`, `GET /api/recordings/summary`, `GET /api/review/activity/motion`, `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, event snapshot/clip |
+| Review | `GET /api/events?limit=500&after=&before=` (cameras/labels filters), `GET /api/events/{id}`, `DELETE /api/events/{id}` |
+| Review | `GET /api/review/activity/motion?scale=300` and `scale=15`, `GET /api/recordings/summary?timezone=`, `GET /api/config`, `GET /api/cameras`, `GET /api/labels` |
+| Review | `GET /api/preview/{camera}/start/{start}/end/{end}`, `GET /api/events/{id}/clip.mp4`, `snapshot.jpg`, `thumbnail.jpg` |
 | System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Mesh | `GET /api/aerie/overview` (2s) |
 | Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras`, `/cameras` |

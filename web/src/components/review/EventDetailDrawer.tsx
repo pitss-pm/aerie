@@ -1,8 +1,10 @@
 // EventDetailDrawer shows one event: its snapshot, clip, metadata, download
-// links, previous/next navigation and delete confirmation, with clear failure
-// states when a picture or clip is missing or cannot be loaded.
+// links, open-in-playback and copy-link actions, previous/next navigation and
+// delete confirmation, with clear loading, failure and missing-picture states.
+// The clip is always offered and probed by the video element itself, because
+// the node serves clips even when the event's has_clip flag is false.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Alert,
@@ -16,27 +18,43 @@ import {
   Image,
   Popconfirm,
   Row,
+  Skeleton,
   Space,
   Tag,
   Typography,
   theme,
 } from "antd";
-import { DeleteOutlined, DownloadOutlined, LeftOutlined, RightOutlined } from "@ant-design/icons";
+import {
+  CopyOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  LeftOutlined,
+  PlayCircleOutlined,
+  RightOutlined,
+} from "@ant-design/icons";
 import type { Event } from "../../types";
-import { clock } from "../../lib/format";
-import { formatDuration, percent } from "../../lib/review";
+import { formatDuration, formatTimestamp, percent } from "../../lib/review";
+import type { TimeConfig } from "../../lib/review";
 
 type Props = {
+  open: boolean;
   event?: Event;
+  loading?: boolean;
+  loadError?: string;
+  onRetry?: () => void;
   prev?: Event;
   next?: Event;
   position?: { index: number; total: number };
   onClose: () => void;
+  onAfterClose?: () => void;
   onNavigate: (event: Event) => void;
   onDelete: () => void | Promise<void>;
   deleting?: boolean;
-  error?: string;
+  actionError?: string;
   onDismissError?: () => void;
+  timeConfig: TimeConfig;
+  shareUrl: string;
+  playbackUrl?: string;
 };
 
 function DownloadAction({ href, filename, label, icon }: { href?: string; filename?: string; label: string; icon: ReactNode }) {
@@ -67,7 +85,7 @@ function Snapshot({ event }: { event: Event }) {
   }
   return (
     <Image
-      src={`/api/events/${event.id}/snapshot.jpg`}
+      src={`/api/events/${encodeURIComponent(event.id)}/snapshot.jpg`}
       alt={`Snapshot of ${event.label} on ${event.camera}`}
       onError={() => setFailed(true)}
       style={{ width: "100%", height: MEDIA_HEIGHT, objectFit: "contain", borderRadius: token.borderRadiusLG }}
@@ -76,13 +94,12 @@ function Snapshot({ event }: { event: Event }) {
 }
 
 // Clip plays the event's recording and offers a retry when it cannot load.
+// It never trusts has_clip: the video element probes the clip endpoint and an
+// error (404/501) shows the honest unavailable state.
 function Clip({ event }: { event: Event }) {
   const { token } = theme.useToken();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  if (!event.has_clip) {
-    return <Alert type="info" showIcon title="No clip was kept for this event." />;
-  }
   return (
     <>
       {failed && (
@@ -111,8 +128,8 @@ function Clip({ event }: { event: Event }) {
         playsInline
         preload="metadata"
         aria-label={`Clip of ${event.label} on ${event.camera}`}
-        src={`/api/events/${event.id}/clip.mp4`}
-        poster={event.has_snapshot ? `/api/events/${event.id}/snapshot.jpg` : undefined}
+        src={`/api/events/${encodeURIComponent(event.id)}/clip.mp4`}
+        poster={event.has_snapshot ? `/api/events/${encodeURIComponent(event.id)}/snapshot.jpg` : undefined}
         onError={() => setFailed(true)}
         style={{
           width: "100%",
@@ -127,27 +144,118 @@ function Clip({ event }: { event: Event }) {
   );
 }
 
+// CopyLinkButton copies the deep link to this event and reports success or
+// failure next to the button instead of pretending it worked.
+function CopyLinkButton({ url }: { url: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
+  useEffect(() => {
+    setStatus("idle");
+  }, [url]);
+
+  const fallbackCopy = (): boolean => {
+    try {
+      const area = document.createElement("textarea");
+      area.value = url;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = typeof document.execCommand === "function" && document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const copy = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setStatus("copied");
+        return;
+      }
+    } catch {
+      /* fall through to the static copy path */
+    }
+    setStatus(fallbackCopy() ? "copied" : "error");
+  };
+
+  return (
+    <>
+      <Button icon={<CopyOutlined />} onClick={() => void copy()} aria-label="Copy link">
+        Copy link
+      </Button>
+      {status === "copied" && (
+        <Typography.Text type="success" role="status" style={{ fontSize: 12 }}>
+          Link copied
+        </Typography.Text>
+      )}
+      {status === "error" && (
+        <Typography.Text type="danger" role="status" style={{ fontSize: 12 }}>
+          Could not copy the link
+        </Typography.Text>
+      )}
+    </>
+  );
+}
+
 export default function EventDetailDrawer({
+  open,
   event,
+  loading,
+  loadError,
+  onRetry,
   prev,
   next,
   position,
   onClose,
+  onAfterClose,
   onNavigate,
   onDelete,
   deleting,
-  error,
+  actionError,
   onDismissError,
+  timeConfig,
+  shareUrl,
+  playbackUrl,
 }: Props) {
   const screens = Grid.useBreakpoint();
   const otherZones = event ? event.zones.filter((z) => !event.entered_zones.includes(z)) : [];
+
+  // Left and right arrows step through the list while the drawer is open,
+  // unless the user is typing or working the video controls.
+  useEffect(() => {
+    if (!open || !event) return;
+    const onKey = (ev: KeyboardEvent) => {
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "VIDEO"].includes(t.tagName))) return;
+      if (ev.key === "ArrowLeft" && prev) {
+        ev.preventDefault();
+        onNavigate(prev);
+      } else if (ev.key === "ArrowRight" && next) {
+        ev.preventDefault();
+        onNavigate(next);
+      } else if (ev.key === "Escape") {
+        // An open confirmation popover handles its own Escape first.
+        if (document.querySelector(".ant-popconfirm, .ant-popover:not(.ant-popover-hidden)")) return;
+        ev.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, event, prev, next, onNavigate]);
 
   const items: { key: string; label: string; children: ReactNode }[] = event
     ? [
         {
           key: "time",
           label: "Time",
-          children: clock(event.start_time) + (event.end_time ? " – " + clock(event.end_time) : " – ongoing"),
+          children:
+            formatTimestamp(event.start_time, timeConfig) +
+            (event.end_time ? " – " + formatTimestamp(event.end_time, timeConfig) : " – ongoing"),
         },
         {
           key: "duration",
@@ -186,11 +294,14 @@ export default function EventDetailDrawer({
 
   return (
     <Drawer
-      open={!!event}
+      open={open}
       size={screens.md ? 720 : "100%"}
       onClose={onClose}
+      afterOpenChange={(visible) => {
+        if (!visible) onAfterClose?.();
+      }}
       title={
-        event && (
+        event ? (
           <Space wrap size={4}>
             <span>{event.camera}</span>
             <Tag style={{ marginInlineEnd: 0 }}>{event.sub_label ? `${event.label} · ${event.sub_label}` : event.label}</Tag>
@@ -207,6 +318,8 @@ export default function EventDetailDrawer({
               </Tag>
             )}
           </Space>
+        ) : (
+          "Event"
         )
       }
       extra={
@@ -235,28 +348,59 @@ export default function EventDetailDrawer({
         )
       }
     >
+      {loading && !event && (
+        <div role="status" aria-label="Loading event">
+          <Skeleton active paragraph={{ rows: 7 }} />
+        </div>
+      )}
+      {!loading && loadError && !event && (
+        <Alert
+          type="error"
+          showIcon
+          title="The event cannot be read"
+          description={loadError}
+          action={
+            <Space size={4}>
+              {onRetry && (
+                <Button size="small" onClick={onRetry}>
+                  Try again
+                </Button>
+              )}
+              <Button size="small" aria-label="Close event details" onClick={onClose}>
+                Close
+              </Button>
+            </Space>
+          }
+        />
+      )}
       {event && (
         <Flex vertical gap={16}>
-          {error && (
+          {actionError && (
             <Alert
               type="error"
               showIcon
               title="The event could not be deleted"
-              description={error}
+              description={actionError}
               closable
               onClose={onDismissError}
             />
           )}
           <Flex justify="space-between" align="center" wrap gap={8}>
             <Space size={8} wrap>
+              {playbackUrl && (
+                <Button href={playbackUrl} icon={<PlayCircleOutlined />} aria-label="Open in playback">
+                  Open in playback
+                </Button>
+              )}
+              <CopyLinkButton url={shareUrl} />
               <DownloadAction
-                href={event.has_snapshot ? `/api/events/${event.id}/snapshot.jpg` : undefined}
+                href={event.has_snapshot ? `/api/events/${encodeURIComponent(event.id)}/snapshot.jpg` : undefined}
                 filename={`${event.camera}-${event.id}-snapshot.jpg`}
                 label="Download snapshot"
                 icon={<DownloadOutlined />}
               />
               <DownloadAction
-                href={event.has_clip ? `/api/events/${event.id}/clip.mp4` : undefined}
+                href={`/api/events/${encodeURIComponent(event.id)}/clip.mp4`}
                 filename={`${event.camera}-${event.id}-clip.mp4`}
                 label="Download clip"
                 icon={<DownloadOutlined />}
