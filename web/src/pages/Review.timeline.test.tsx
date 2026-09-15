@@ -72,8 +72,17 @@ const bins = [
   { start_time: at(5, 40), motion: 90, camera: "cam1" },
 ];
 
+const CONFIG = { ui: { time_format: "24hour" }, cameras: {}, camera_groups: {}, zones: {} };
+const today = dayjs().format("YYYY-MM-DD");
+
+function renderDay() {
+  window.history.replaceState(null, "", "/#/review?range=day&day=" + today);
+  return render(<Review />);
+}
+
 function stubReviewApi() {
   return stubFetch((url, init) => {
+    if (url === "/api/config") return jsonResponse(CONFIG);
     if (url === "/api/cameras") return jsonResponse(cameras);
     if (url === "/api/labels") return jsonResponse(["person", "car", "motion"]);
     if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
@@ -107,6 +116,7 @@ const cardIds = () =>
 beforeEach(() => {
   stubAntdEnvironment();
   localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 afterEach(() => {
@@ -118,7 +128,7 @@ afterEach(() => {
 describe("Review shared timeline", () => {
   it("shows event spans across their duration, a minimap and zoom controls", async () => {
     stubReviewApi();
-    render(<Review />);
+    renderDay();
     await screen.findByRole("button", { name: /person on cam0/ }, { timeout: 5000 });
 
     const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
@@ -162,7 +172,7 @@ describe("Review shared timeline", () => {
 
   it("jumps to an event card when its timeline span is clicked", async () => {
     stubReviewApi();
-    render(<Review />);
+    renderDay();
     await screen.findByRole("button", { name: /person on cam0/ }, { timeout: 5000 });
 
     fireEvent.click(screen.getByRole("button", { name: "Event car at 05:40:00" }));
@@ -174,7 +184,7 @@ describe("Review shared timeline", () => {
 
   it("drags the handlebar to seek to a new bin and filters the cards", async () => {
     stubReviewApi();
-    render(<Review />);
+    renderDay();
     await screen.findByRole("button", { name: /person on cam0/ }, { timeout: 5000 });
     const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
     mockRect(track);
@@ -199,7 +209,7 @@ describe("Review shared timeline", () => {
 
   it("seeks to a bin by clicking the minimap", async () => {
     stubReviewApi();
-    render(<Review />);
+    renderDay();
     await screen.findByRole("button", { name: /person on cam0/ }, { timeout: 5000 });
     const minimap = screen.getByRole("slider", { name: "Timeline overview" });
     mockRect(minimap, WIDTH, 34);

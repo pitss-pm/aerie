@@ -18,6 +18,7 @@ type Props = {
   onSelectionChange: (selection: TimeSelection | undefined) => void;
   activeEventId?: string;
   onJumpToEvent: (event: Event) => void;
+  compact?: boolean;
 };
 
 export default function ReviewTimeline({
@@ -29,10 +30,11 @@ export default function ReviewTimeline({
   onSelectionChange,
   activeEventId,
   onJumpToEvent,
+  compact = false,
 }: Props) {
   const [cursor, setCursor] = useState<number | null>(null);
 
-  // A new day starts with no playhead.
+  // A new range starts with no playhead.
   useEffect(() => {
     setCursor(null);
   }, [from, before]);
@@ -70,6 +72,7 @@ export default function ReviewTimeline({
       selection={range}
       cursor={cursor}
       variant="review"
+      compact={compact}
       ariaLabel="Motion and events timeline. Drag or use arrow keys to select a time range; Enter jumps to a nearby event."
       activeEventId={activeEventId}
       onCursorChange={setCursor}

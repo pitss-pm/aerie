@@ -21,12 +21,23 @@ function LinkChips({ links }: { links?: Record<string, MeshLink> | null }) {
     <div className="sys-chips">
       {entries.map(([id, l]) => {
         const parts: string[] = [];
-        if (known(l.rtt) && l.rtt > 0) parts.push(`${l.rtt.toFixed(1)} ms`);
+        const rttText = known(l.rtt) ? `${l.rtt.toFixed(1)} ms` : "measuring";
+        parts.push(rttText);
         if (known(l.loss) && l.loss > 0) parts.push(`${Math.round(l.loss * 100)}% loss`);
         if (known(l.hops) && l.hops >= 0) parts.push(`${l.hops} ${l.hops === 1 ? "hop" : "hops"}`);
+        const weak = (known(l.loss) && l.loss > 0.1) || (known(l.rtt) && l.rtt > 250);
+        const lossPct = known(l.loss) ? `${Math.round(l.loss * 100)}%` : "unknown";
+        const title = weak
+          ? `Weak link to ${id}: ${lossPct} loss, ${rttText} round trip time`
+          : `Link to ${id}: round trip time, heartbeat loss and hops`;
         return (
-          <Tooltip key={id} title={`Link to ${id}: round trip time, heartbeat loss and hops`}>
-            <Tag style={{ marginInlineEnd: 0 }}>
+          <Tooltip key={id} title={title}>
+            <Tag
+              color={weak ? "warning" : undefined}
+              aria-label={weak ? `Weak link to ${id}: ${lossPct} loss, ${rttText}` : undefined}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {weak ? "⚠ " : ""}
               {id}
               {parts.length > 0 ? ` · ${parts.join(" · ")}` : ""}
             </Tag>
@@ -146,7 +157,7 @@ function MemberDetail({ row }: { row: Row }) {
           <Typography.Text type="secondary">No recent uploads reported.</Typography.Text>
         ) : (
           <Space direction="vertical" size={6} style={{ width: "100%" }}>
-            {log.slice(0, 6).map((e, i) => (
+            {log.map((e, i) => (
               <div key={`${e.key}-${i}`} style={{ fontSize: 12 }}>
                 <Space size={6} wrap>
                   <Tag color={e.ok ? "success" : "error"}>{e.ok ? "ok" : "failed"}</Tag>

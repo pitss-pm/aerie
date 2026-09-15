@@ -32,6 +32,132 @@
   font-weight: 500;
 }
 
+/* View navigation: Aerie's own tabs plus the client and read-only views.
+   Wraps to as many lines as it needs so every view stays reachable. */
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 16px;
+  padding: 5px 7px;
+  background: var(--s-soft);
+  border: 1px solid var(--s-line);
+  border-radius: 12px;
+}
+.settings-nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--s-help);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.settings-nav-tab:hover {
+  background: color-mix(in srgb, var(--s-line) 65%, transparent);
+  color: inherit;
+}
+.settings-nav-tab:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 1px;
+}
+.settings-nav-tab.is-active {
+  background: #14b8a6;
+  color: #fff;
+}
+:root[data-theme="dark"] .settings-nav-tab.is-active {
+  background: #0d9488;
+}
+.settings-nav-tab .anticon {
+  font-size: 15px;
+}
+.settings-nav-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 3px;
+  background: var(--s-line);
+}
+
+.settings-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--s-soft);
+  border: 1px solid var(--s-line);
+  border-radius: 10px;
+}
+.settings-scope-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.settings-scope-hint {
+  font-size: 12.5px;
+}
+
+.settings-subsection {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--s-line);
+}
+.settings-subsection-title {
+  margin: 0 0 4px !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+}
+.settings-subsection-heading {
+  margin: 22px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--s-line);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.settings-readonly-note {
+  margin: 12px 0 0;
+  color: var(--s-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.settings-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings-mask-list {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--s-help);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+.settings-zone-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.settings-zone-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
 .settings-hero {
   display: flex;
   flex-wrap: wrap;
@@ -298,6 +424,14 @@
   .setting-unit-label {
     min-width: 0;
   }
+  .settings-nav {
+    padding: 4px;
+    gap: 3px 4px;
+  }
+  .settings-nav-tab {
+    padding: 6px 9px;
+    font-size: 13px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -313,5 +447,12 @@
   }
   .settings-page .ant-tabs-tab + .ant-tabs-tab {
     margin-left: 8px !important;
+  }
+  .settings-nav-tab .anticon {
+    display: none;
+  }
+  .settings-nav-tab {
+    padding: 6px 8px;
+    font-size: 12.5px;
   }
 }

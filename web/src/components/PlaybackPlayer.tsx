@@ -24,6 +24,7 @@ import {
 import { useHlsPlayer } from "../hooks/useHlsPlayer";
 import { usePlaybackFullscreen } from "../hooks/usePlaybackFullscreen";
 import { usePlaybackShortcuts } from "../hooks/usePlaybackShortcuts";
+import { readDefaultPlaybackRate } from "../lib/uiPreferences";
 import {
   clipFilename,
   clipUrl,
@@ -32,6 +33,7 @@ import {
   formatPlaybackTime,
   loadPlaybackMuted,
   loadPlaybackRate,
+  PLAYBACK_RATE_KEY,
   nextRecording as nextRecordingAfter,
   playbackRates,
   playlistDuration,
@@ -71,6 +73,17 @@ type Props = {
 };
 
 const SKIP_SECONDS = 10;
+
+// A rate saved by this player wins; otherwise the browser default from the
+// Settings UI preferences applies.
+function initialPlaybackRate(): number {
+  try {
+    if (localStorage.getItem(PLAYBACK_RATE_KEY) !== null) return loadPlaybackRate();
+  } catch {
+    // storage unavailable
+  }
+  return readDefaultPlaybackRate();
+}
 const SMALL_SKIP_SECONDS = 1;
 
 export default function PlaybackPlayer({
@@ -94,7 +107,7 @@ export default function PlaybackPlayer({
   const [ended, setEnded] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [rate, setRate] = useState(() => loadPlaybackRate());
+  const [rate, setRate] = useState(initialPlaybackRate);
   const [muted, setMuted] = useState(() => loadPlaybackMuted());
   const [snapshot, setSnapshot] = useState<{ loading: boolean; saved?: boolean; error?: string }>({ loading: false });
   const [download, setDownload] = useState<{ loading: boolean; error?: string }>({ loading: false });
