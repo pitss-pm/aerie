@@ -1,74 +1,89 @@
-// Review shows a day of activity: day navigation and filters, a 24 hour
-// timeline of motion bins and event markers with hover, drag selection and
-// keyboard control, and the events of the day grouped by hour as cards or a
-// compact list. Each event opens a drawer with its snapshot, clip, downloads,
-// previous/next navigation and a delete button.
+// Review shows activity over a rolling Last 24 Hours window (the default,
+// matching the reference) or a chosen day: a timeline of motion bins and event
+// spans with zoom, selection and keyboard control, the events grouped by hour
+// as cards or a compact list, filters driven by config and observed data,
+// multi-select bulk actions, a Motion review mode with per-camera previews,
+// and a detail drawer with clip playback, downloads, playback/share links,
+// previous/next navigation and delete. The range, filters, search, mode and
+// open event live in the address bar so refresh and shared links restore them.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { CSSProperties, KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Col,
   DatePicker,
+  Drawer,
   Empty,
   Flex,
   Grid,
   Input,
+  Popconfirm,
   Row,
   Segmented,
   Select,
   Skeleton,
   Space,
   Tag,
-  theme,
   Tooltip,
   Typography,
+  theme,
 } from "antd";
 import {
   AppstoreOutlined,
   ClockCircleOutlined,
   CloseOutlined,
+  DeleteOutlined,
   FilterOutlined,
   LeftOutlined,
   ReloadOutlined,
   RightOutlined,
   SearchOutlined,
+  SyncOutlined,
   UnorderedListOutlined,
-  VideoCameraOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { api } from "../api";
 import type { Camera, Event } from "../types";
-import { clock, count } from "../lib/format";
+import { count } from "../lib/format";
 import { usePolling } from "../hooks/usePolling";
-import { useReviewDay } from "../hooks/useReviewDay";
+import { REVIEW_EVENT_LIMIT, REVIEW_REFRESH_MS, useReviewDay } from "../hooks/useReviewDay";
 import {
   countActiveFilters,
+  dayBounds,
   filterEvents,
-  formatDuration,
+  formatDayTitle,
   groupEventsByHour,
   hourMinute,
+  hourRangeEnd,
   overlapsSelection,
-  percent,
-  clockTime,
+  parseReviewConfig,
+  playbackHash,
+  playbackHashForEvent,
+  reviewStateFromHash,
+  reviewStateToHash,
 } from "../lib/review";
-import type { ReviewFilters, TimeSelection } from "../lib/review";
+import type { ReviewFilters, ReviewPageMode, ReviewUrlState, TimeSelection } from "../lib/review";
 import ReviewTimeline from "../components/review/ReviewTimeline";
+import ReviewEventCard from "../components/review/ReviewEventCard";
 import EventDetailDrawer from "../components/review/EventDetailDrawer";
+import MotionReview from "../components/review/MotionReview";
+import { useReviewConfig } from "../components/review/useReviewConfig";
 import "../components/review/review.css";
 
 const DAY = "YYYY-MM-DD";
 const VIEW_KEY = "aerie-review-view";
 
 function mergeSorted(prev: string[], add: string[]): string[] {
-  const next = [...new Set([...prev, ...add])].sort();
+  const next = [...new Set([...prev, ...add])].sort((a, b) => a.localeCompare(b));
   return next.length === prev.length && next.every((v, i) => v === prev[i]) ? prev : next;
 }
 
 function uniqueSorted(values: string[]): string[] {
-  return [...new Set(values)].sort();
+  return [...new Set(values)].filter(Boolean).sort((a, b) => a.localeCompare(b));
 }
 
 function loadView(): "cards" | "list" {
@@ -79,173 +94,64 @@ function loadView(): "cards" | "list" {
   }
 }
 
-// EventThumb is the small picture of an event, with a camera icon when the
-// node kept none or the picture cannot be loaded.
-function EventThumb({ event, compact = false }: { event: Event; compact?: boolean }) {
-  const { token } = theme.useToken();
-  const [failed, setFailed] = useState(false);
-  if (!event.has_snapshot || failed) {
+function prefersReducedMotion(): boolean {
+  try {
     return (
-      <div
-        style={
-          compact
-            ? {
-                width: 96,
-                height: 54,
-                flex: "0 0 auto",
-                display: "grid",
-                placeItems: "center",
-                background: token.colorFillQuaternary,
-                color: token.colorTextQuaternary,
-                borderRadius: token.borderRadius,
-              }
-            : {
-                aspectRatio: "16/9",
-                display: "grid",
-                placeItems: "center",
-                background: token.colorFillQuaternary,
-                color: token.colorTextQuaternary,
-              }
-        }
-      >
-        <VideoCameraOutlined style={{ fontSize: compact ? 18 : 28 }} aria-label="No picture" />
-      </div>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
     );
+  } catch {
+    return false;
   }
-  return (
-    <img
-      src={`/api/events/${event.id}/thumbnail.jpg`}
-      alt=""
-      loading="lazy"
-      onError={() => setFailed(true)}
-      style={
-        compact
-          ? { width: 96, height: 54, flex: "0 0 auto", objectFit: "cover", display: "block", borderRadius: token.borderRadius }
-          : { width: "100%", aspectRatio: "16/9", objectFit: "cover", display: "block" }
-      }
-    />
-  );
-}
-
-function zonesOf(event: Event): string[] {
-  return event.entered_zones.length ? event.entered_zones : event.zones;
-}
-
-function EventCardBody({ event }: { event: Event }) {
-  const { token } = theme.useToken();
-  const zones = zonesOf(event);
-  return (
-    <Flex vertical gap={6}>
-      <Flex justify="space-between" gap={8} align="center">
-        <Typography.Text strong ellipsis>
-          {event.camera}
-        </Typography.Text>
-        <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-          {clockTime(event.start_time)}
-        </Typography.Text>
-      </Flex>
-      <Space size={4} wrap>
-        <Tag style={{ marginInlineEnd: 0 }}>{event.sub_label ? `${event.label} · ${event.sub_label}` : event.label}</Tag>
-        {event.stationary && (
-          <Tag color="gold" style={{ marginInlineEnd: 0 }}>
-            stationary
-          </Tag>
-        )}
-        {event.end_time ? (
-          <Tag style={{ marginInlineEnd: 0 }}>Ended</Tag>
-        ) : (
-          <Tag color="green" style={{ marginInlineEnd: 0 }}>
-            Ongoing
-          </Tag>
-        )}
-      </Space>
-      {zones.length > 0 && (
-        <Space size={4} wrap>
-          {zones.slice(0, 2).map((z) => (
-            <Tag key={z} style={{ marginInlineEnd: 0, fontSize: 11 }}>
-              {z}
-            </Tag>
-          ))}
-          {zones.length > 2 && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              +{zones.length - 2}
-            </Typography.Text>
-          )}
-        </Space>
-      )}
-      <Flex justify="space-between" style={{ fontSize: 12, color: token.colorTextSecondary }}>
-        <span>{event.end_time ? formatDuration(event.end_time - event.start_time) : "ongoing"}</span>
-        <span>score {percent(event.top_score)}</span>
-      </Flex>
-    </Flex>
-  );
-}
-
-function EventCard({
-  event,
-  active,
-  compact,
-  onOpen,
-}: {
-  event: Event;
-  active: boolean;
-  compact: boolean;
-  onOpen: (event: Event) => void;
-}) {
-  const open = () => onOpen(event);
-  const onKeyDown = (ev: KeyboardEvent<HTMLDivElement>) => {
-    if (ev.key === "Enter" || ev.key === " ") {
-      ev.preventDefault();
-      open();
-    }
-  };
-  return (
-    <div id={`review-event-${event.id}`} className="review-event-card" data-active={active ? "true" : "false"}>
-      <Card
-        size="small"
-        hoverable
-        style={{ height: "100%" }}
-        styles={{ body: { padding: compact ? 8 : 10 } }}
-        cover={compact ? undefined : <EventThumb event={event} />}
-        role="button"
-        tabIndex={0}
-        aria-label={`${event.label} on ${event.camera} at ${clock(event.start_time)}`}
-        onClick={open}
-        onKeyDown={onKeyDown}
-      >
-        {compact ? (
-          <Flex gap={10} align="center">
-            <EventThumb event={event} compact />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <EventCardBody event={event} />
-            </div>
-          </Flex>
-        ) : (
-          <EventCardBody event={event} />
-        )}
-      </Card>
-    </div>
-  );
 }
 
 export default function Review() {
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   const narrow = !screens.sm;
-  const today = dayjs().format(DAY);
 
-  const [day, setDay] = useState(today);
-  const [cameras, setCameras] = useState<string[]>([]);
-  const [labels, setLabels] = useState<string[]>([]);
-  const [zones, setZones] = useState<string[]>([]);
-  const [query, setQuery] = useState("");
+  // The initial state comes from the address bar so refresh and shared links
+  // reopen the same range, filters and event.
+  const initial = useMemo<ReviewUrlState>(
+    () => reviewStateFromHash(typeof window === "undefined" ? "" : window.location.hash),
+    [],
+  );
+
+  const [mode, setMode] = useState<"last24h" | "day">(initial.mode);
+  const [day, setDay] = useState(initial.day);
+  const [cameras, setCameras] = useState<string[]>(initial.cameras);
+  const [labels, setLabels] = useState<string[]>(initial.labels);
+  const [zones, setZones] = useState<string[]>(initial.zones);
+  const [query, setQuery] = useState(initial.query);
+  const [group, setGroup] = useState<string | undefined>(initial.group);
+  const [pageMode, setPageMode] = useState<ReviewPageMode>(initial.pageMode);
+  const [anchor, setAnchor] = useState(() => Math.floor(Date.now() / 1000));
   const [selection, setSelection] = useState<TimeSelection>();
   const [view, setView] = useState<"cards" | "list">(loadView);
-  const [selected, setSelected] = useState<Event>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(initial.event);
   const [activeEventId, setActiveEventId] = useState<string>();
   const [pendingScrollId, setPendingScrollId] = useState<string>();
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string>();
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkError, setBulkError] = useState<string>();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [previewId, setPreviewId] = useState<string>();
+  const [linked, setLinked] = useState<{ id: string; event?: Event; error?: string }>();
+  const [linkedTurn, setLinkedTurn] = useState(0);
+  const linkedReqRef = useRef<string | undefined>(undefined);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const eventsRef = useRef<HTMLDivElement>(null);
+
+  const today = dayjs().format(DAY);
+
+  // Node config: clock format, timezone, configured zones/labels and camera
+  // groups. A failure keeps the browser fallbacks.
+  const configApi = useReviewConfig();
+  const configOptions = useMemo(() => parseReviewConfig(configApi.doc), [configApi.doc]);
+  const timeConfig = configOptions.time;
 
   const loadCameras = useCallback(() => api<Camera[]>("/api/cameras"), []);
   const cameraList = usePolling(loadCameras, 15000);
@@ -255,19 +161,52 @@ export default function Review() {
   const loadLabels = useCallback(() => api<string[]>("/api/labels"), []);
   const labelsApi = usePolling(loadLabels, 60000);
 
-  // The summary only says which days have recordings, for the dots in the picker.
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // The summary only says which days have recordings, for the dots in the
+  // picker; it uses the configured timezone so the dots line up with days.
   const cams = cameras.join(",");
-  const loadDays = useCallback(
-    () =>
-      api<Record<string, boolean>>(
-        "/api/recordings/summary?timezone=" + encodeURIComponent(timezone) + (cams ? "&cameras=" + encodeURIComponent(cams) : ""),
-      ),
-    [timezone, cams],
-  );
+  const loadDays = useCallback(() => {
+    // Wait for the config so the calendar uses the configured timezone from
+    // the first request instead of fetching once with the browser timezone.
+    if (!configApi.ready) return new Promise<Record<string, boolean>>(() => {});
+    return api<Record<string, boolean>>(
+      "/api/recordings/summary?timezone=" +
+        encodeURIComponent(timeConfig.timezone) +
+        (cams ? "&cameras=" + encodeURIComponent(cams) : ""),
+    );
+  }, [configApi.ready, timeConfig.timezone, cams]);
   const recorded = usePolling(loadDays, 60000);
 
-  const { from, before, events, motion } = useReviewDay(day, cameras, labels, zones);
+  // The rolling Last 24 Hours window moves forward on every poll tick (and
+  // when the tab becomes visible again); a chosen day has fixed bounds.
+  useEffect(() => {
+    if (mode !== "last24h") return;
+    const advance = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      setAnchor(Math.floor(Date.now() / 1000));
+    };
+    const timer = window.setInterval(advance, REVIEW_REFRESH_MS);
+    const onVisible = () => {
+      if (!document.hidden) advance();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [mode]);
+
+  const rangeWindow = useMemo(() => {
+    if (mode === "last24h") return { key: "last24h", from: anchor - 86_400, before: anchor };
+    const [from, before] = dayBounds(day, timeConfig.timezone);
+    return { key: `day:${day}:${timeConfig.timezone}`, from, before };
+  }, [mode, day, anchor, timeConfig.timezone]);
+
+  const { from, before, events, motion, newEventCount, acknowledgeNewEvents } = useReviewDay(
+    rangeWindow,
+    cameras,
+    labels,
+    { refreshMs: mode === "last24h" ? 0 : REVIEW_REFRESH_MS, enabled: configApi.ready },
+  );
 
   // Labels, zones and cameras seen so far; keeping them means a chosen value
   // stays in the list when filtering hides its events.
@@ -282,14 +221,77 @@ export default function Review() {
     setKnownCameras((prev) => mergeSorted(prev, list.map((e) => e.camera)));
   }, [events.data]);
 
-  const cameraOptions = useMemo(
-    () => uniqueSorted([...(Array.isArray(cameraList.data) ? cameraList.data.map((c) => c.name) : []), ...knownCameras]),
-    [cameraList.data, knownCameras],
-  );
+  const cameraOptions = useMemo(() => {
+    const all = new Set<string>([
+      ...(Array.isArray(cameraList.data) ? cameraList.data.map((c) => c.name) : []),
+      ...configOptions.cameraOrder,
+      ...configOptions.cameraGroups.flatMap((g) => g.cameras),
+      ...knownCameras,
+    ]);
+    const ordered = configOptions.cameraOrder.filter((c) => all.has(c));
+    const rest = [...all].filter((c) => !ordered.includes(c)).sort((a, b) => a.localeCompare(b));
+    return [...ordered, ...rest];
+  }, [cameraList.data, configOptions, knownCameras]);
   const labelOptions = useMemo(
-    () => uniqueSorted([...(Array.isArray(labelsApi.data) ? labelsApi.data : []), ...knownLabels]),
-    [labelsApi.data, knownLabels],
+    () => uniqueSorted([...(Array.isArray(labelsApi.data) ? labelsApi.data : []), ...configOptions.labels, ...knownLabels]),
+    [labelsApi.data, configOptions.labels, knownLabels],
   );
+  const zoneOptions = useMemo(() => uniqueSorted([...configOptions.zones, ...knownZones]), [configOptions.zones, knownZones]);
+
+  // A camera group in a shared link selects that group's cameras once the
+  // config is loaded and no cameras were given explicitly.
+  useEffect(() => {
+    if (!group) return;
+    const found = configOptions.cameraGroups.find((g) => g.name === group);
+    if (found) setCameras((prev) => (prev.length === 0 ? found.cameras : prev));
+  }, [group, configOptions.cameraGroups]);
+
+  // Keep the address bar in sync with the view state (replaceState so typing
+  // in search does not flood the history).
+  useEffect(() => {
+    const next = reviewStateToHash({
+      mode,
+      day,
+      cameras,
+      labels,
+      zones,
+      query,
+      event: selectedId,
+      group,
+      pageMode,
+    });
+    if (typeof window !== "undefined" && window.location.hash !== next) {
+      window.history.replaceState(null, "", next);
+    }
+  }, [mode, day, cameras, labels, zones, query, selectedId, group, pageMode]);
+
+  // Back/forward or a shared link changes the hash under us.
+  useEffect(() => {
+    const onHash = () => {
+      if (typeof window === "undefined" || !window.location.hash.startsWith("#/review")) return;
+      const s = reviewStateFromHash(window.location.hash);
+      setMode(s.mode);
+      setDay(s.day);
+      setCameras(s.cameras);
+      setLabels(s.labels);
+      setZones(s.zones);
+      setQuery(s.query);
+      setGroup(s.group);
+      setPageMode(s.pageMode);
+      setSelectedId(s.event);
+      setSelection(undefined);
+      setActiveEventId(undefined);
+      setSelectedIds(new Set());
+      setActionError(undefined);
+      setBulkError(undefined);
+      setPreviewId(undefined);
+      setLinked(undefined);
+      linkedReqRef.current = undefined;
+      if (s.mode === "last24h") setAnchor(Math.floor(Date.now() / 1000));
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   const filters: ReviewFilters = useMemo(() => ({ cameras, labels, zones, query }), [cameras, labels, zones, query]);
   const filterCount = countActiveFilters(filters);
@@ -302,23 +304,42 @@ export default function Review() {
     () => (selection ? markerEvents.filter((e) => overlapsSelection(e, selection)) : markerEvents),
     [markerEvents, selection],
   );
-  const groups = useMemo(() => groupEventsByHour(visibleEvents), [visibleEvents]);
+  const groups = useMemo(() => groupEventsByHour(visibleEvents, timeConfig), [visibleEvents, timeConfig]);
 
-  const changeDay = (next: string) => {
-    setDay(next);
+  const clearTransient = () => {
     setSelection(undefined);
     setActiveEventId(undefined);
     setPendingScrollId(undefined);
-    setSelected(undefined);
+    setSelectedId(undefined);
     setActionError(undefined);
+    setSelectedIds(new Set());
+    setBulkError(undefined);
+    setPreviewId(undefined);
+    setLinked(undefined);
+    linkedReqRef.current = undefined;
   };
-  const shift = (days: number) => changeDay(dayjs(day).add(days, "day").format(DAY));
+
+  const changeDay = (next: string) => {
+    setMode("day");
+    setDay(next);
+    clearTransient();
+  };
+  const resetLast24h = () => {
+    setMode("last24h");
+    setAnchor(Math.floor(Date.now() / 1000));
+    clearTransient();
+  };
+  const shift = (days: number) => {
+    const base = mode === "day" ? day : today;
+    changeDay(dayjs(base).add(days, "day").format(DAY));
+  };
 
   const clearFilters = () => {
     setCameras([]);
     setLabels([]);
     setZones([]);
     setQuery("");
+    setGroup(undefined);
     setSelection(undefined);
     setActiveEventId(undefined);
   };
@@ -333,10 +354,28 @@ export default function Review() {
     }
   };
 
-  const openEvent = (e: Event) => {
-    setSelected(e);
+  const reloadAll = useCallback(() => {
+    const now = Math.floor(Date.now() / 1000);
+    if (mode === "last24h" && now !== anchor) {
+      setAnchor(now);
+    } else {
+      events.reload();
+      motion.reload();
+    }
+    recorded.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, anchor, events.reload, motion.reload, recorded.reload]);
+
+  const openEvent = (e: Event, trigger?: HTMLElement) => {
+    const active =
+      trigger ??
+      (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null) ??
+      document.getElementById(`review-event-${e.id}`);
+    returnFocusRef.current = active;
+    setSelectedId(e.id);
     setActiveEventId(e.id);
     setActionError(undefined);
+    setPreviewId(undefined);
   };
 
   const jumpToEvent = useCallback(
@@ -353,11 +392,59 @@ export default function Review() {
     const el = document.getElementById(`review-event-${pendingScrollId}`);
     if (!el) return;
     if (typeof el.scrollIntoView === "function") {
-      const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+      el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
     }
     setPendingScrollId(undefined);
   }, [pendingScrollId, visibleEvents]);
+
+  // The open event is always derived from the latest data by id. When the id
+  // is not in the loaded list (a shared link, a filtered-out event or an event
+  // that expired) it is fetched once and any 404 becomes an honest error.
+  const inList = selectedId ? events.data?.find((e) => e.id === selectedId) : undefined;
+  useEffect(() => {
+    if (!selectedId) {
+      linkedReqRef.current = undefined;
+      setLinked((prev) => (prev === undefined ? prev : undefined));
+      return;
+    }
+    if (inList) {
+      linkedReqRef.current = undefined;
+      setLinked((prev) => (prev === undefined ? prev : undefined));
+      return;
+    }
+    if (events.data === undefined) return;
+    if (linkedReqRef.current === selectedId) return;
+    linkedReqRef.current = selectedId;
+    setLinked({ id: selectedId });
+    api<Event>(`/api/events/${encodeURIComponent(selectedId)}`)
+      .then((event) => {
+        if (linkedReqRef.current === selectedId) setLinked({ id: selectedId, event });
+      })
+      .catch((e: Error) => {
+        if (linkedReqRef.current === selectedId) setLinked({ id: selectedId, error: e.message });
+      });
+  }, [selectedId, inList, events.data, linkedTurn]);
+
+  const selected = inList ?? (linked && linked.id === selectedId ? linked.event : undefined);
+  const loadError = selectedId && !selected && linked && linked.id === selectedId ? linked.error : undefined;
+  const detailLoading = !!selectedId && !selected && !loadError;
+
+  // Drop selection ids that are no longer in the loaded data (deleted or
+  // expired by the node), keeping the remaining selection intact.
+  useEffect(() => {
+    if (!events.data) return;
+    const ids = new Set(events.data.map((e) => e.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (ids.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [events.data]);
 
   // Oldest first, for previous/next navigation in the drawer.
   const chronological = useMemo(
@@ -366,24 +453,44 @@ export default function Review() {
   );
   const selectedIndex = selected ? chronological.findIndex((e) => e.id === selected.id) : -1;
   const prevEvent = selectedIndex > 0 ? chronological[selectedIndex - 1] : undefined;
-  const nextEvent = selectedIndex >= 0 && selectedIndex < chronological.length - 1 ? chronological[selectedIndex + 1] : undefined;
+  const nextEvent =
+    selectedIndex >= 0 && selectedIndex < chronological.length - 1 ? chronological[selectedIndex + 1] : undefined;
   const position = selectedIndex >= 0 ? { index: selectedIndex + 1, total: chronological.length } : undefined;
 
   const navigateTo = (e: Event) => {
-    setSelected(e);
+    setSelectedId(e.id);
     setActiveEventId(e.id);
     setActionError(undefined);
   };
 
+  const closeDrawer = () => {
+    setSelectedId(undefined);
+    setActionError(undefined);
+  };
+
+  const afterClose = () => {
+    const el = returnFocusRef.current;
+    returnFocusRef.current = null;
+    if (el && typeof document !== "undefined" && document.contains(el)) {
+      el.focus();
+    }
+  };
+
   const remove = async () => {
-    if (!selected) return;
-    const id = selected.id;
+    if (!selectedId) return;
+    const id = selectedId;
     setDeleting(true);
     setActionError(undefined);
     try {
-      await api(`/api/events/${id}`, { method: "DELETE" });
-      setSelected(undefined);
+      await api(`/api/events/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setSelectedId(undefined);
       setActiveEventId((prev) => (prev === id ? undefined : prev));
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       events.reload();
     } catch (e) {
       setActionError((e as Error).message);
@@ -392,38 +499,254 @@ export default function Review() {
     }
   };
 
+  // --- Multi-select and bulk delete -----------------------------------------
+
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const unselectAll = () => setSelectedIds(new Set());
+
+  const deleteSelected = async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    setBulkDeleting(true);
+    setBulkError(undefined);
+    const failed: { id: string; message: string }[] = [];
+    const succeeded: string[] = [];
+    for (const id of ids) {
+      try {
+        await api(`/api/events/${encodeURIComponent(id)}`, { method: "DELETE" });
+        succeeded.push(id);
+      } catch (e) {
+        failed.push({ id, message: (e as Error).message });
+      }
+    }
+    const done = new Set(succeeded);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of done) next.delete(id);
+      return next;
+    });
+    if (selectedId && done.has(selectedId)) setSelectedId(undefined);
+    if (selectedId && done.has(selectedId)) {
+      setActiveEventId((prev) => (prev === selectedId ? undefined : prev));
+    }
+    if (failed.length > 0) {
+      setBulkError(
+        `Could not delete ${failed.length} of ${count(ids.length, "event")}: ` +
+          failed.map((f) => `${f.id}: ${f.message}`).join("; "),
+      );
+    }
+    if (succeeded.length > 0) events.reload();
+    setBulkDeleting(false);
+  };
+
+  const selectAllVisible = useCallback(() => {
+    setSelectedIds(new Set(visibleEvents.map((e) => e.id)));
+  }, [visibleEvents]);
+
+  // Keyboard: Ctrl/Cmd+A selects every visible event, Escape clears the
+  // selection when no drawer is open.
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented) return;
+      const t = ev.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if ((ev.key === "a" || ev.key === "A") && (ev.ctrlKey || ev.metaKey)) {
+        if (filtersOpen) return;
+        ev.preventDefault();
+        selectAllVisible();
+        return;
+      }
+      if (ev.key === "Escape" && !selectedId && !filtersOpen && selectedIds.size > 0) {
+        setSelectedIds(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectAllVisible, selectedId, selectedIds.size, filtersOpen]);
+
+  const scrollToTop = () => {
+    const el = eventsRef.current;
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    }
+  };
+
+  const newItems = () => {
+    acknowledgeNewEvents();
+    reloadAll();
+    scrollToTop();
+  };
+
+  const openPlayback = (camera: string, time: number) => {
+    if (typeof window !== "undefined") window.location.hash = playbackHash(camera, time, timeConfig);
+  };
+
   const allCount = events.data?.length ?? 0;
   const motionCount = motion.data?.length ?? 0;
   const showTimeline = motionCount > 0 || allCount > 0;
+  const truncated = allCount >= REVIEW_EVENT_LIMIT;
   const countLabel =
     visibleEvents.length === allCount
-      ? `${count(allCount, "event")}${allCount >= 100 ? " (the newest 100)" : ""}`
-      : `${visibleEvents.length} of ${count(allCount, "event")}`;
+      ? `${count(allCount, "event")}${truncated ? " (the newest 500)" : ""}`
+      : `${visibleEvents.length} of ${count(allCount, "event")}${truncated ? " (the newest 500)" : ""}`;
+
+  const shareState: ReviewUrlState = {
+    mode,
+    day,
+    cameras,
+    labels,
+    zones,
+    query,
+    event: selectedId,
+    group,
+    pageMode,
+  };
+  const shareBase =
+    typeof window !== "undefined" ? window.location.href.split("#")[0] : "";
+  const shareUrl = shareBase + reviewStateToHash({ ...shareState, event: selected?.id ?? selectedId });
+
+  const hasSelection = selectedIds.size > 0;
+
+  // Filter controls are rendered inline on desktop and inside a bottom sheet
+  // on phones so the timeline and cards stay above the fold.
+  const cameraSelect = (style?: CSSProperties) => (
+    <Select
+      mode="multiple"
+      allowClear
+      showSearch
+      optionFilterProp="label"
+      maxTagCount="responsive"
+      className="review-filter-select"
+      placeholder="All cameras"
+      aria-label="Filter by camera"
+      style={style ?? (narrow ? { width: "100%" } : { minWidth: 190 })}
+      value={cameras}
+      onChange={(v) => {
+        setCameras(v);
+        setGroup(undefined);
+      }}
+      options={cameraOptions.map((c) => ({ value: c, label: c }))}
+    />
+  );
+  const groupSelect = (style?: CSSProperties) =>
+    configOptions.cameraGroups.length > 0 ? (
+      <Select
+        allowClear
+        placeholder="Camera group"
+        aria-label="Filter by camera group"
+        className="review-filter-select"
+        style={style ?? (narrow ? { width: "100%" } : { minWidth: 170 })}
+        value={group}
+        onChange={(v) => {
+          if (!v) {
+            setGroup(undefined);
+            return;
+          }
+          const found = configOptions.cameraGroups.find((g) => g.name === v);
+          if (found) {
+            setGroup(found.name);
+            setCameras(found.cameras);
+          }
+        }}
+        options={configOptions.cameraGroups.map((g) => ({ value: g.name, label: `${g.name} (${g.cameras.length})` }))}
+      />
+    ) : null;
+  const labelSelect = (style?: CSSProperties) => (
+    <Select
+      mode="multiple"
+      allowClear
+      showSearch
+      optionFilterProp="label"
+      maxTagCount="responsive"
+      className="review-filter-select"
+      placeholder="All labels"
+      aria-label="Filter by label"
+      style={style ?? (narrow ? { width: "100%" } : { minWidth: 170 })}
+      value={labels}
+      onChange={(v) => setLabels(v)}
+      options={labelOptions.map((l) => ({ value: l, label: l }))}
+    />
+  );
+  const zoneSelect = (style?: CSSProperties) => (
+    <Select
+      mode="multiple"
+      allowClear
+      showSearch
+      optionFilterProp="label"
+      maxTagCount="responsive"
+      className="review-filter-select"
+      placeholder="All zones"
+      aria-label="Filter by zone"
+      style={style ?? (narrow ? { width: "100%" } : { minWidth: 160 })}
+      value={zones}
+      onChange={(v) => setZones(v)}
+      options={zoneOptions.map((z) => ({ value: z, label: z }))}
+    />
+  );
+  const searchInput = (style?: CSSProperties) => (
+    <Input
+      allowClear
+      prefix={<SearchOutlined />}
+      placeholder="Search events"
+      aria-label="Search events"
+      className="review-search"
+      style={style ?? (narrow ? { width: "100%" } : { width: 220 })}
+      value={query}
+      onChange={(e) => setQuery(e.target.value)}
+    />
+  );
+  const filterTag = (
+    <Tag
+      icon={<FilterOutlined />}
+      color={filterCount > 0 ? "processing" : undefined}
+      style={{ marginInlineEnd: 0 }}
+      aria-live="polite"
+      aria-label={filterCount > 0 ? `${count(filterCount, "filter")} active` : "No filters active"}
+    >
+      {filterCount > 0 ? `${count(filterCount, "filter")} active` : "Filters"}
+    </Tag>
+  );
 
   return (
     <Flex
       vertical
-      gap={16}
+      gap={narrow ? 10 : 16}
       className="review-page"
       style={{ "--review-accent": token.colorPrimary } as CSSProperties}
     >
-      <Card size="small">
-        <Flex gap={12} wrap justify="space-between" align="center">
-          <Space wrap>
+      <Card size="small" className="review-header-card">
+        <Flex gap={8} wrap justify="space-between" align="center">
+          <Space wrap size={6}>
             <Button icon={<LeftOutlined />} aria-label="Previous day" onClick={() => shift(-1)} />
             <DatePicker
               aria-label="Pick a day"
-              allowClear={false}
-              value={dayjs(day)}
-              onChange={(d) => d && changeDay(d.format(DAY))}
+              allowClear={mode === "day"}
+              value={mode === "day" ? dayjs(day) : undefined}
+              placeholder="Pick a day"
+              onChange={(d) => {
+                if (d) changeDay(d.format(DAY));
+                else resetLast24h();
+              }}
+              disabledDate={(current) => !!current && current.startOf("day").valueOf() > dayjs().startOf("day").valueOf()}
               cellRender={(current, info) => {
                 if (info.type !== "date") return info.originNode;
-                if (!recorded.data?.[(current as dayjs.Dayjs).format(DAY)]) return info.originNode;
+                const key = dayjs(current as dayjs.Dayjs).format(DAY);
+                if (!recorded.data?.[key]) return info.originNode;
                 return (
                   <span style={{ position: "relative", display: "inline-block" }}>
                     {info.originNode}
                     <span
-                      aria-hidden
+                      role="img"
+                      aria-label={`Recordings available on ${key}`}
+                      title="Recordings available"
                       style={{
                         position: "absolute",
                         left: "50%",
@@ -439,256 +762,423 @@ export default function Review() {
                 );
               }}
             />
-            <Button icon={<RightOutlined />} aria-label="Next day" onClick={() => shift(1)} />
-            <Button onClick={() => changeDay(today)} disabled={day === today}>
+            <Button
+              icon={<RightOutlined />}
+              aria-label="Next day"
+              onClick={() => shift(1)}
+              disabled={mode === "day" && day >= today}
+            />
+            <Button onClick={() => changeDay(today)} disabled={mode === "day" && day === today}>
               Today
             </Button>
+            {mode === "day" && (
+              <Button icon={<ClockCircleOutlined />} onClick={resetLast24h} aria-label="Reset to Last 24 Hours">
+                Last 24 Hours
+              </Button>
+            )}
           </Space>
-          <Space wrap>
-            <Typography.Text strong style={{ fontSize: 15 }}>
-              {dayjs(day).format("dddd, MMMM D, YYYY")}
+          <Space wrap size={6}>
+            <Typography.Text strong style={{ fontSize: 15 }} aria-live="polite">
+              {mode === "last24h" ? "Last 24 Hours" : formatDayTitle(day)}
             </Typography.Text>
             <Tooltip title="Reload the day">
-              <Button
-                icon={<ReloadOutlined />}
-                aria-label="Reload the day"
-                onClick={() => {
-                  events.reload();
-                  motion.reload();
-                }}
-              />
+              <Button icon={<ReloadOutlined />} aria-label="Reload the day" onClick={reloadAll} />
             </Tooltip>
           </Space>
         </Flex>
-        <Flex gap={8} wrap align="center" style={{ marginTop: 12 }}>
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            maxTagCount="responsive"
-            className="review-filter-select"
-            placeholder="All cameras"
-            aria-label="Filter by camera"
-            style={narrow ? { width: "100%" } : { minWidth: 190 }}
-            value={cameras}
-            onChange={(v) => setCameras(v)}
-            options={cameraOptions.map((c) => ({ value: c, label: c }))}
-          />
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            maxTagCount="responsive"
-            className="review-filter-select"
-            placeholder="All labels"
-            aria-label="Filter by label"
-            style={narrow ? { width: "100%" } : { minWidth: 170 }}
-            value={labels}
-            onChange={(v) => setLabels(v)}
-            options={labelOptions.map((l) => ({ value: l, label: l }))}
-          />
-          <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            maxTagCount="responsive"
-            className="review-filter-select"
-            placeholder="All zones"
-            aria-label="Filter by zone"
-            style={narrow ? { width: "100%" } : { minWidth: 160 }}
-            value={zones}
-            onChange={(v) => setZones(v)}
-            options={knownZones.map((z) => ({ value: z, label: z }))}
-          />
-          <Input
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="Search events"
-            aria-label="Search events"
-            className="review-search"
-            style={narrow ? { width: "100%" } : { width: 220 }}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <Tag
-            icon={<FilterOutlined />}
-            color={filterCount > 0 ? "processing" : undefined}
-            style={{ marginInlineEnd: 0 }}
-            aria-label={filterCount > 0 ? `${count(filterCount, "filter")} active` : "No filters active"}
-          >
-            {filterCount > 0 ? `${count(filterCount, "filter")} active` : "Filters"}
-          </Tag>
-          {hasFilters && (
-            <Button type="link" onClick={clearFilters} style={{ paddingInline: 4 }}>
-              Clear filters
-            </Button>
-          )}
-          {cameraList.error && <Typography.Text type="warning">Cameras cannot be read: {cameraList.error}</Typography.Text>}
-        </Flex>
-      </Card>
 
-      <Card
-        size="small"
-        title="Motion"
-        extra={
-          <Space size={8} wrap>
-            {selection && (
-              <Tag
-                color="processing"
-                icon={<ClockCircleOutlined />}
-                closable
-                closeIcon={<CloseOutlined aria-label="Clear time selection" />}
-                onClose={() => setSelection(undefined)}
-                style={{ marginInlineEnd: 0 }}
-              >
-                {hourMinute(selection.start)} – {hourMinute(selection.end)}
-              </Tag>
-            )}
-            <Typography.Text type="secondary">5 minute bins</Typography.Text>
-          </Space>
-        }
-      >
-        {motion.error && (
-          <Alert
-            type="error"
-            showIcon
-            title="The motion cannot be read"
-            description={motion.error}
-            action={
-              <Button size="small" onClick={motion.reload}>
-                Try again
-              </Button>
-            }
-            style={{ marginBottom: 12 }}
-          />
-        )}
-        {showTimeline ? (
-          <ReviewTimeline
-            bins={motion.data ?? []}
-            events={markerEvents}
-            from={from}
-            before={before}
-            selection={selection}
-            onSelectionChange={(next) => setSelection(next)}
-            activeEventId={activeEventId}
-            onJumpToEvent={jumpToEvent}
-          />
-        ) : motion.loading || events.loading ? (
-          <Skeleton active paragraph={{ rows: 2 }} />
-        ) : motion.data !== undefined && !motion.error ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No motion was recorded on this day." />
-        ) : null}
-      </Card>
-
-      <div data-view={view}>
-        <Flex justify="space-between" align="center" wrap gap={8} style={{ marginBottom: 12 }}>
-          <Flex align="baseline" gap={8} wrap>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              Events
-            </Typography.Title>
-            {events.data && <Typography.Text type="secondary">{countLabel}</Typography.Text>}
-          </Flex>
+        <Flex gap={8} wrap align="center" justify="space-between" style={{ marginTop: narrow ? 8 : 12 }}>
           <Segmented
             size="small"
-            aria-label="Event view"
-            value={view}
-            onChange={(v) => changeView(String(v))}
+            aria-label="Review mode"
+            value={pageMode}
+            onChange={(v) => setPageMode(v === "motion" ? "motion" : "events")}
             options={[
-              { value: "cards", icon: <AppstoreOutlined />, label: "Cards" },
-              { value: "list", icon: <UnorderedListOutlined />, label: "List" },
+              { value: "events", label: "Events" },
+              { value: "motion", label: "Motion" },
             ]}
           />
+          {!narrow && (
+            <Flex gap={8} wrap align="center" style={{ flex: 1, justifyContent: "flex-end" }}>
+              {cameraSelect()}
+              {groupSelect()}
+              {labelSelect()}
+              {zoneSelect()}
+              {searchInput()}
+              {filterTag}
+              <Button
+                type="link"
+                onClick={clearFilters}
+                style={{ paddingInline: 4, visibility: hasFilters ? "visible" : "hidden" }}
+              >
+                Clear filters
+              </Button>
+              {cameraList.error && (
+                <Typography.Text type="warning">Cameras cannot be read: {cameraList.error}</Typography.Text>
+              )}
+            </Flex>
+          )}
         </Flex>
 
-        {events.error && (
-          <Alert
-            type="error"
-            showIcon
-            title="The events cannot be read"
-            description={events.error}
-            action={
-              <Button size="small" onClick={events.reload}>
-                Try again
-              </Button>
-            }
-            style={{ marginBottom: 12 }}
-          />
-        )}
-
-        {events.data ? (
-          visibleEvents.length === 0 ? (
-            <Empty
-              description={
-                hasFilters
-                  ? filterCount === 0 && selection
-                    ? "No events in the selected time range."
-                    : "No events on this day match the filters."
-                  : "No events were recorded on this day."
-              }
-            >
+        {narrow && (
+          <>
+            <Flex gap={8} wrap align="center" style={{ marginTop: 8 }}>
+              {searchInput({ flex: 1, minWidth: 150, width: "auto" })}
+              <Badge count={filterCount} size="small">
+                <Button
+                  icon={<FilterOutlined />}
+                  onClick={() => setFiltersOpen(true)}
+                  aria-label={filterCount > 0 ? `Filters, ${count(filterCount, "filter")} active` : "Filters"}
+                >
+                  Filters
+                </Button>
+              </Badge>
               {hasFilters && (
-                <Button onClick={clearFilters}>{filterCount === 0 && selection ? "Clear selection" : "Clear filters"}</Button>
+                <Button type="link" onClick={clearFilters} style={{ paddingInline: 4 }}>
+                  Clear filters
+                </Button>
               )}
-            </Empty>
-          ) : (
-            <Flex vertical gap={16}>
-              {groups.map(({ hour, events: list }) => (
-                <div key={hour} role="group" aria-label={`Events from ${hourMinute(hour)}`}>
-                  <Flex align="baseline" gap={8} style={{ marginBottom: 8 }}>
-                    <Typography.Title level={5} style={{ margin: 0 }}>
-                      {hourMinute(hour)} – {hourMinute(hour + 3600)}
-                    </Typography.Title>
-                    <Typography.Text type="secondary">{count(list.length, "event")}</Typography.Text>
-                  </Flex>
-                  {view === "cards" ? (
-                    <Row gutter={[12, 12]}>
-                      {list.map((e) => (
-                        <Col key={e.id} xs={24} sm={12} lg={8} xl={6}>
-                          <EventCard event={e} active={e.id === activeEventId} compact={false} onOpen={openEvent} />
-                        </Col>
-                      ))}
-                    </Row>
-                  ) : (
-                    <Flex vertical gap={8}>
-                      {list.map((e) => (
-                        <EventCard key={e.id} event={e} active={e.id === activeEventId} compact onOpen={openEvent} />
-                      ))}
-                    </Flex>
-                  )}
-                </div>
-              ))}
             </Flex>
-          )
-        ) : (
-          <Row gutter={[12, 12]}>
-            {[0, 1, 2, 3].map((i) => (
-              <Col key={i} xs={24} sm={12} lg={8} xl={6}>
-                <Card size="small">
-                  <Skeleton active paragraph={{ rows: 2 }} />
-                </Card>
-              </Col>
-            ))}
-          </Row>
+            <Flex gap={6} wrap align="center" style={{ marginTop: 6 }}>
+              {filterTag}
+              {selection && (
+                <Tag
+                  color="processing"
+                  icon={<ClockCircleOutlined />}
+                  closable
+                  closeIcon={<CloseOutlined aria-label="Clear time selection" />}
+                  onClose={() => setSelection(undefined)}
+                  style={{ marginInlineEnd: 0 }}
+                >
+                  {hourMinute(selection.start, timeConfig)} – {hourMinute(selection.end, timeConfig)}
+                </Tag>
+              )}
+              {cameraList.error && (
+                <Typography.Text type="warning">Cameras cannot be read: {cameraList.error}</Typography.Text>
+              )}
+            </Flex>
+            <Drawer
+              title="Filters"
+              placement="bottom"
+              height={460}
+              open={filtersOpen}
+              onClose={() => setFiltersOpen(false)}
+              className="review-filter-drawer"
+            >
+              <Flex vertical gap={12}>
+                {cameraSelect({ width: "100%" })}
+                {groupSelect({ width: "100%" })}
+                {labelSelect({ width: "100%" })}
+                {zoneSelect({ width: "100%" })}
+                <Flex justify="space-between" align="center" wrap gap={8}>
+                  <Button onClick={clearFilters}>Clear filters</Button>
+                  <Button type="primary" onClick={() => setFiltersOpen(false)}>
+                    Done
+                  </Button>
+                </Flex>
+              </Flex>
+            </Drawer>
+          </>
         )}
-      </div>
+      </Card>
+
+      {newEventCount > 0 && (
+        <div className="review-new-items">
+          <Button
+            type="primary"
+            icon={<SyncOutlined />}
+            aria-label="View new review items"
+            onClick={newItems}
+          >
+            New Items To Review
+          </Button>
+        </div>
+      )}
+
+      {pageMode === "motion" ? (
+        <Card size="small" title="Motion review" className="review-motion-card">
+          <MotionReview
+            from={from}
+            before={before}
+            cameras={cameras}
+            allCameras={cameraOptions}
+            motionBins={motion.data ?? []}
+            events={markerEvents}
+            timeConfig={timeConfig}
+            refreshMs={mode === "last24h" ? 0 : REVIEW_REFRESH_MS}
+            onOpenEvent={(e) => openEvent(e)}
+            onOpenPlayback={openPlayback}
+          />
+        </Card>
+      ) : (
+        <>
+          <Card
+            size="small"
+            title="Motion"
+            className="review-timeline-card"
+            extra={
+              <Space size={8} wrap>
+                {!narrow && selection && (
+                  <Tag
+                    color="processing"
+                    icon={<ClockCircleOutlined />}
+                    closable
+                    closeIcon={<CloseOutlined aria-label="Clear time selection" />}
+                    onClose={() => setSelection(undefined)}
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {hourMinute(selection.start, timeConfig)} – {hourMinute(selection.end, timeConfig)}
+                  </Tag>
+                )}
+                <Typography.Text type="secondary">5 minute bins</Typography.Text>
+              </Space>
+            }
+          >
+            {motion.error && (
+              <Alert
+                type="error"
+                showIcon
+                title="The motion cannot be read"
+                description={motion.error}
+                action={
+                  <Button size="small" onClick={motion.reload}>
+                    Try again
+                  </Button>
+                }
+                style={{ marginBottom: 12 }}
+              />
+            )}
+            {showTimeline ? (
+              <ReviewTimeline
+                bins={motion.data ?? []}
+                events={markerEvents}
+                from={from}
+                before={before}
+                selection={selection}
+                onSelectionChange={(next) => setSelection(next)}
+                activeEventId={activeEventId}
+                onJumpToEvent={jumpToEvent}
+                compact={narrow}
+              />
+            ) : motion.loading || events.loading ? (
+              <Skeleton active paragraph={{ rows: 2 }} />
+            ) : motion.data !== undefined && !motion.error ? (
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No motion was recorded on this day." />
+            ) : null}
+          </Card>
+
+          <div data-view={view} className="review-events" ref={eventsRef}>
+            <Flex justify="space-between" align="center" wrap gap={8} style={{ marginBottom: narrow ? 8 : 12 }}>
+              <Flex align="baseline" gap={8} wrap>
+                <Typography.Title level={4} style={{ margin: 0 }}>
+                  Events
+                </Typography.Title>
+                {events.data && (
+                  <Typography.Text type="secondary" aria-live="polite">
+                    {countLabel}
+                  </Typography.Text>
+                )}
+              </Flex>
+              <Segmented
+                size="small"
+                aria-label="Event view"
+                value={view}
+                onChange={(v) => changeView(String(v))}
+                options={[
+                  { value: "cards", icon: <AppstoreOutlined />, label: "Cards" },
+                  { value: "list", icon: <UnorderedListOutlined />, label: "List" },
+                ]}
+              />
+            </Flex>
+
+            {hasSelection && (
+              <Flex
+                className="review-bulk-bar"
+                role="toolbar"
+                aria-label="Bulk actions"
+                align="center"
+                wrap
+                gap={8}
+                style={{
+                  marginBottom: 12,
+                  padding: "8px 10px",
+                  borderRadius: token.borderRadius,
+                  background: token.colorFillQuaternary,
+                }}
+              >
+                <Typography.Text strong aria-live="polite">
+                  {selectedIds.size} selected
+                </Typography.Text>
+                <Button size="small" onClick={unselectAll}>
+                  Unselect
+                </Button>
+                <Tooltip title="Export is not supported by this node yet (POST /api/export returns 501).">
+                  <span>
+                    <Button size="small" disabled>
+                      Export
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Mark reviewed is not supported by this node yet (POST /api/reviews/viewed returns 501).">
+                  <span>
+                    <Button size="small" disabled>
+                      Mark reviewed
+                    </Button>
+                  </span>
+                </Tooltip>
+                <Popconfirm
+                  title={`Delete ${selectedIds.size} selected ${selectedIds.size === 1 ? "event" : "events"}?`}
+                  description="Their recordings stay."
+                  okText="Delete"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => {
+                    void deleteSelected();
+                  }}
+                >
+                  <Button size="small" danger icon={<DeleteOutlined />} loading={bulkDeleting} aria-label="Delete selected">
+                    Delete selected
+                  </Button>
+                </Popconfirm>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  Export and Mark reviewed are not available on this node.
+                </Typography.Text>
+              </Flex>
+            )}
+
+            {bulkError && (
+              <Alert
+                type="error"
+                showIcon
+                closable
+                title="Some events could not be deleted"
+                description={bulkError}
+                onClose={() => setBulkError(undefined)}
+                style={{ marginBottom: 12 }}
+              />
+            )}
+
+            {events.error && (
+              <Alert
+                type="error"
+                showIcon
+                title="The events cannot be read"
+                description={events.error}
+                action={
+                  <Button size="small" onClick={events.reload}>
+                    Try again
+                  </Button>
+                }
+                style={{ marginBottom: 12 }}
+              />
+            )}
+
+            {events.data ? (
+              visibleEvents.length === 0 ? (
+                <Empty
+                  description={
+                    hasFilters
+                      ? filterCount === 0 && selection
+                        ? "No events in the selected time range."
+                        : "No events on this day match the filters."
+                      : "No events were recorded on this day."
+                  }
+                >
+                  {hasFilters && (
+                    <Button onClick={clearFilters}>
+                      {filterCount === 0 && selection ? "Clear selection" : "Clear filters"}
+                    </Button>
+                  )}
+                </Empty>
+              ) : (
+                <Flex vertical gap={narrow ? 12 : 16}>
+                  {groups.map(({ hour, events: list }) => (
+                    <div key={hour} role="group" aria-label={`Events from ${hourMinute(hour, timeConfig)}`}>
+                      <Flex align="baseline" gap={8} style={{ marginBottom: narrow ? 6 : 8 }}>
+                        <Typography.Title level={5} style={{ margin: 0, fontSize: narrow ? 14 : undefined }}>
+                          {hourMinute(hour, timeConfig)} – {hourMinute(hourRangeEnd(hour, timeConfig), timeConfig)}
+                        </Typography.Title>
+                        <Typography.Text type="secondary">{count(list.length, "event")}</Typography.Text>
+                      </Flex>
+                      {view === "cards" ? (
+                        <Row gutter={[12, 12]}>
+                          {list.map((e) => (
+                            <Col key={e.id} xs={24} sm={12} lg={8} xl={6}>
+                              <ReviewEventCard
+                                event={e}
+                                active={e.id === activeEventId}
+                                selected={selectedIds.has(e.id)}
+                                compact={false}
+                                previewing={previewId === e.id}
+                                timeConfig={timeConfig}
+                                onOpen={openEvent}
+                                onToggleSelect={toggleSelected}
+                                onPreviewStart={setPreviewId}
+                                onPreviewEnd={(id) => setPreviewId((cur) => (cur === id ? undefined : cur))}
+                              />
+                            </Col>
+                          ))}
+                        </Row>
+                      ) : (
+                        <Flex vertical gap={8}>
+                          {list.map((e) => (
+                            <ReviewEventCard
+                              key={e.id}
+                              event={e}
+                              active={e.id === activeEventId}
+                              selected={selectedIds.has(e.id)}
+                              compact
+                              previewing={previewId === e.id}
+                              timeConfig={timeConfig}
+                              onOpen={openEvent}
+                              onToggleSelect={toggleSelected}
+                              onPreviewStart={setPreviewId}
+                              onPreviewEnd={(id) => setPreviewId((cur) => (cur === id ? undefined : cur))}
+                            />
+                          ))}
+                        </Flex>
+                      )}
+                    </div>
+                  ))}
+                </Flex>
+              )
+            ) : events.loading ? (
+              <Row gutter={[12, 12]} role="status" aria-label="Loading events">
+                {[0, 1, 2, 3].map((i) => (
+                  <Col key={i} xs={24} sm={12} lg={8} xl={6}>
+                    <Card size="small">
+                      <Skeleton active paragraph={{ rows: 2 }} />
+                    </Card>
+                  </Col>
+                ))}
+              </Row>
+            ) : null}
+          </div>
+        </>
+      )}
 
       <EventDetailDrawer
+        open={!!selectedId}
         event={selected}
+        loading={detailLoading}
+        loadError={loadError}
+        onRetry={() => {
+          linkedReqRef.current = undefined;
+          setLinked(undefined);
+          setLinkedTurn((n) => n + 1);
+        }}
         prev={prevEvent}
         next={nextEvent}
         position={position}
-        onClose={() => {
-          setSelected(undefined);
-          setActionError(undefined);
-        }}
+        onClose={closeDrawer}
+        onAfterClose={afterClose}
         onNavigate={navigateTo}
         onDelete={remove}
         deleting={deleting}
-        error={actionError}
+        actionError={actionError}
         onDismissError={() => setActionError(undefined)}
+        timeConfig={timeConfig}
+        shareUrl={shareUrl}
+        playbackUrl={selected ? playbackHashForEvent(selected, timeConfig) : undefined}
       />
     </Flex>
   );

@@ -51,6 +51,58 @@ describe("LogsPanel", () => {
     const pre = document.querySelector("pre.sys-log-pre");
     expect(pre?.textContent).toContain("Aerie logs to its standard error; see docker logs.");
     expect(screen.getByText(/1 line from \/api\/logs\/aerie/)).toBeInTheDocument();
+    const logRegion = screen.getByLabelText("Node log");
+    expect(logRegion.tagName.toLowerCase()).toBe("pre");
+    expect(logRegion).toHaveAttribute("tabindex", "0");
+    expect(logRegion).toHaveAttribute("role", "region");
+  });
+
+  it("ellipsizes long object keys with the full key available in title", () => {
+    const longKey = `cam0/2026/12/22/${"very-long-segment_".repeat(8)}clip_m64.ts`;
+    render(
+      <LogsPanel
+        overview={{
+          ...richOverview,
+          uploads: {
+            ...richOverview.uploads,
+            log: [
+              {
+                time: "2026-12-22T08:20:30Z",
+                camera: "cam0",
+                key: longKey,
+                size: 1_000_000,
+                sent: 1_000_000,
+                attempt: 1,
+                ok: true,
+                duration: 0.1,
+              },
+            ],
+          },
+        }}
+        details={richDetails}
+      />,
+    );
+    const key = screen.getByText(longKey);
+    expect(key).toHaveClass("sys-obj-key");
+    expect(key).toHaveAttribute("title", longKey);
+  });
+
+  it("shows the stats-off notice for server history and node log without raw errors", () => {
+    render(
+      <LogsPanel
+        overview={richOverview}
+        details={{
+          history: [],
+          recordingDays: [],
+          statsApiAvailable: false,
+          statsError: "Not available – extended stats API is off on this node.",
+        }}
+      />,
+    );
+    expect(screen.getAllByText("Not available – extended stats API is off on this node.").length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/404/)).not.toBeInTheDocument();
+    // Upload activity comes from Aerie's own overview and still renders.
+    expect(screen.getByText("Some recent uploads failed")).toBeInTheDocument();
   });
 
   it("shows honest unavailable states for overview, history and logs", () => {

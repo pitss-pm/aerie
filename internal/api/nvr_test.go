@@ -93,8 +93,9 @@ func TestNVR(t *testing.T) {
 	if r := do("GET", "/api/events/nope", "", c); r.StatusCode != 404 {
 		t.Fatalf("unknown event: %d", r.StatusCode)
 	}
-	if r := do("GET", "/aerie/storage", "", nil); r.StatusCode != 302 {
-		t.Fatalf("settings page without a session: %d", r.StatusCode)
+	redirect := do("GET", "/aerie/storage", "", nil)
+	if redirect.StatusCode != 302 || redirect.Header.Get("Location") != "/aerie/#/settings?tab=storage" {
+		t.Fatalf("settings redirect without a session: %d %q", redirect.StatusCode, redirect.Header.Get("Location"))
 	}
 	for _, m := range []struct{ method, path string }{{"PUT", "/api/aerie/retention"}, {"POST", "/api/aerie/retention/preview"}} {
 		if r := do(m.method, m.path, `{}`, nil); r.StatusCode != 401 {

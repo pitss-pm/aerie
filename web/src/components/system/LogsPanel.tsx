@@ -2,8 +2,9 @@
 import { Alert, Card, Empty, Progress, Space, Table, Tag, Typography, theme } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { count, size } from "../../lib/format";
-import { formatWhen, historyFps, percent, relativeTime } from "../../lib/system";
+import { formatWhen, historyFps, historyTimes, percent, relativeTime } from "../../lib/system";
 import type { Overview, UploadEvent } from "../../hooks/useSystemOverview";
+import { STATS_API_OFF } from "../../hooks/useSystemDetails";
 import type { SystemDetails } from "../../hooks/useSystemDetails";
 import Sparkline from "./Sparkline";
 import { Facts, SectionHead } from "./parts";
@@ -149,7 +150,9 @@ export default function LogsPanel({ overview, overviewError, details }: Props) {
         </Card>
 
         <Card size="small" title="Server stats history" style={{ width: "100%" }}>
-          {details.historyError && details.history.length === 0 ? (
+          {details.statsApiAvailable === false ? (
+            <Typography.Text type="secondary">{STATS_API_OFF}</Typography.Text>
+          ) : details.historyError && details.history.length === 0 ? (
             <Typography.Text type="secondary">
               Server stats history is unavailable: {details.historyError}
             </Typography.Text>
@@ -173,6 +176,8 @@ export default function LogsPanel({ overview, overviewError, details }: Props) {
                   { name: "Motion fps", values: fps.detect, color: token.colorInfo },
                 ]}
                 height={64}
+                times={historyTimes(details.history)}
+                formatValue={(n) => `${n.toFixed(1)} fps`}
                 ariaLabel="Server stats history: camera and motion frames per second"
               />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -183,13 +188,18 @@ export default function LogsPanel({ overview, overviewError, details }: Props) {
         </Card>
 
         <Card size="small" title="Node log" style={{ width: "100%" }}>
-          {details.logs ? (
+          {details.statsApiAvailable === false ? (
+            <Typography.Text type="secondary">{STATS_API_OFF}</Typography.Text>
+          ) : details.logs ? (
             <>
               {details.logs.lines.length === 0 ? (
                 <Typography.Text type="secondary">The node returned an empty log.</Typography.Text>
               ) : (
                 <pre
                   className="sys-log-pre"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Node log"
                   style={{ background: token.colorFillQuaternary, color: token.colorText, border: `1px solid ${token.colorBorderSecondary}` }}
                 >
                   {details.logs.lines.join("\n")}

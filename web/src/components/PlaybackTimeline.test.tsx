@@ -37,8 +37,8 @@ function setup(overrides: Partial<Parameters<typeof PlaybackTimeline>[0]> = {}) 
   return { ...props, track };
 }
 
-const pointer = (type: string, clientX: number) =>
-  new MouseEvent(type, { clientX, bubbles: true, cancelable: true, button: 0 });
+const pointer = (type: string, clientX: number, clientY = 0) =>
+  new MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true, button: 0 });
 
 beforeEach(() => {
   stubAntdEnvironment();
@@ -173,5 +173,47 @@ describe("PlaybackTimeline", () => {
 
     fireEvent(track, pointer("pointermove", (2 / 24) * 1000));
     expect(screen.getByRole("tooltip")).toHaveTextContent("02:00:00 · No recording");
+  });
+
+  it("redos labels and aria text into the configured 12 hour clock", () => {
+    const cursor = from + 10 * 3600 + 600;
+    const { track } = setup({
+      clock: { hour12: true },
+      cursor,
+      selection: { from: from + 10 * 3600, to: cursor },
+    });
+
+    expect(screen.getByText("Cursor 10:10:00 AM")).toBeInTheDocument();
+    expect(screen.getByText("10:10:00 AM", { selector: "div" })).toBeInTheDocument();
+    expect(track).toHaveAttribute("aria-valuetext", "10:10:00 AM, recorded");
+    expect(screen.getByRole("button", { name: "Event person at 10:10:00 AM" })).toBeInTheDocument();
+    expect(screen.getByText("10:00:00 AM – 10:10:00 AM · 10m 0s")).toBeInTheDocument();
+    // Tick labels switch to AM/PM too.
+    expect(screen.getByText("12:00 PM")).toBeInTheDocument();
+  });
+
+  it("redos timeline times into the configured timezone", () => {
+    const cursor = from + 10 * 3600 + 600;
+    const clock = { hour12: false, timezone: "UTC" };
+    setup({ clock, cursor });
+    const expected = timeOf(cursor, clock);
+    expect(screen.getByText(`Cursor ${expected}`)).toBeInTheDocument();
+    expect(screen.getByText(expected, { selector: "div" })).toBeInTheDocument();
+  });
+
+  it("reports scrubbing while the handlebar moves and seeks only on release", () => {
+    const cursor = from + 10 * 3600;
+    const onScrubbing = vi.fn();
+    const { track, onSeek } = setup({ cursor, onScrubbing });
+
+    fireEvent(track, pointer("pointerdown", (10 / 24) * 1000, 10));
+    fireEvent(track, pointer("pointermove", (10.25 / 24) * 1000, 10));
+    expect(onScrubbing).toHaveBeenCalledWith(true, from + 10 * 3600 + 900);
+    expect(onSeek).not.toHaveBeenCalled();
+
+    fireEvent(track, pointer("pointerup", (10.25 / 24) * 1000, 10));
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    expect(onSeek).toHaveBeenCalledWith(from + 10 * 3600 + 900);
+    expect(onScrubbing).toHaveBeenLastCalledWith(false, null);
   });
 });

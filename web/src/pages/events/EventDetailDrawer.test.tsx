@@ -59,7 +59,21 @@ afterEach(() => {
 });
 
 describe("EventDetailDrawer", () => {
-  it("shows the snapshot, seekable clip with MP4 fallback, metadata and download links", async () => {
+  it("starts the clip on the seekable HLS VOD playlist when the browser can play it", () => {
+    // jsdom has neither Media Source nor HLS; make it report HLS support so the
+    // player keeps the seekable VOD video element.
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    renderDrawer();
+
+    const vod = document.querySelector('video[data-clip-player="vod"]') as HTMLVideoElement;
+    expect(vod).not.toBeNull();
+    expect(vod).toHaveAttribute("data-vod-src", clipVodUrl(person));
+    expect(vod).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
+    expect(vod).toHaveAttribute("controls");
+    expect(vod).toHaveAttribute("aria-label", "Clip of person event on front");
+  });
+
+  it("shows the snapshot, clip fallback, metadata and download links", async () => {
     renderDrawer();
 
     expect(screen.getAllByText("front").length).toBeGreaterThan(0);
@@ -69,14 +83,6 @@ describe("EventDetailDrawer", () => {
 
     const snapshot = screen.getByAltText("Snapshot of person on front");
     expect(snapshot).toHaveAttribute("src", "/api/events/ev-1/snapshot.jpg");
-
-    // The clip starts on the seekable HLS VOD playlist around the event.
-    const vod = document.querySelector('video[data-clip-player="vod"]') as HTMLVideoElement;
-    expect(vod).not.toBeNull();
-    expect(vod).toHaveAttribute("data-vod-src", clipVodUrl(person));
-    expect(vod).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
-    expect(vod).toHaveAttribute("controls");
-    expect(vod).toHaveAttribute("aria-label", "Clip of person event on front");
 
     // jsdom has no MSE, so the player falls back to the download stream with
     // an honest warning instead of failing silently.

@@ -75,7 +75,9 @@ const runner: Event = {
 
 function stubDay() {
   return stubFetch((url) => {
+    if (url === "/api/config") return jsonResponse({ ui: { time_format: "24hour" } });
     if (url === "/api/cameras") return jsonResponse(cameras);
+    if (url.startsWith("/api/events/summary")) return jsonResponse([]);
     if (url.startsWith("/api/front/recordings/summary")) return jsonResponse(summary);
     if (url.startsWith("/api/front/recordings?")) return jsonResponse([recA, recB]);
     if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [today]: true });
@@ -104,6 +106,8 @@ const xAt = (t: number, width = 1000) => ((t - from) / (before - from)) * width;
 
 beforeEach(() => {
   stubAntdEnvironment();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
   vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
 });
 

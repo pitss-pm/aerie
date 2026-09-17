@@ -30,10 +30,11 @@ describe("settings ui helpers", () => {
   it("reports numeric changes and clears to null", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    render(<NumberField id="n" ariaLabel="Count" value={12} onChange={onChange} min={1} unit="days" />);
+    const { rerender } = render(<NumberField id="n" ariaLabel="Count" value={12} onChange={onChange} min={1} unit="days" />);
     const input = screen.getByLabelText("Count");
     expect(input).toHaveValue("12");
     expect(input).toHaveAttribute("aria-valuemin", "1");
+    expect(input).toHaveAttribute("inputmode", "numeric");
     expect(screen.getByText("days")).toBeInTheDocument();
 
     await user.clear(input);
@@ -41,6 +42,14 @@ describe("settings ui helpers", () => {
 
     await user.type(input, "7");
     expect(onChange).toHaveBeenLastCalledWith(7);
+
+    rerender(
+      <>
+        <NumberField id="n" ariaLabel="Count" value={12} onChange={onChange} min={1} unit="days" />
+        <NumberField id="d" ariaLabel="Decimal" value={1.5} onChange={onChange} inputMode="decimal" unit="s" />
+      </>,
+    );
+    expect(screen.getByLabelText("Decimal")).toHaveAttribute("inputmode", "decimal");
   });
 
   it("renders feedback alerts by kind and hides when empty", () => {

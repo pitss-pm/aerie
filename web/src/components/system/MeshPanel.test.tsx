@@ -102,4 +102,52 @@ describe("MeshPanel", () => {
     expect(screen.getByText("no peers")).toBeInTheDocument();
     expect(screen.getByText("Aerie 0.5%")).toBeInTheDocument();
   });
+
+  it("warns on weak links with loss above 10% or rtt above 250 ms and shows 0.0 ms for a zero rtt", () => {
+    const weakMesh = {
+      ...mesh,
+      members: mesh.members.map((m) =>
+        m.id === "alpha"
+          ? {
+              ...m,
+              links: {
+                edge: { rtt: 300, loss: 0.25, hops: 2 },
+                beta: { rtt: 0, loss: 0.05, hops: 1 },
+              },
+            }
+          : m,
+      ),
+    };
+    render(<MeshPanel mesh={weakMesh} />);
+    const weak = screen.getByText(/⚠ edge/);
+    expect(weak).toHaveClass("ant-tag-warning");
+    expect(weak).toHaveTextContent("⚠ edge · 300.0 ms · 25% loss · 2 hops");
+    expect(screen.getByLabelText("Weak link to edge: 25% loss, 300.0 ms")).toBeInTheDocument();
+    // beta is not weak (5% loss, 0 ms) and still reports a known zero rtt.
+    expect(screen.getByText("beta · 0.0 ms · 5% loss · 1 hop")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Weak link to beta/)).not.toBeInTheDocument();
+  });
+
+  it("lists all ten recent uploads from a node instead of silently dropping entries after six", () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({
+      time: "2026-12-22T08:20:30Z",
+      camera: "cam1",
+      key: `cam1/2026/12/22/clip_${i}_m64.ts`,
+      size: 1_000_000,
+      sent: 1_000_000,
+      attempt: 1,
+      ok: true,
+      duration: 0.25,
+    }));
+    const logMesh = {
+      ...mesh,
+      members: mesh.members.map((m) => (m.id === "edge" ? { ...m, load: { ...m.load, upload_log: ten } } : m)),
+    };
+    render(<MeshPanel mesh={logMesh} overview={richOverview} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show node details for edge" }));
+    for (let i = 0; i < 10; i++) {
+      expect(screen.getByText(`cam1/2026/12/22/clip_${i}_m64.ts`)).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/Showing 6 of 10/)).not.toBeInTheDocument();
+  });
 });

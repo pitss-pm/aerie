@@ -120,8 +120,9 @@ func (a *nvrAPI) recordingHours(w http.ResponseWriter, r *http.Request, cam stri
 		last.Motion += rec.Motion
 		last.Duration = int(last.length.Round(time.Second).Seconds())
 	})
-	// Events are what the UI marks on the timeline, per hour and day.
-	for _, e := range a.s.n.Events().List(event.Filter{}) {
+	// Events are what the UI marks on the timeline, per hour and day. Only the
+	// requested camera's events count, as the summary is per camera.
+	for _, e := range a.s.n.Events().List(event.Filter{Cameras: []string{cam}}) {
 		t := time.UnixMilli(int64(e.StartTime * 1000)).In(zone)
 		if h := byHour[t.Format("2006-01-02")+"|"+t.Format("15")]; h != nil {
 			h.Events++
