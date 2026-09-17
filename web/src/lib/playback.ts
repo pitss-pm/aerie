@@ -54,15 +54,275 @@ export function formatPlaybackTime(seconds: number): string {
   return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
 
-export const timeOf = (t: number) => dayjs.unix(t).format("HH:mm:ss");
-export const hourOf = (t: number) => dayjs.unix(t).format("HH:mm");
-export const dayKey = (t: number) => dayjs.unix(t).format(DAY);
+export const timeOf = (t: number, clock?: PlaybackClock) =>
+  clock ? clockTime(t, clock) : dayjs.unix(t).format("HH:mm:ss");
+export const hourOf = (t: number, clock?: PlaybackClock) =>
+  clock ? clockHour(t, clock) : dayjs.unix(t).format("HH:mm");
+export const dayKey = (t: number, timezone?: string) => zonedDayKey(t, timezone);
 
-// dayBounds is the [from, before) range in unix seconds a local day covers.
-// Adding a day, rather than 24 hours, keeps it right when clocks change.
-export function dayBounds(day: string): [number, number] {
-  const start = dayjs(day).startOf("day");
-  return [start.unix(), start.add(1, "day").unix()];
+// --- Clock format and timezone ---------------------------------------------
+// The UI reads ui.time_format and ui.timezone from /api/config. "24hour" and
+// "12hour" are explicit; "browser" follows the browser locale's preference.
+export type PlaybackClock = { hour12: boolean; timezone?: string };
+
+export const DEFAULT_CLOCK: PlaybackClock = { hour12: false };
+
+export function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+function localeUses24Hour(): boolean {
+  try {
+    const hour = new Intl.DateTimeFormat(undefined, { hour: "numeric" })
+      .formatToParts(new Date(2020, 0, 1, 13))
+      .find((p) => p.type === "hour")?.value;
+    return hour?.length === 2;
+  } catch {
+    return true;
+  }
+}
+
+export function clockFromConfig(ui?: { time_format?: string; timezone?: string } | null): PlaybackClock {
+  const timezone = ui?.timezone?.trim() || undefined;
+  const format = ui?.time_format;
+  const hour12 = format === "12hour" ? true : format === "24hour" ? false : !localeUses24Hour();
+  return { hour12, timezone };
+}
+
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function clockFormatter(hour12: boolean, timezone?: string): Intl.DateTimeFormat {
+  const key = `${hour12 ? "12" : "24"}|${timezone ?? ""}`;
+  let f = clockFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: hour12 ? "h12" : "h23",
+    });
+    clockFormatters.set(key, f);
+  }
+  return f;
+}
+
+function clockFields(t: number, clock: PlaybackClock) {
+  const out: Record<string, string> = {};
+  for (const p of clockFormatter(clock.hour12, clock.timezone).formatToParts(new Date(t * 1000))) {
+    if (p.type !== "literal") out[p.type] = p.value;
+  }
+  const period = clock.hour12 && out.dayPeriod ? ` ${out.dayPeriod}` : "";
+  return { hour: out.hour, minute: out.minute, second: out.second, period };
+}
+
+function clockTime(t: number, clock: PlaybackClock): string {
+  const p = clockFields(t, clock);
+  return `${p.hour}:${p.minute}:${p.second}${p.period}`;
+}
+
+function clockHour(t: number, clock: PlaybackClock): string {
+  const p = clockFields(t, clock);
+  return `${p.hour}:${p.minute}${p.period}`;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+function zonedParts(t: number, timezone: string): { day: string; hour: number } {
+  const out: Record<string, string> = {};
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+  for (const p of f.formatToParts(new Date(t * 1000))) out[p.type] = p.value;
+  return { day: `${out.year}-${out.month}-${out.day}`, hour: Number(out.hour) };
+}
+
+function zonedDayKey(t: number, timezone?: string): string {
+  if (!timezone || timezone === browserTimeZone()) return dayjs.unix(t).format(DAY);
+  try {
+    return zonedParts(t, timezone).day;
+  } catch {
+    return dayjs.unix(t).format(DAY);
+  }
+}
+
+// zoneOffset is how many seconds the timezone is ahead of UTC at an instant.
+function zoneOffset(t: number, timezone: string): number {
+  const out: Record<string, string> = {};
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  for (const p of f.formatToParts(new Date(t * 1000))) out[p.type] = p.value;
+  const asUTC = Date.UTC(
+    Number(out.year),
+    Number(out.month) - 1,
+    Number(out.day),
+    Number(out.hour),
+    Number(out.minute),
+    Number(out.second),
+  );
+  return asUTC / 1000 - t;
+}
+
+function localWall(t: number, offsetAt: (t: number) => number): number {
+  return t + offsetAt(t);
+}
+
+// localToInstant turns a local wall clock time (seconds as if UTC) into the
+// first instant it names. A wall time skipped by a forward clock change maps
+// to the first instant after the jump.
+function localToInstant(wall: number, offsetAt: (t: number) => number): number {
+  let t = wall - offsetAt(wall);
+  for (let i = 0; i < 4; i++) {
+    const next = wall - offsetAt(t);
+    if (next === t) break;
+    t = next;
+  }
+  if (localWall(t, offsetAt) < wall) {
+    let lo = t;
+    let hi = t + 7200;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (localWall(mid, offsetAt) >= wall) hi = mid;
+      else lo = mid;
+    }
+    t = hi;
+  }
+  return t;
+}
+
+function parseDay(day: string): [number, number, number] {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return [1970, 1, 1];
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+const browserOffset = (t: number) => -new Date(t * 1000).getTimezoneOffset() * 60;
+
+function offsetFor(timezone?: string): (t: number) => number {
+  if (timezone && timezone !== browserTimeZone()) {
+    try {
+      zoneOffset(0, timezone);
+      return (t) => zoneOffset(t, timezone);
+    } catch {
+      // Unknown timezone name: fall back to the browser's.
+    }
+  }
+  return (t) => -new Date(t * 1000).getTimezoneOffset() * 60;
+}
+
+// dayBounds is the [from, before) range in unix seconds a local day covers in
+// the given timezone (the browser's when left out). Adding a day, rather than
+// 24 hours, keeps it right when clocks change.
+export function dayBounds(day: string, timezone?: string): [number, number] {
+  const offsetAt = offsetFor(timezone);
+  if (offsetAt === browserOffset) {
+    const start = dayjs(day).startOf("day");
+    return [start.unix(), start.add(1, "day").unix()];
+  }
+  const [y, m, d] = parseDay(day);
+  const wallStart = Date.UTC(y, m - 1, d) / 1000;
+  const wallNext = Date.UTC(y, m - 1, d + 1) / 1000;
+  return [localToInstant(wallStart, offsetAt), localToInstant(wallNext, offsetAt)];
+}
+
+// HourSpan is one cell of the day's hour strip. index is the cell's position
+// from the start of the day; hour is the local wall clock hour it starts in.
+// On clock-change days there are 23 or 25 cells and index no longer equals
+// hour: a skipped hour has no cell and a repeated hour has two.
+export type HourSpan = { index: number; hour: number; key: string; from: number; to: number };
+
+export function hourSpans(day: string, timezone?: string): HourSpan[] {
+  const offsetAt = offsetFor(timezone);
+  const [from, before] = dayBounds(day, timezone);
+  const spans: HourSpan[] = [];
+  let t = from;
+  while (t < before) {
+    const offset = offsetAt(t);
+    let next = t + 3600;
+    if (next >= before) {
+      next = before;
+    } else if (offsetAt(next - 1) !== offset) {
+      // A clock change inside this hour: cut the cell at the change.
+      let lo = t;
+      let hi = next - 1;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (offsetAt(mid) === offset) lo = mid;
+        else hi = mid;
+      }
+      next = hi;
+    }
+    if (next <= t) {
+      t += 1;
+      continue;
+    }
+    const local = ((t + offset) % 86400 + 86400) % 86400;
+    const hour = Math.floor(local / 3600);
+    spans.push({ index: spans.length, hour, key: pad2(hour), from: t, to: next });
+    t = next;
+  }
+  return spans;
+}
+
+// hourRange is the wall clock range of one local hour of a day. On days with
+// a repeated hour it returns the first occurrence; use hourSpans to tell them
+// apart.
+export function hourRange(day: string, hour: number, timezone?: string): PlaybackRange {
+  const spans = hourSpans(day, timezone);
+  const found = spans.find((s) => s.hour === hour);
+  if (found) return { from: found.from, to: found.to };
+  const start = dayjs(day).startOf("day").add(hour, "hour");
+  return { from: start.unix(), to: start.add(1, "hour").unix() };
+}
+
+// hourSpanLabels gives each hour cell its start and end wall clock labels,
+// e.g. "09:00" and "10:00", or "01:00" and "03:00" across a skipped hour.
+function wallHourLabel(hour: number, clock?: PlaybackClock): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (!clock?.hour12) return `${pad2(h)}:00`;
+  const period = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${pad2(h12)}:00 ${period}`;
+}
+
+export function hourSpanLabels(
+  spans: HourSpan[],
+  clock?: PlaybackClock,
+  timezone?: string,
+): { start: string; end: string }[] {
+  const effective: PlaybackClock | undefined =
+    clock || timezone ? { hour12: clock?.hour12 ?? false, timezone: clock?.timezone ?? timezone } : undefined;
+  return spans.map((span, i) => {
+    const start = hourOf(span.from, effective);
+    const next = spans[i + 1];
+    let end: string;
+    if (next) {
+      // Normally the next cell starts at the end of this hour; across a
+      // skipped hour that shows 01:00 – 03:00, and in a repeated hour the
+      // second cell starts at the same wall time so the hour ends at +1.
+      end = next.hour > span.hour ? hourOf(next.from, effective) : wallHourLabel(span.hour + 1, effective);
+    } else {
+      end = effective?.hour12 ? wallHourLabel(24, effective) : "24:00";
+    }
+    return { start, end };
+  });
 }
 
 // recordingEnd is when a recording stopped, falling back to its duration.
@@ -71,11 +331,18 @@ export function recordingEnd(r: Recording): number {
 }
 
 // rangeLabel shows a wall clock range, noting when it runs into later days.
-export function rangeLabel(from: number, to: number): string {
-  const a = dayjs.unix(from);
-  const b = dayjs.unix(to);
-  const days = b.startOf("day").diff(a.startOf("day"), "day");
-  return `${a.format("HH:mm:ss")} – ${b.format("HH:mm:ss")}${days > 0 ? ` (+${days}d)` : ""}`;
+export function rangeLabel(from: number, to: number, clock?: PlaybackClock): string {
+  const tz = clock?.timezone;
+  const dayIndex = (t: number) => {
+    if (tz && tz !== browserTimeZone()) {
+      const [y, m, d] = zonedDayKey(t, tz).split("-").map(Number);
+      return Date.UTC(y, m - 1, d) / 86400000;
+    }
+    const d = dayjs.unix(t);
+    return Date.UTC(d.year(), d.month(), d.date()) / 86400000;
+  };
+  const days = dayIndex(to) - dayIndex(from);
+  return `${timeOf(from, clock)} – ${timeOf(to, clock)}${days > 0 ? ` (+${days}d)` : ""}`;
 }
 
 // snapRange orders two times.
@@ -194,10 +461,40 @@ export function summaryTotals(hours: SummaryHour[]) {
   );
 }
 
-// hourRange is the wall clock range of one local hour of a day.
-export function hourRange(day: string, hour: number): PlaybackRange {
-  const start = dayjs(day).startOf("day").add(hour, "hour");
-  return { from: start.unix(), to: start.add(1, "hour").unix() };
+// WallTime is a time of day as picked in a time picker.
+export type WallTime = { hour: number; minute: number; second: number; millisecond?: number };
+
+// wallTimeOnDay turns a wall clock time of day into a unix time on the day
+// the spans belong to. On a repeated hour it picks the first occurrence; a
+// skipped hour falls back to the day's offset.
+export function wallTimeOnDay(dayFrom: number, spans: HourSpan[], t: WallTime): number {
+  const span = spans.find((s) => s.hour === t.hour);
+  const base = span ? span.from : dayFrom + t.hour * 3600;
+  return base + t.minute * 60 + t.second + (t.millisecond ?? 0) / 1000;
+}
+
+// pickerRange resolves a same-day range picker value. Midnight as the end
+// time means the end of the day; a pick that would cross midnight (end before
+// start) is rejected with a message instead of silently moving to another day.
+export function pickerRange(
+  dayFrom: number,
+  dayBefore: number,
+  spans: HourSpan[],
+  startT: WallTime,
+  endT: WallTime,
+): { range?: PlaybackRange; error?: string } {
+  const start = wallTimeOnDay(dayFrom, spans, startT);
+  let end = wallTimeOnDay(dayFrom, spans, endT);
+  if (end <= start) {
+    const midnight =
+      endT.hour === 0 && endT.minute === 0 && endT.second === 0 && (endT.millisecond ?? 0) === 0;
+    if (midnight) end = dayBefore;
+    else return { error: "The range must end after it starts on the same day." };
+  }
+  const from = Math.max(dayFrom, Math.min(dayBefore, start));
+  const to = Math.max(dayFrom, Math.min(dayBefore, end));
+  if (to <= from) return { error: "The range must end after it starts on the same day." };
+  return { range: { from, to } };
 }
 
 // motionBins places motion bins in the slots of a range, with null for empty
@@ -255,4 +552,240 @@ export async function downloadSnapshot(url: string, filename: string): Promise<v
   a.remove();
   // Some browsers need the link to stay valid until the download starts.
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+// --- Address bar state ------------------------------------------------------
+// The Playback view keeps camera, day, selected range and filter in the hash
+// query (#/playback?camera=...&day=...&from=...&to=...&filter=...), so a
+// reload, a shared link or Back/Forward restores the same view.
+
+export type PlaybackHashState = {
+  camera?: string;
+  day?: string;
+  range: PlaybackRange | null;
+  filter: RecordingFilter;
+};
+
+export function hashQuery(hash: string): string {
+  const i = hash.indexOf("?");
+  return i === -1 ? "" : hash.slice(i + 1);
+}
+
+export function validDay(raw: string | null | undefined): string | undefined {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return undefined;
+  const d = dayjs(raw);
+  return d.isValid() && d.format(DAY) === raw ? raw : undefined;
+}
+
+const unixParam = (t: number) => String(Math.round(t * 1000) / 1000);
+
+export function playbackStateFromHash(hash: string): PlaybackHashState {
+  const q = new URLSearchParams(hashQuery(hash));
+  const camera = q.get("camera")?.trim() || undefined;
+  const day = validDay(q.get("day"));
+  const rawFilter = q.get("filter");
+  const filter: RecordingFilter = rawFilter === "motion" || rawFilter === "objects" ? rawFilter : "all";
+  const from = Number(q.get("from"));
+  const to = Number(q.get("to"));
+  let range: PlaybackRange | null = null;
+  if (q.has("from") && q.has("to") && Number.isFinite(from) && Number.isFinite(to) && from > 0 && to > from) {
+    range = clampSpan({ from, to });
+  }
+  return { camera, day, range, filter };
+}
+
+export function playbackHash(state: {
+  camera?: string;
+  day: string;
+  range?: PlaybackRange | null;
+  filter: RecordingFilter;
+}): string {
+  const q = new URLSearchParams();
+  if (state.camera) q.set("camera", state.camera);
+  q.set("day", state.day);
+  if (state.range && state.range.to > state.range.from) {
+    q.set("from", unixParam(state.range.from));
+    q.set("to", unixParam(state.range.to));
+  }
+  if (state.filter !== "all") q.set("filter", state.filter);
+  return `#/playback?${q.toString()}`;
+}
+
+// --- Clip download ----------------------------------------------------------
+
+// clipUrl is the endpoint that muxes a range's recordings into one MP4.
+export function clipUrl(camera: string, range: PlaybackRange): string {
+  return `/api/${encodeURIComponent(camera)}/start/${range.from.toFixed(3)}/end/${range.to.toFixed(3)}/clip.mp4`;
+}
+
+const safeCamera = (camera: string) => camera.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "camera";
+
+// clipFilename names a downloaded clip after the camera and its start time.
+export function clipFilename(camera: string, from: number): string {
+  return `aerie-${safeCamera(camera)}-${dayjs.unix(from).format("YYYYMMDD-HHmmss")}.mp4`;
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Some browsers need the link to stay valid until the download starts.
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+// downloadClip fetches a clip and saves it under filename. The server muxes
+// the recordings as the response streams, so this can take a while.
+export async function downloadClip(url: string, filename: string): Promise<void> {
+  const r = await fetch(url, { credentials: "same-origin" });
+  if (!r.ok) {
+    let message = r.statusText;
+    try {
+      const data = (await r.json()) as { message?: string };
+      message = data?.message || message;
+    } catch {
+      // not JSON: keep the status text
+    }
+    throw new Error(message || `The clip could not be downloaded (${r.status}).`);
+  }
+  saveBlob(await r.blob(), filename);
+}
+
+// --- Playback speed and mute preferences ------------------------------------
+// Saved in localStorage so they survive reloads and remounts. Keys are
+// Playback's own; a Settings control for the default rate can share them.
+export const PLAYBACK_RATE_KEY = "aerie-playback-rate";
+export const PLAYBACK_MUTED_KEY = "aerie-playback-muted";
+export const PLAYBACK_RATES = [0.5, 1, 2, 4, 8, 16] as const;
+export const SAFARI_PLAYBACK_RATES = [0.5, 1, 2] as const;
+
+// isSafari recognises Safari, including iOS Safari, where rates above 2x do
+// not work reliably.
+export function isSafari(ua?: string): boolean {
+  const s = ua ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  return /Safari/i.test(s) && !/Chrome|Chromium|CriOS|Android|Firefox|FxiOS|Edg|OPR/i.test(s);
+}
+
+export function playbackRates(ua?: string): number[] {
+  return isSafari(ua) ? [...SAFARI_PLAYBACK_RATES] : [...PLAYBACK_RATES];
+}
+
+export function loadPlaybackRate(ua?: string): number {
+  try {
+    const raw = localStorage.getItem(PLAYBACK_RATE_KEY);
+    const rate = raw == null ? NaN : Number(raw);
+    if (playbackRates(ua).includes(rate)) return rate;
+  } catch {
+    // storage unavailable
+  }
+  return 1;
+}
+
+export function savePlaybackRate(rate: number): void {
+  try {
+    localStorage.setItem(PLAYBACK_RATE_KEY, String(rate));
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function loadPlaybackMuted(): boolean {
+  try {
+    const raw = localStorage.getItem(PLAYBACK_MUTED_KEY);
+    if (raw === "false") return false;
+    if (raw === "true") return true;
+  } catch {
+    // storage unavailable
+  }
+  return true;
+}
+
+export function savePlaybackMuted(muted: boolean): void {
+  try {
+    localStorage.setItem(PLAYBACK_MUTED_KEY, muted ? "true" : "false");
+  } catch {
+    // storage unavailable
+  }
+}
+
+// --- Timeline clock adapter -------------------------------------------------
+// The shared timeline formats its labels in the browser's 24 hour clock. This
+// converter redos those strings ("HH:mm" or "HH:mm:ss") into the configured
+// clock and timezone for Playback's timeline adapter; it returns null when the
+// timeline's own formatting already matches.
+
+export function clockTextConverter(
+  clock: PlaybackClock | undefined,
+  from: number,
+  before: number,
+): ((text: string) => string) | null {
+  if (!clock) return null;
+  const tz = clock.timezone && clock.timezone !== browserTimeZone() ? clock.timezone : undefined;
+  if (!clock.hour12 && !tz) return null;
+
+  const map = new Map<string, string>();
+  if (tz) {
+    const start = Math.floor(from / 60) * 60;
+    for (let t = start; t <= before + 60; t += 60) {
+      const d = new Date(t * 1000);
+      const key = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      if (!map.has(key)) map.set(key, hourOf(t, { hour12: clock.hour12, timezone: tz }));
+    }
+  }
+
+  const insertSeconds = (base: string, ss: string | undefined): string => {
+    if (!ss) return base;
+    const m = /^(.*?)(\s+[AP]M)?$/.exec(base);
+    if (!m) return base;
+    return `${m[1]}:${ss}${m[2] ?? ""}`;
+  };
+
+  const convertToken = (hh: string, mm: string, ss: string | undefined): string | null => {
+    const hour = Number(hh);
+    const minute = Number(mm);
+    if (minute > 59 || hour > 24 || (hour === 24 && minute !== 0)) return null;
+    if (hour === 24) {
+      if (tz) return insertSeconds(hourOf(before, { hour12: clock.hour12, timezone: tz }), ss);
+      return clock.hour12 ? `12:${pad2(minute)}${ss ? `:${ss}` : ""} AM` : null;
+    }
+    if (map.size > 0) {
+      const base = map.get(`${pad2(hour)}:${pad2(minute)}`);
+      if (!base) return null;
+      return insertSeconds(base, ss);
+    }
+    const period = hour >= 12 ? "PM" : "AM";
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    return `${pad2(h12)}:${pad2(minute)}${ss ? `:${ss}` : ""} ${period}`;
+  };
+
+  return (text: string) =>
+    text.replace(
+      /\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/g,
+      (whole: string, hh: string, mm: string, ss: string | undefined, offset: number, str: string) => {
+        // Leave times that already carry an AM/PM suffix alone.
+        if (/^\s*[AP]M\b/.test(str.slice(offset + whole.length))) return whole;
+        const converted = convertToken(hh, mm, ss);
+        return converted ?? whole;
+      },
+    );
+}
+
+// --- Day activity markers ---------------------------------------------------
+
+export type EventSummaryGroup = { camera?: string; label?: string; day: string; count: number };
+
+// eventDaysFromSummary sums /api/events/summary groups into a day -> count
+// map for one camera, used for the calendar's event marker.
+export function eventDaysFromSummary(groups: EventSummaryGroup[] | undefined, camera?: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const g of groups ?? []) {
+    if (!g?.day) continue;
+    if (camera && g.camera && g.camera !== camera) continue;
+    out[g.day] = (out[g.day] ?? 0) + (g.count || 0);
+  }
+  return out;
 }
