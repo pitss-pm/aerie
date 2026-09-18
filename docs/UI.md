@@ -170,10 +170,24 @@ static routes stay available:
   (stream stats, reload, snapshot, expand), and the expanded dialog adds
   fullscreen/fullscreen lock, PiP, zoom/pan and a link to the camera's Events.
   The empty pool links to the SPA Settings cameras tab.
-- **Events** shows `GET /api/events` in a table (desktop) or cards (phone)
-  with time, thumbnail, camera, label, score and state, filters, sorting,
-  paging, a detail drawer (snapshot/clip downloads, delete) and polling while
-  live updates are on.
+- **Events** lists events from `GET /api/events` with server-side filtering
+  (camera or camera group, label, zone, sub-label, min/max score, clip and
+  snapshot flags, time range), sorting and paging (`offset`/`limit` with
+  `X-Total-Count`), so every retained event is reachable. Filters, sort, page,
+  view (`table`/`grid`/`summary`), column count and the open event live in the
+  hash and the view preference is kept in `localStorage`. Thumbnails are
+  `/api/events/{id}/thumbnail.jpg` with metadata tooltips, score/label/time
+  overlays and a muted hover preview; the activity calendar reads
+  `/api/events/summary` and `/api/recordings/summary` for day markers, and
+  `/api/sub_labels` and `config.camera_groups` fill the filter choices. Live
+  updates arrive on the `/ws` `events` topic with focus refresh and a 10 second
+  poll as fallback, and a pill counts new events. **View** opens the detail
+  drawer: snapshot, a seekable HLS clip from
+  `/vod/{camera}/start/{from}/end/{to}/index.m3u8` (falling back to the MP4
+  download stream with a warning when VOD is unavailable), metadata,
+  downloads, copy link, **Open in Playback** (`#/playback?camera=&day=&at=`),
+  previous/next and a styled delete confirmation. Times follow `ui` in
+  `/api/config` (`time_format`, `timezone`, `date_style`, `time_style`).
 - **Playback** watches one camera's day: camera and day pickers (future
   dates disabled; recording and event markers), hour strip with real DST hour
   cells, the shared seekable timeline, a recordings list (motion/objects
@@ -378,7 +392,11 @@ All other JSON writes still need `api.token` on the server (403 otherwise).
 | Auth | `POST /api/login` (JSON `{user, password}`), `GET /api/logout` → 303 `/login` |
 | Live | `GET /api/cameras` (10s), `GET /api/aerie/overview` (4s while cameras exist), websocket `/live/mse/api/ws?src=<camera>` |
 | Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached), `GET /api/cameras/<camera>/latest.jpg` (stills/snapshots) |
-| Events | `GET /api/events`, `GET /api/events/{id}`, `DELETE /api/events/{id}`, `GET /api/events/{id}/thumbnail.jpg`, `GET /api/events/{id}/snapshot.jpg`, `GET /api/events/{id}/clip.mp4`; options from `/api/cameras`, `/api/labels`, `/api/config` |
+| Events | `GET /api/events` (`cameras`/`groups`/`labels`/`zones`/`sub_labels`, `after`, `before`, `min_score`, `max_score`, `has_clip`, `has_snapshot`, `sort`, `offset`, `limit`; `X-Total-Count`) |
+| Events | `GET /api/events/{id}`, `/thumbnail.jpg`, `/snapshot.jpg`, `/clip.mp4`, `DELETE /api/events/{id}` |
+| Events | `GET /api/events/summary`, `/api/recordings/summary`, `/api/cameras`, `/api/labels`, `/api/sub_labels`, `/api/config` |
+| Events | `GET /vod/{camera}/start/{from}/end/{to}/index.m3u8` (plus `/media/...` segments) |
+| Events | websocket `/ws` (`events` topic) |
 | Playback | `GET /api/cameras`, `GET /api/config` |
 | Playback | `GET /api/{camera}/recordings`, `GET /api/{camera}/recordings/summary?timezone=…` |
 | Playback | `GET /api/recordings/summary`, `GET /api/events?…&limit=500`, `GET /api/events/summary`, `GET /api/review/activity/motion` |

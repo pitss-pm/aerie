@@ -20,7 +20,7 @@ is "none". Switches that are not implemented show as off.
 | Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
 | Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
-| Events, snapshots | kept in memory, from motion boxes or a detection model; Review page covers events, filters, timeline, Motion mode, previews, deep links and bulk delete. Alerts/Detections severity counts, reviewed state (`/api/review*`), exports and explore remain API-limited (501 or empty) |
+| Events, snapshots | kept in memory, with camera/label/zone/sub-label/score/media/time filters, sorting, `offset`/`limit` paging and `X-Total-Count` on `/api/events`, filtered `/api/events/summary`, `/api/sub_labels`, and seekable HLS VOD event clips; the Review page covers events, filters, timeline, Motion mode, previews, deep links and bulk delete. Review severity counts, reviewed state (`/api/review*`), exports and explore search are not started |
 | Settings (new UI) | `/aerie/#/settings` covers Cameras, Storage, Memory, Features plus client UI preferences and read-only views of `GET /api/config`, labels, users/profile, health and version. Writes for NVR config/enrichment/mask/motion/user/notification/Plus surfaces remain 501 or absent (see below) |
 | Exports, previews, birdseye | not started |
 | Audio detection | not started |

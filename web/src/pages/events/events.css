@@ -1,0 +1,17 @@
+/* Events page focus and layout helpers. Colours come from Ant Design tokens in
+   the components so both themes stay readable. */
+
+.event-thumb:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #0aac8b);
+  outline-offset: 2px;
+}
+
+.events-list [data-event-id]:focus-visible,
+[role="region"][aria-label="Events list"] [data-event-id]:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #0aac8b);
+  outline-offset: -2px;
+}
+
+[role="region"][aria-label="Events list"] [data-event-id] {
+  scroll-margin-top: 16px;
+}

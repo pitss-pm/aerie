@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import dayjs from "dayjs";
 import EventFiltersBar from "./EventFiltersBar";
 import { emptyFilters, filterChips, type EventFilters } from "./filters";
-import { stubAntdEnvironment } from "../../test/helpers";
+import { dayBoundsFor, dayOf } from "./format";
+import { jsonResponse, stubAntdEnvironment, stubFetch } from "../../test/helpers";
 
 const options = {
   cameras: ["front", "garage"],
   labels: ["car", "person"],
   zones: ["porch"],
   subLabels: ["adult"],
+  groups: [],
 };
 
 beforeEach(() => {
@@ -35,18 +38,42 @@ function renderBar(filters: EventFilters = emptyFilters(), over: Record<string, 
   return { props, ...render(<EventFiltersBar {...props} />) };
 }
 
+function stubCalendar() {
+  const today = dayOf(Date.now() / 1000);
+  return stubFetch((url) => {
+    if (url.startsWith("/api/events/summary")) {
+      return jsonResponse([{ camera: "front", label: "person", day: today, data: {}, zones: [], count: 3 }]);
+    }
+    if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [today]: true });
+    throw new Error(`unexpected request ${url}`);
+  });
+}
+
 describe("EventFiltersBar", () => {
   it("renders every filter field and disables clear when nothing is set", () => {
     renderBar();
 
-    for (const label of ["Camera", "Label", "Zone", "Sub-label", "Min score", "Time range"]) {
+    for (const label of [
+      "Camera",
+      "Label",
+      "Zone",
+      "Sub-label",
+      "Min score",
+      "Max score",
+      "Has clip",
+      "Has snapshot",
+      "Time range",
+    ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.getByRole("combobox", { name: "Filter by camera" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Filter by label" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Filter by zone" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Filter by sub-label" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Minimum score" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Minimum score")).toBeInTheDocument();
+    expect(screen.getByLabelText("Maximum score")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Has clip" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Has snapshot" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Clear filters/ })).toBeDisabled();
     expect(screen.queryByText("Active filters")).not.toBeInTheDocument();
   });
@@ -55,12 +82,16 @@ describe("EventFiltersBar", () => {
     const filters: EventFilters = {
       ...emptyFilters(),
       cameras: ["front"],
+      groups: ["outside"],
       labels: ["person"],
       zones: ["porch"],
       subLabels: ["adult"],
       after: 1_700_000_000,
       before: 1_700_003_600,
       minScore: 0.8,
+      maxScore: 1,
+      hasClip: true,
+      hasSnapshot: false,
     };
     const onRemoveChip = vi.fn();
     const onClear = vi.fn();
@@ -72,6 +103,9 @@ describe("EventFiltersBar", () => {
       expect(screen.getByText(chip.label)).toBeInTheDocument();
     }
     expect(screen.getByText("Score ≥ 80%")).toBeInTheDocument();
+    expect(screen.getByText("Score ≤ 100%")).toBeInTheDocument();
+    expect(screen.getByText("Has clip: Yes")).toBeInTheDocument();
+    expect(screen.getByText("Has snapshot: No")).toBeInTheDocument();
 
     const clear = screen.getByRole("button", { name: /Clear filters/ });
     expect(clear).toBeEnabled();
@@ -83,9 +117,12 @@ describe("EventFiltersBar", () => {
 
     await user.click(screen.getByLabelText("Remove Score ≥ 80%"));
     expect(onRemoveChip).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "minScore", value: 0.8 }));
+
+    await user.click(screen.getByLabelText("Remove Has clip: Yes"));
+    expect(onRemoveChip).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "hasClip", value: true }));
   });
 
-  it("picks cameras, labels and a minimum score", async () => {
+  it("picks cameras, labels and score bounds", async () => {
     const onPatch = vi.fn();
     const onNeedOptions = vi.fn();
     const user = userEvent.setup();
@@ -95,12 +132,42 @@ describe("EventFiltersBar", () => {
     expect(onNeedOptions).toHaveBeenCalled();
     const front = await screen.findByText("front", { selector: ".ant-select-item-option-content" });
     await user.click(front);
-    expect(onPatch).toHaveBeenLastCalledWith({ cameras: ["front"] });
+    expect(onPatch).toHaveBeenLastCalledWith({ cameras: ["front"], groups: [] });
 
-    await user.click(screen.getByRole("combobox", { name: "Minimum score" }));
-    const eighty = await screen.findByText("≥ 80%", { selector: ".ant-select-item-option-content" });
-    await user.click(eighty);
-    expect(onPatch).toHaveBeenLastCalledWith({ minScore: 0.8 });
+    const min = screen.getByLabelText("Minimum score");
+    await user.type(min, "80");
+    await waitFor(() => expect(onPatch).toHaveBeenCalledWith({ minScore: 0.8 }));
+    const max = screen.getByLabelText("Maximum score");
+    await user.type(max, "50");
+    await waitFor(() => expect(onPatch).toHaveBeenCalledWith({ maxScore: 0.5 }));
+
+    await user.click(screen.getByRole("combobox", { name: "Has clip" }));
+    await user.click(
+      await screen.findByText("Yes", {
+        selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+      }),
+    );
+    expect(onPatch).toHaveBeenLastCalledWith({ hasClip: true });
+
+    await user.click(screen.getByRole("combobox", { name: "Has snapshot" }));
+    const noOptions = await screen.findAllByText("No", {
+      selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+    });
+    await user.click(noOptions[noOptions.length - 1]);
+    expect(onPatch).toHaveBeenLastCalledWith({ hasSnapshot: false });
+  });
+
+  it("offers camera groups in the camera select", async () => {
+    const onPatch = vi.fn();
+    const user = userEvent.setup();
+    renderBar(emptyFilters(), {
+      onPatch,
+      options: { ...options, groups: ["outside"] },
+    });
+    await user.click(screen.getByRole("combobox", { name: "Filter by camera" }));
+    const group = await screen.findByText("Group: outside", { selector: ".ant-select-item-option-content" });
+    await user.click(group);
+    expect(onPatch).toHaveBeenLastCalledWith({ cameras: [], groups: ["outside"] });
   });
 
   it("shows the current range and clears it", async () => {
@@ -112,6 +179,8 @@ describe("EventFiltersBar", () => {
     expect(inputs.length).toBe(2);
     expect((inputs[0] as HTMLInputElement).value).not.toBe("");
     expect((inputs[1] as HTMLInputElement).value).not.toBe("");
+    // The whole range picker is labelled.
+    expect(screen.getAllByLabelText("Time range").length).toBeGreaterThan(0);
 
     // The range's clear icon drops both ends.
     const clearIcon = container.querySelector(".ant-picker-clear");
@@ -122,9 +191,71 @@ describe("EventFiltersBar", () => {
 
   it("lists a chosen value without needing the options to include it", () => {
     const filters: EventFilters = { ...emptyFilters(), cameras: ["unlisted"] };
-    renderBar(filters, { options: { cameras: [], labels: [], zones: [], subLabels: [] } });
+    renderBar(filters, { options: { cameras: [], labels: [], zones: [], subLabels: [], groups: [] } });
     expect(screen.getByText("Camera: unlisted")).toBeInTheDocument();
     expect(screen.getByLabelText("Remove Camera: unlisted")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Clear filters/ })).toBeEnabled();
+  });
+
+  it("opens the activity calendar, reads summaries with timezone and cameras, and picks a day", async () => {
+    const ui = { timezone: "UTC", time_format: "24hour" as const };
+    const today = dayOf(Date.now() / 1000, ui);
+    const bounds = dayBoundsFor(today, ui);
+    const fetchMock = stubFetch((url) => {
+      if (url.startsWith("/api/events/summary")) {
+        return jsonResponse([{ camera: "front", label: "person", day: today, data: {}, zones: [], count: 3 }]);
+      }
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [today]: true });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const onPatch = vi.fn();
+    const user = userEvent.setup();
+    renderBar({ ...emptyFilters(), cameras: ["front"] }, { onPatch, ui });
+
+    await user.click(screen.getByRole("button", { name: /Pick a day/ }));
+    const calendar = await screen.findByTestId("event-activity-calendar");
+    expect(calendar).toBeInTheDocument();
+
+    await waitFor(() => {
+      const cell = calendar.querySelector(`[data-calendar-day="${today}"]`);
+      expect(cell).not.toBeNull();
+      expect(cell).toHaveAttribute("data-calendar-events", "3");
+      expect(cell).toHaveAttribute("data-calendar-recordings", "true");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/events/summary?timezone=UTC&cameras=front`,
+      undefined,
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/recordings/summary?timezone=UTC&cameras=front`,
+      undefined,
+    );
+
+    const cell = calendar.querySelector(`[data-calendar-day="${today}"]`) as HTMLElement;
+    await user.click(cell);
+    expect(onPatch).toHaveBeenLastCalledWith({ after: bounds.after, before: bounds.before });
+  });
+
+  it("navigates days and picks the last 24 hours or all time", async () => {
+    stubCalendar();
+    const fixed = dayjs("2026-12-22T12:00:00").unix();
+    const onPatch = vi.fn();
+    const user = userEvent.setup();
+    renderBar(emptyFilters(), { onPatch, now: () => fixed });
+
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(onPatch).toHaveBeenLastCalledWith(dayBoundsFor(dayjs("2026-12-21").format("YYYY-MM-DD")));
+    await user.click(screen.getByRole("button", { name: "Next day" }));
+    expect(onPatch).toHaveBeenLastCalledWith(dayBoundsFor(dayjs("2026-12-23").format("YYYY-MM-DD")));
+
+    await user.click(screen.getByRole("button", { name: /Pick a day/ }));
+    await screen.findByTestId("event-activity-calendar");
+    await user.click(screen.getByRole("button", { name: "Last 24 hours" }));
+    expect(onPatch).toHaveBeenLastCalledWith({ after: fixed - 86400, before: fixed });
+
+    await user.click(screen.getByRole("button", { name: /Pick a day/ }));
+    await screen.findByTestId("event-activity-calendar");
+    await user.click(screen.getByRole("button", { name: "All time" }));
+    expect(onPatch).toHaveBeenLastCalledWith({ after: undefined, before: undefined });
   });
 });

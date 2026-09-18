@@ -303,8 +303,12 @@ export default function Playback() {
   const [range, setRange] = useState<PlaybackRange | null>(initial.range);
   const [clip, setClip] = useState<PlaybackRange | null>(null);
   const [pinned, setPinned] = useState<Recording[] | null>(null);
-  const [cursor, setCursor] = useState<number | null>(initial.range?.from ?? null);
+  const [cursor, setCursor] = useState<number | null>(initial.range?.from ?? initial.at ?? null);
   const [playWall, setPlayWall] = useState<number | null>(initial.range?.from ?? null);
+  // A jump link (#/playback?camera=&day=&at=) from Events or Review stays in
+  // the address bar as `at=` until the user picks another view or range.
+  const [jumpAt, setJumpAt] = useState<number | null>(initial.at ?? null);
+  const jumpedRef = useRef(false);
   const [playback, setPlayback] = useState<{ playing: boolean; ended: boolean }>({ playing: false, ended: false });
   const [notice, setNotice] = useState<string>();
   const [filter, setFilter] = useState<RecordingFilter>(initial.filter);
@@ -397,8 +401,15 @@ export default function Playback() {
   // replaces the entry; later user actions push a history entry so Back and
   // Forward walk through playback views.
   const nextHash = useMemo(
-    () => playbackHash({ camera, day: dayStr, range, filter }),
-    [camera, dayStr, range, filter],
+    () =>
+      playbackHash({
+        camera,
+        day: dayStr,
+        range: jumpAt != null ? null : range,
+        filter,
+        at: jumpAt ?? undefined,
+      }),
+    [camera, dayStr, range, filter, jumpAt],
   );
   useEffect(() => {
     if (!camera) return;
@@ -431,6 +442,8 @@ export default function Playback() {
         setDay(dayjs());
       }
       setFilter(parsed.filter);
+      setJumpAt(parsed.at ?? null);
+      jumpedRef.current = false;
       setNotice(undefined);
       setScrub(null);
       setPendingNow(null);
@@ -438,7 +451,12 @@ export default function Playback() {
       setNextAfter(undefined);
       setNextChecked(false);
       setPinned(null);
-      if (parsed.range) {
+      if (parsed.at !== undefined) {
+        setRange(null);
+        setClip(null);
+        setCursor(parsed.at);
+        setPlayWall(null);
+      } else if (parsed.range) {
         setRange(parsed.range);
         setCursor(parsed.range.from);
         setPlayWall(parsed.range.from);
@@ -475,7 +493,36 @@ export default function Playback() {
     setNextChecked(false);
   };
 
+  // A link from Events or Review (#/playback?camera=&day=&at=) opens the
+  // recording covering that time once the day's recordings arrive.
+  useEffect(() => {
+    if (jumpAt == null || jumpedRef.current || !recList || !camera) return;
+    if (dayKey(jumpAt, timezone) !== dayStr) return;
+    jumpedRef.current = true;
+    setScrub(null);
+    setCursor(jumpAt);
+    if (!recList.length && recordings.error) return;
+    const rec = recordingAt(recList, jumpAt);
+    if (!rec) {
+      setRange(null);
+      setClip(null);
+      setPlayWall(null);
+      setNotice(`No recording at ${timeOf(jumpAt, clock)}.`);
+      return;
+    }
+    const recEnd = recordingEnd(rec);
+    const start = Math.max(rec.start_time, Math.min(jumpAt, recEnd));
+    setPinned(null);
+    setPlayWall(start);
+    setRange({ from: start, to: recEnd });
+    setClip(clampSpan({ from: start, to: recEnd }));
+    setPlayback({ playing: false, ended: false });
+    clearNext();
+    setNotice(undefined);
+  }, [jumpAt, recList, camera, dayStr, timezone, clock, recordings.error]);
+
   const reset = () => {
+    setJumpAt(null);
     setRange(null);
     setClip(null);
     setCursor(null);
@@ -512,6 +559,7 @@ export default function Playback() {
 
   const resolveNow = useCallback(
     (at: number, list: Recording[]) => {
+      setJumpAt(null);
       setNotice(undefined);
       setCursor(at);
       const rec = recordingAt(list, at);
@@ -540,6 +588,7 @@ export default function Playback() {
     const at = now.unix();
     const sameDay = now.format(DAY) === dayStr;
     if (!sameDay) {
+      setJumpAt(null);
       setDay(now);
       setFilter("all");
       setRange(null);
@@ -583,6 +632,7 @@ export default function Playback() {
   }, [pendingNow, recList, recordings.error, dayStr, timezone, resolveNow]);
 
   const clearSelection = () => {
+    setJumpAt(null);
     setRange(null);
     setClip(null);
     setNotice(undefined);
@@ -594,6 +644,7 @@ export default function Playback() {
   };
 
   const selectRange = (input: PlaybackRange) => {
+    setJumpAt(null);
     const ordered = snapRange(input.from, input.to);
     const span = clampSpan(ordered);
     setNotice(undefined);
@@ -612,6 +663,7 @@ export default function Playback() {
   };
 
   const playRecording = (r: Recording) => {
+    setJumpAt(null);
     const start = r.start_time;
     const end = recordingEnd(r);
     const recDay = dayKey(start, timezone);
@@ -652,6 +704,7 @@ export default function Playback() {
   };
 
   const onTimelineSeek = (t: number) => {
+    setJumpAt(null);
     setScrub(null);
     if (clip && playerRef.current?.seekToWall(t)) {
       setNotice(undefined);
@@ -700,6 +753,7 @@ export default function Playback() {
   // Clicking an event span on the timeline plays that event's range: from its
   // start to its end when known, or to the end of the recording when ongoing.
   const playTimelineEvent = (event: TimelineEvent) => {
+    setJumpAt(null);
     setScrub(null);
     if (recList === undefined) {
       setNotice(recordings.error ? "The recordings could not be read." : "Recordings are still loading.");
@@ -725,6 +779,7 @@ export default function Playback() {
   };
 
   const pickHour = (index: number) => {
+    setJumpAt(null);
     const span = spans[index];
     if (!span) return;
     if (summary === undefined) {

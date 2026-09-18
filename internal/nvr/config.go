@@ -382,6 +382,21 @@ func (c *Config) TopicState(name string) map[string]any {
 	}
 }
 
+// CameraGroups returns the configured camera groups, name to camera names.
+func (c *Config) CameraGroups() map[string][]string {
+	out := map[string][]string{}
+	for name, g := range section(c.doc, "camera_groups") {
+		gm, ok := g.(object)
+		if !ok {
+			continue
+		}
+		if cams := strs(gm["cameras"]); len(cams) > 0 {
+			out[name] = cams
+		}
+	}
+	return out
+}
+
 // Known reports whether name is a configured camera.
 func (c *Config) Known(name string) bool {
 	return slices.Contains(c.Cameras, name) && !strings.Contains(name, "/")

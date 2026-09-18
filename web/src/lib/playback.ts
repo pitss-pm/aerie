@@ -564,6 +564,8 @@ export type PlaybackHashState = {
   day?: string;
   range: PlaybackRange | null;
   filter: RecordingFilter;
+  /** A jump from Events/Review: the epoch seconds to open at. */
+  at?: number;
 };
 
 export function hashQuery(hash: string): string {
@@ -591,7 +593,10 @@ export function playbackStateFromHash(hash: string): PlaybackHashState {
   if (q.has("from") && q.has("to") && Number.isFinite(from) && Number.isFinite(to) && from > 0 && to > from) {
     range = clampSpan({ from, to });
   }
-  return { camera, day, range, filter };
+  const atRaw = q.get("at");
+  const atNum = Number(atRaw);
+  const at = atRaw !== null && Number.isFinite(atNum) && atNum > 0 ? atNum : undefined;
+  return { camera, day, range, filter, at };
 }
 
 export function playbackHash(state: {
@@ -599,11 +604,15 @@ export function playbackHash(state: {
   day: string;
   range?: PlaybackRange | null;
   filter: RecordingFilter;
+  /** When set, the link opens at this epoch time instead of a fixed range. */
+  at?: number;
 }): string {
   const q = new URLSearchParams();
   if (state.camera) q.set("camera", state.camera);
   q.set("day", state.day);
-  if (state.range && state.range.to > state.range.from) {
+  if (state.at != null && state.at > 0) {
+    q.set("at", unixParam(state.at));
+  } else if (state.range && state.range.to > state.range.from) {
     q.set("from", unixParam(state.range.from));
     q.set("to", unixParam(state.range.to));
   }

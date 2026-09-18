@@ -86,6 +86,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"PUT /api/aerie/settings/cameras", a.putCameras},
 		{"GET /api/events", a.listEvents},
 		{"GET /api/events/summary", a.eventSummary},
+		{"GET /api/sub_labels", a.subLabels},
 		{"GET /api/events/{id}", a.getEvent},
 		{"GET /api/events/{id}/thumbnail.jpg", a.eventThumbnail},
 		{"GET /api/events/{id}/snapshot.jpg", a.eventSnapshot},
@@ -317,7 +318,7 @@ func fail(w http.ResponseWriter, code int, msg string) {
 // produce yet (tracked objects, reviews, exports): truthfully, there are none.
 var emptyLists = map[string]bool{"events/explore": true, "events/search": true,
 	"event_ids": true, "timeline": true, "review": true, "review_ids": true,
-	"exports": true, "sub_labels": true, "recognized_license_plates": true}
+	"exports": true, "recognized_license_plates": true}
 
 var emptyObjects = map[string]bool{"faces": true, "timeline/hourly": true}
 

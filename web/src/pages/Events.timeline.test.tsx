@@ -64,9 +64,15 @@ const car: Event = {
 
 function stubEventsApi(events: Event[] = [person, motion, car]) {
   return stubFetch((url) => {
-    if (url === "/api/events?limit=100") return jsonResponse(events);
+    if (url === "/api/events?limit=20") return jsonResponse(events);
+    if (url === "/api/config") return jsonResponse({});
     throw new Error(`unexpected request ${url}`);
   });
+}
+
+// listCalls counts the event list requests, ignoring the config read.
+function listCalls(fetchMock: { mock: { calls: unknown[][] } }): number {
+  return fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/events?")).length;
 }
 
 function mockRect(el: HTMLElement, width = WIDTH, height = 116) {
@@ -120,7 +126,7 @@ describe("Events shared timeline", () => {
     expect(document.querySelectorAll(".timeline-minimap-event")).toHaveLength(3);
     expect(screen.getByTestId("timeline-viewport")).toBeInTheDocument();
     // The timeline renders from the already-loaded list: still one request.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listCalls(fetchMock)).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(screen.getByText("6h")).toBeInTheDocument();
@@ -131,7 +137,7 @@ describe("Events shared timeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
     expect(screen.getByText("24h")).toBeInTheDocument();
     expect(document.querySelectorAll(".review-marker")).toHaveLength(3);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listCalls(fetchMock)).toBe(1);
   });
 
   it("drags a time window on the timeline to filter the list by overlap, then clears it", async () => {
@@ -160,13 +166,13 @@ describe("Events shared timeline", () => {
     expect(document.querySelectorAll(".review-marker")).toHaveLength(3);
     expect(document.querySelector('.review-marker[data-label="car"]')).toHaveAttribute("data-selected", "false");
     expect(document.querySelector('.review-marker[data-label="person"]')).toHaveAttribute("data-selected", "true");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listCalls(fetchMock)).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Clear selection/ }));
     await waitFor(() => expect(rows()).toHaveLength(3), { timeout: 5000 });
     expect(screen.getByText("3 events")).toBeInTheDocument();
     expect(document.querySelector(".review-selection")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listCalls(fetchMock)).toBe(1);
   });
 
   it("selects a bin on click and shows the empty window state when nothing overlaps", async () => {
@@ -282,6 +288,6 @@ describe("Events shared timeline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next timeline day" }));
     expect(screen.getByText(todayLabel)).toBeInTheDocument();
     expect(document.querySelectorAll(".review-marker")).toHaveLength(3);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(listCalls(fetchMock)).toBe(1);
   });
 });

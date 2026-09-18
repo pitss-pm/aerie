@@ -3,16 +3,18 @@
 
 import type { ReactNode } from "react";
 import { Button, Card, Col, Empty, Flex, Pagination, Row, Skeleton, Space, Tag, Typography } from "antd";
-import { dateOf, durationText, percent, timeOf } from "./format";
+import { dateOf, durationText, percent, timeAgo, timeOf, type UiConfig } from "./format";
 import type { EventFilters } from "./filters";
 import type { EventRow } from "./useEvents";
 import EventThumbnail from "./EventThumbnail";
+import ConfirmDeleteButton from "./ConfirmDelete";
 
 export default function EventCardList({
   events,
   total,
   loading,
   filters,
+  ui = {},
   deletingId,
   emptyText,
   onOpen,
@@ -23,10 +25,11 @@ export default function EventCardList({
   total: number;
   loading: boolean;
   filters: EventFilters;
+  ui?: UiConfig;
   deletingId?: string;
   emptyText?: ReactNode;
   onOpen: (e: EventRow) => void;
-  onDelete: (e: EventRow) => void;
+  onDelete: (e: EventRow) => void | Promise<void>;
   onPageChange: (page: number, size: number) => void;
 }) {
   if (loading) {
@@ -57,20 +60,27 @@ export default function EventCardList({
           const zones = e.entered_zones?.length ? e.entered_zones : e.zones ?? [];
           return (
             <Col key={e.id} xs={24} sm={12}>
-              <Card size="small" styles={{ body: { padding: 10 } }}>
+              <Card
+                size="small"
+                data-event-id={e.id}
+                data-event-row="true"
+                tabIndex={0}
+                aria-label={`${e.label} event on ${e.camera}`}
+                styles={{ body: { padding: 10 } }}
+              >
                 <Flex gap={10} align="flex-start">
-                  <EventThumbnail event={e} onOpen={() => onOpen(e)} width={112} height={72} />
+                  <EventThumbnail event={e} ui={ui} onOpen={() => onOpen(e)} width={112} height={72} showMeta={false} />
                   <Flex vertical gap={4} style={{ minWidth: 0, flex: 1 }}>
                     <Flex justify="space-between" gap={6} align="baseline">
                       <Typography.Text strong ellipsis style={{ fontSize: 15 }}>
                         {e.camera}
                       </Typography.Text>
                       <Typography.Text type="secondary" style={{ fontSize: 11, whiteSpace: "nowrap" }}>
-                        {timeOf(e.start_time)}
+                        {timeOf(e.start_time, ui)}
                       </Typography.Text>
                     </Flex>
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                      {dateOf(e.start_time)} · {durationText(e)}
+                      {dateOf(e.start_time, ui)} · {durationText(e)} · {timeAgo(e.start_time, Date.now() / 1000, ui)}
                     </Typography.Text>
                     <Space size={4} wrap>
                       <Tag style={{ marginInlineEnd: 0 }}>{e.label}</Tag>
@@ -109,9 +119,9 @@ export default function EventCardList({
                         <Button size="small" type="primary" onClick={() => onOpen(e)}>
                           View
                         </Button>
-                        <Button size="small" danger loading={deletingId === e.id} onClick={() => onDelete(e)}>
+                        <ConfirmDeleteButton size="small" loading={deletingId === e.id} onConfirm={() => onDelete(e)}>
                           Delete
-                        </Button>
+                        </ConfirmDeleteButton>
                       </Space>
                     </Flex>
                   </Flex>

@@ -165,6 +165,109 @@ func TestFilterEdgesAreInclusive(t *testing.T) {
 	}
 }
 
+// ListPage filters, sorts and pages events, and counts every match.
+func TestListPageAndServerFilters(t *testing.T) {
+	s := New(10, 0)
+	s.now = nowAt
+	box := detect.Box{X1: 0, Y1: 0, X2: 10, Y2: 10}
+	// Four events with distinct cameras, labels, scores and sub-labels.
+	specs := []struct {
+		id, cam, label, sub string
+		score               float64
+	}{
+		{"a", "yard", "person", "adult", 0.60},
+		{"b", "door", "car", "", 0.95},
+		{"c", "yard", "person", "child", 0.80},
+		{"d", "yard", "dog", "puppy", 0.40},
+	}
+	for i, sp := range specs {
+		tr := trk(sp.id, sp.label, float64(i), box, sp.score)
+		s.Start(sp.cam, tr)
+		if sp.sub != "" {
+			s.SetSubLabel(sp.id, sp.sub)
+		}
+		if sp.id == "a" {
+			s.SetPicture(sp.id, []byte("t"), []byte("s"))
+			s.SetClip(sp.id, true, time.Unix(0, 0), time.Unix(1, 0))
+		}
+	}
+	ids := func(ev []Event) []string {
+		out := make([]string, len(ev))
+		for i, e := range ev {
+			out[i] = e.ID
+		}
+		return out
+	}
+	eq := func(got, want []string) {
+		t.Helper()
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+
+	list, total := s.ListPage(Filter{})
+	if total != 4 || len(list) != 4 {
+		t.Fatalf("%d of %d events", len(list), total)
+	}
+	// Default order is newest first.
+	eq(ids(list), []string{"d", "c", "b", "a"})
+
+	min := 0.7
+	max := 0.95
+	list, total = s.ListPage(Filter{MinScore: &min, MaxScore: &max})
+	eq(ids(list), []string{"c", "b"})
+	if total != 2 {
+		t.Fatalf("total %d", total)
+	}
+
+	list, _ = s.ListPage(Filter{SubLabels: []string{"adult", "puppy"}})
+	eq(ids(list), []string{"d", "a"})
+
+	yes, no := true, false
+	list, _ = s.ListPage(Filter{HasClip: &yes})
+	eq(ids(list), []string{"a"})
+	list, _ = s.ListPage(Filter{HasSnapshot: &yes})
+	eq(ids(list), []string{"a"})
+	list, _ = s.ListPage(Filter{HasClip: &no, Cameras: []string{"yard"}})
+	eq(ids(list), []string{"d", "c"})
+
+	// Sorts: score, camera, label with a stable newest-first tiebreak.
+	list, _ = s.ListPage(Filter{SortField: "score", SortOrder: "desc"})
+	eq(ids(list), []string{"b", "c", "a", "d"})
+	list, _ = s.ListPage(Filter{SortField: "score", SortOrder: "asc"})
+	eq(ids(list), []string{"d", "a", "c", "b"})
+	list, _ = s.ListPage(Filter{SortField: "camera", SortOrder: "asc"})
+	eq(ids(list), []string{"b", "d", "c", "a"})
+	list, _ = s.ListPage(Filter{SortField: "camera"})
+	eq(ids(list), []string{"b", "d", "c", "a"})
+	list, _ = s.ListPage(Filter{SortField: "label", SortOrder: "asc"})
+	eq(ids(list), []string{"b", "d", "a", "c"})
+	list, _ = s.ListPage(Filter{SortField: "label", SortOrder: "desc"})
+	eq(ids(list), []string{"c", "a", "d", "b"})
+
+	// Paging keeps the total of all matches and stops at the end.
+	list, total = s.ListPage(Filter{Limit: 2})
+	eq(ids(list), []string{"d", "c"})
+	if total != 4 {
+		t.Fatalf("total %d", total)
+	}
+	list, total = s.ListPage(Filter{Limit: 2, Offset: 2})
+	eq(ids(list), []string{"b", "a"})
+	if total != 4 {
+		t.Fatalf("total %d", total)
+	}
+	list, total = s.ListPage(Filter{Limit: 2, Offset: 9})
+	if len(list) != 0 || total != 4 {
+		t.Fatalf("past the end: %d of %d", len(list), total)
+	}
+	// Offset after sorting and filtering pages the sorted result.
+	list, total = s.ListPage(Filter{SortField: "score", SortOrder: "desc", Limit: 2, Offset: 1})
+	eq(ids(list), []string{"c", "a"})
+	if total != 4 {
+		t.Fatalf("total %d", total)
+	}
+}
+
 // Every method may run at once on different events; the race detector checks
 // that the locking is complete.
 func TestConcurrentAccess(t *testing.T) {

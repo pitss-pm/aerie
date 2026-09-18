@@ -4,8 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import EventDetailDrawer from "./EventDetailDrawer";
 import type { EventRow } from "./useEvents";
+import { clipVodUrl, dateTimeOf, playbackLink } from "./format";
 import { stubAntdEnvironment } from "../../test/helpers";
-import { clock } from "../../lib/format";
 
 const person: EventRow = {
   id: "ev-1",
@@ -59,7 +59,21 @@ afterEach(() => {
 });
 
 describe("EventDetailDrawer", () => {
-  it("shows the snapshot, clip, metadata and download links", () => {
+  it("starts the clip on the seekable HLS VOD playlist when the browser can play it", () => {
+    // jsdom has neither Media Source nor HLS; make it report HLS support so the
+    // player keeps the seekable VOD video element.
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockReturnValue("maybe");
+    renderDrawer();
+
+    const vod = document.querySelector('video[data-clip-player="vod"]') as HTMLVideoElement;
+    expect(vod).not.toBeNull();
+    expect(vod).toHaveAttribute("data-vod-src", clipVodUrl(person));
+    expect(vod).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
+    expect(vod).toHaveAttribute("controls");
+    expect(vod).toHaveAttribute("aria-label", "Clip of person event on front");
+  });
+
+  it("shows the snapshot, clip fallback, metadata and download links", async () => {
     renderDrawer();
 
     expect(screen.getAllByText("front").length).toBeGreaterThan(0);
@@ -70,11 +84,17 @@ describe("EventDetailDrawer", () => {
     const snapshot = screen.getByAltText("Snapshot of person on front");
     expect(snapshot).toHaveAttribute("src", "/api/events/ev-1/snapshot.jpg");
 
-    const video = document.querySelector("video")!;
-    expect(video).not.toBeNull();
-    expect(video).toHaveAttribute("src", "/api/events/ev-1/clip.mp4");
-    expect(video).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
-    expect(video).toHaveAttribute("controls");
+    // jsdom has no MSE, so the player falls back to the download stream with
+    // an honest warning instead of failing silently.
+    await waitFor(() => {
+      const fallback = document.querySelector('video[data-clip-player="fallback"]') as HTMLVideoElement;
+      expect(fallback).not.toBeNull();
+      expect(fallback).toHaveAttribute("src", "/api/events/ev-1/clip.mp4");
+      expect(fallback).toHaveAttribute("poster", "/api/events/ev-1/snapshot.jpg");
+      expect(fallback).toHaveAttribute("controls");
+    });
+    expect(screen.getByText("Seekable playback is not available for this clip.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Try seekable playback/ })).toBeInTheDocument();
 
     const snapLink = screen.getByRole("link", { name: /Download snapshot/ });
     expect(snapLink).toHaveAttribute("href", "/api/events/ev-1/snapshot.jpg");
@@ -87,8 +107,8 @@ describe("EventDetailDrawer", () => {
     expect(cellValue("Label")).toContain("person");
     expect(cellValue("Sub-label")).toBe("adult");
     expect(cellValue("State")).toBe("Ended");
-    expect(cellValue("Started")).toBe(clock(person.start_time));
-    expect(cellValue("Ended")).toBe(clock(person.end_time!));
+    expect(cellValue("Started")).toBe(dateTimeOf(person.start_time));
+    expect(cellValue("Ended")).toBe(dateTimeOf(person.end_time!));
     expect(cellValue("Duration")).toBe("1m 5s");
     expect(cellValue("Top score")).toBe("92%");
     expect(cellValue("Score")).toBe("80%");
@@ -101,6 +121,42 @@ describe("EventDetailDrawer", () => {
     expect(cellValue("Clip")).toBe("kept");
     expect(cellValue("Snapshot")).toBe("kept");
     expect(cellValue("Event ID")).toBe("ev-1");
+  });
+
+  it("shows an error when the fallback download stream cannot be played", async () => {
+    renderDrawer();
+    const fallback = (await waitFor(() => {
+      const el = document.querySelector('video[data-clip-player="fallback"]');
+      expect(el).not.toBeNull();
+      return el!;
+    })) as HTMLVideoElement;
+    fireEvent.error(fallback);
+    expect(await screen.findByText("The clip cannot be played")).toBeInTheDocument();
+    expect(screen.getByText("The download stream could not be played.")).toBeInTheDocument();
+  });
+
+  it("copies the event link and links to Playback at the event start", async () => {
+    const user = userEvent.setup();
+    // userEvent.setup installs a clipboard stub; spy on the one it gives us.
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    renderDrawer();
+
+    await user.click(screen.getByRole("button", { name: /Copy link/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.href));
+    expect(await screen.findByText("Link copied")).toBeInTheDocument();
+
+    const playback = screen.getByRole("link", { name: /Open in Playback/ });
+    expect(playback).toHaveAttribute("href", playbackLink(person));
+    expect(playback.getAttribute("href")).toContain("camera=front");
+    expect(playback.getAttribute("href")).toContain("at=1699999996");
+  });
+
+  it("formats times with the configured time format and timezone", () => {
+    const ui = { time_format: "24hour", timezone: "UTC", date_style: "short", time_style: "medium" };
+    renderDrawer({ ui });
+    expect(cellValue("Started")).toContain("22:13:20");
+    expect(cellValue("Started")).toBe(dateTimeOf(person.start_time, ui));
+    expect(cellValue("Ended")).toContain("22:14:25");
   });
 
   it("handles an ongoing event with no clip or snapshot", () => {
