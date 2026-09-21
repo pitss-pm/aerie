@@ -375,13 +375,14 @@ test("shows an accessible Loading… status until the overview arrives", async (
   });
   await page.goto("/aerie/#/mesh");
 
-  await expect(page.getByRole("status")).toHaveText("Loading…");
-  await expect(page.locator(".mesh-page")).toHaveAttribute("aria-busy", "true");
+  const meshPage = page.locator(".mesh-page");
+  await expect(meshPage.getByRole("status")).toHaveText("Loading…");
+  await expect(meshPage).toHaveAttribute("aria-busy", "true");
 
   release();
   await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Wire map", level: 2 })).toBeVisible();
-  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(meshPage.getByRole("status")).toHaveCount(0);
   await expect(page.locator(".mesh-page")).toHaveAttribute("aria-busy", "false");
 });
 

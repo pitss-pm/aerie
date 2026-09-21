@@ -153,7 +153,7 @@ export default function Sparkline({
 
   return (
     <div className="sys-spark-wrap">
-      {(visible.length > 1 || spanLabel || (showReadout && readout)) && (
+      {(visible.length > 1 || spanLabel) && (
         <div className="sys-spark-head" style={{ color: token.colorTextSecondary }}>
           {visible.length > 1 && (
             <div className="sys-spark-legend">
@@ -167,11 +167,7 @@ export default function Sparkline({
               )}
             </div>
           )}
-          {showReadout && readout ? (
-            <span className="sys-spark-readout" aria-live="polite">
-              {readout}
-            </span>
-          ) : spanLabel ? (
+          {spanLabel ? (
             <span className="sys-spark-span" id={spanId}>
               {spanLabel}
             </span>
@@ -258,6 +254,13 @@ export default function Sparkline({
             );
           })}
       </div>
+      {/* The readout sits below the chart so showing it never shifts the
+          chart under the pointer. */}
+      {showReadout && readout && (
+        <div className="sys-spark-readout" aria-live="polite" style={{ color: token.colorTextSecondary }}>
+          {readout}
+        </div>
+      )}
       <div className="sys-spark-summary" id={summaryId} style={{ color: token.colorTextTertiary }}>
         {summaryText}
       </div>

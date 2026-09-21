@@ -83,7 +83,7 @@ async function contrastOf(page: Page, selector: string) {
 test("the UI loads at /aerie/ with the Aerie title, brand and status bar", async ({ page }) => {
   await mockOverview(page);
   await page.goto("/aerie/");
-  await expect(page).toHaveTitle("Aerie");
+  await expect(page).toHaveTitle("Live - Aerie");
   await expect(page.getByRole("link", { name: "Aerie", exact: true })).toBeVisible();
   await expect(page.locator(".rail-brand img")).toBeVisible();
   const bar = page.getByRole("status", { name: "System status" });
@@ -178,7 +178,7 @@ test("an unknown route shows the styled not-found page inside the shell", async 
   await page.getByRole("link", { name: "Go to Live" }).click();
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.getByText("No cameras in the pool.")).toBeVisible();
-  await expect(page).toHaveTitle("Aerie");
+  await expect(page).toHaveTitle("Live - Aerie");
 });
 
 test("light theme brand wordmark has readable contrast in the header and drawer", async ({ page }) => {

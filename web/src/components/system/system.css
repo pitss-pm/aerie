@@ -48,7 +48,7 @@
 .sys-spark-key { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .sys-spark-key i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .sys-spark-span { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.sys-spark-readout { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sys-spark-readout { display: block; font-size: 11px; line-height: 1.35; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sys-spark-summary { font-size: 10.5px; line-height: 1.35; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .sys-spark svg:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; border-radius: 4px; }
 .sys-spark-active-dot { width: 6px; height: 6px; margin: -3px 0 0 -3px; }
