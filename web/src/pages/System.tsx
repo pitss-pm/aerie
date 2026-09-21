@@ -351,19 +351,28 @@ export default function System() {
         />
       )}
 
-      <nav className="sys-nav" aria-label="System sections" style={{ background: token.colorBgLayout }}>
+      <nav
+        className="sys-nav"
+        aria-label="System sections"
+        style={{ background: token.colorBgLayout }}
+        onClick={(e) => {
+          // The radio input covers the item, so the label's own click handler
+          // never fires; catch the bubbled click and scroll back when the
+          // active section is picked again.
+          const item = (e.target as HTMLElement).closest(".ant-segmented-item");
+          if (!item) return;
+          const items = Array.from(e.currentTarget.querySelectorAll(".ant-segmented-item"));
+          const picked = views[items.indexOf(item)];
+          if (picked && picked.key === activeView) scrollToSection(picked.key);
+        }}
+      >
         <Segmented
           value={activeView}
           onChange={(value) => setView(value as SystemView)}
           options={views.map((v) => ({
             value: v.key,
             label: (
-              <span
-                className="sys-seg-label"
-                onClick={() => {
-                  if (activeView === v.key) scrollToSection(v.key);
-                }}
-              >
+              <span className="sys-seg-label">
                 {v.icon} {v.label}
               </span>
             ),

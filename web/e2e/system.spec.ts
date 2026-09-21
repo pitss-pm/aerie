@@ -650,10 +650,16 @@ test("System section navigation pushes history, titles each view and re-click sc
   await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Overview" }).click();
   await expect(page).not.toHaveURL(/view=/);
   await expect(page).toHaveTitle("General Stats - Aerie");
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  // The shell scrolls the page inside the #main pane, not the window.
+  const mainTop = () => page.evaluate(() => document.getElementById("main")!.scrollTop);
+  const startTop = await mainTop();
+  await page.evaluate(() => {
+    const main = document.getElementById("main")!;
+    main.scrollTop = main.scrollHeight;
+  });
+  await expect.poll(mainTop).toBeGreaterThan(startTop + 100);
   await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Overview" }).click();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(20);
+  await expect.poll(mainTop).toBeLessThanOrEqual(startTop + 2);
 });
 
 test("System Refresh now shows a spinner and updates Last refreshed", async ({ page }) => {
