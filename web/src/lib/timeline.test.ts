@@ -216,6 +216,14 @@ describe("timeline motion and recordings", () => {
     expect(recordingAtTime(recs, FROM + 900)?.id).toBe("a");
     expect(recordingAtTime(recs, FROM + 5 * 3600)).toBeUndefined();
     expect(recordingAtTime(recs, FROM + 10 * 3600 + 600)?.id).toBe("b");
+    // A time on the shared boundary of contiguous recordings belongs to the
+    // recording starting there.
+    const contiguous: RecordingLike[] = [
+      { id: "x", start_time: FROM + 100, end_time: FROM + 200 },
+      { id: "y", start_time: FROM + 200, end_time: FROM + 300 },
+    ];
+    expect(recordingAtTime(contiguous, FROM + 200)?.id).toBe("y");
+    expect(recordingAtTime(contiguous, FROM + 199)?.id).toBe("x");
   });
 });
 
@@ -327,6 +335,21 @@ describe("timeline ticks and labels", () => {
     const ticks = timelineTicks(BEFORE - 3600, BEFORE, { dayFrom: FROM, dayBefore: BEFORE, density: 2 });
     expect(ticks.filter((t) => t.major).map((t) => t.label)).toEqual(["23:00", "23:15", "23:30", "23:45", "24:00"]);
     expect(timelineTicks(FROM, FROM, { dayFrom: FROM, dayBefore: BEFORE })).toEqual([]);
+  });
+
+  it("formats tick labels from each tick instant with an optional formatter", () => {
+    const label = (time: number, minuteLabels: boolean, dayEnd: boolean) =>
+      dayEnd ? "24:00" : minuteLabels ? `m${time - FROM}` : `h${(time - FROM) / 3600}`;
+    const day = timelineTicks(FROM, BEFORE, { dayFrom: FROM, dayBefore: BEFORE, density: 6, label });
+    expect(day.filter((t) => t.major).map((t) => t.label)).toEqual(["h0", "h6", "h12", "h18", "24:00"]);
+    const hour = timelineTicks(FROM + 10 * 3600, FROM + 11 * 3600, {
+      dayFrom: FROM,
+      dayBefore: BEFORE,
+      density: 2,
+      label,
+    });
+    expect(hour.filter((t) => t.major).map((t) => t.label)).toEqual(["m36000", "m36900", "m37800", "m38700", "m39600"]);
+    expect(hour.filter((t) => t.major).every((t) => t.label.startsWith("m"))).toBe(true);
   });
 
   it("formats times, ranges and durations", () => {

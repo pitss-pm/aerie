@@ -6,15 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import dayjs from "dayjs";
+import { HashRouter, Link, Route, Routes } from "react-router-dom";
 import Playback from "./Playback";
 import type { Camera, Event } from "../types";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
 import {
   DAY,
+  browserTimeZone,
   dayBounds,
   hourOf,
   playbackHash,
   timeOf,
+  todayKey,
   type EventSummaryGroup,
   type MotionBin,
   type Recording,
@@ -131,6 +134,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -389,7 +393,15 @@ describe("Playback config clock and timezone (PLAYBACK-7)", () => {
       "aria-valuetext",
       "10:00:00 AM, recorded",
     );
-    expect(screen.getByText("06:00 AM")).toBeInTheDocument();
+    // Ruler labels follow the configured UTC clock too (not browser-local skew).
+    expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
+      "12:00 AM",
+      "06:00 AM",
+      "12:00 PM",
+      "06:00 PM",
+      "12:00 AM",
+    ]);
+    expect(screen.getAllByText("06:00 AM").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(timeOf(dayFrom + 10 * 3600, clock)).length).toBeGreaterThanOrEqual(2);
     void hourOf;
   });
@@ -774,5 +786,409 @@ describe("Playback recordings list and next recording (PLAYBACK-14)", () => {
     await waitFor(() => expect(window.location.hash).toContain(`day=${today}`));
     expect(screen.getByRole("button", { name: "Download clip" })).toBeEnabled();
     expect(yFrom).toBeLessThan(late.start_time);
+  });
+});
+
+describe("Playback history and URL sync (PLAYBACK-R3-1, R3-8)", () => {
+  it("reopens an at= jump when Back/Forward fire popstate and hashchange twice", async () => {
+    stubDay();
+    const at = recA.start_time + 60;
+    const link = `#/playback?camera=front&day=${today}&at=${at}`;
+    window.history.replaceState(null, "", link);
+    render(<Playback />);
+
+    const playerHeader = () => document.querySelector(".ant-card-head");
+    await waitFor(
+      () => expect(screen.getByText("front · 10:01:00 – 10:30:00")).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe(
+      `/vod/front/start/${at.toFixed(3)}/end/${recA.end_time.toFixed(3)}/master.m3u8`,
+    );
+
+    // Pick hour 12, which pushes a from/to history entry.
+    fireEvent.click(screen.getByRole("button", { name: /^12:00 – 13:00/ }));
+    await waitFor(() => expect(window.location.hash).toContain("from="), { timeout: 3000 });
+    expect(await screen.findByText("front · 12:00:00 – 13:00:00")).toBeInTheDocument();
+
+    // Back to the at= entry; a real browser fires both events for one traversal.
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe(link), { timeout: 3000 });
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+
+    await waitFor(
+      () => expect(screen.getByText("front · 10:01:00 – 10:30:00")).toBeInTheDocument(),
+      { timeout: 1000 },
+    );
+    expect(screen.queryByText("Pick a recording or a range to watch.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Playing the recording at 10:00:00" })).toBeInTheDocument();
+    expect(video.getAttribute("src")).toBe(
+      `/vod/front/start/${at.toFixed(3)}/end/${recA.end_time.toFixed(3)}/master.m3u8`,
+    );
+    expect(playerHeader()?.textContent).toContain("front · 10:01:00 – 10:30:00");
+
+    // Forward to hour 12 and back again keeps working every cycle.
+    window.history.forward();
+    await waitFor(() => expect(window.location.hash).toContain("from="), { timeout: 3000 });
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(() => expect(screen.getByText("front · 12:00:00 – 13:00:00")).toBeInTheDocument(), {
+      timeout: 1000,
+    });
+
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe(link), { timeout: 3000 });
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await waitFor(
+      () => expect(screen.getByText("front · 10:01:00 – 10:30:00")).toBeInTheDocument(),
+      { timeout: 1000 },
+    );
+    expect(screen.getByRole("button", { name: "Playing the recording at 10:00:00" })).toBeInTheDocument();
+  });
+
+  it("shows No recording at HH:MM:SS when an at= entry has no recording", async () => {
+    stubDay();
+    const at = from + 5 * 3600;
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${today}&at=${at}`);
+    render(<Playback />);
+    expect(await screen.findByText("No recording at 05:00:00.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(window.location.hash).toContain(`at=${at}`);
+  });
+
+  it("resets the view when the sidebar Playback link is clicked while already on Playback", async () => {
+    const yesterday = dayjs().subtract(1, "day").format(DAY);
+    stubDay({ days: { [today]: true, [yesterday]: true } });
+    window.history.replaceState(null, "", `#/playback?camera=back&day=${yesterday}&filter=motion`);
+    const view = render(
+      <HashRouter>
+        <Routes>
+          <Route path="/playback" element={<Playback />} />
+        </Routes>
+        <Link to="/playback">Playback</Link>
+      </HashRouter>,
+    );
+
+    const picker = () => screen.getByLabelText("Pick a day") as HTMLInputElement;
+    const cameraText = () => document.querySelector(".ant-select")?.textContent?.trim();
+    await waitFor(() => expect(picker()).toHaveValue(yesterday), { timeout: 3000 });
+    expect(cameraText()).toBe("back");
+
+    fireEvent.click(screen.getByRole("link", { name: "Playback" }));
+    const canonical = `#/playback?camera=front&day=${today}`;
+    await waitFor(() => expect(window.location.hash).toBe(canonical), { timeout: 3000 });
+    await waitFor(() => expect(picker()).toHaveValue(today));
+    expect(cameraText()).toBe("front");
+    expect(screen.getByRole("radio", { name: "All" }).closest(".ant-segmented-item")).toHaveClass(
+      "ant-segmented-item-selected",
+    );
+
+    // Reloading the resulting hash renders the same view.
+    view.unmount();
+    render(
+      <HashRouter>
+        <Routes>
+          <Route path="/playback" element={<Playback />} />
+        </Routes>
+      </HashRouter>,
+    );
+    await waitFor(() => expect(picker()).toHaveValue(today), { timeout: 3000 });
+    expect(document.querySelector(".ant-select")?.textContent?.trim()).toBe("front");
+    expect(window.location.hash).toBe(canonical);
+  });
+});
+
+describe("Playback configured timezone today and Now (PLAYBACK-R3-2)", () => {
+  it("opens on the configured timezone's today and resolves Now there across a date boundary", async () => {
+    const instant = "2026-12-22T10:00:00Z";
+    const now = Math.floor(Date.parse(instant) / 1000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(instant));
+    // Pick a timezone whose calendar date differs from the runner's/browser's.
+    const browserToday = dayjs().format(DAY);
+    const tz = ["Pacific/Midway", "Pacific/Kiritimati"].find((z) => todayKey(z, now) !== browserToday)!;
+    const tzToday = todayKey(tz, now);
+    const tzYesterday = dayjs(tzToday).subtract(1, "day").format(DAY);
+    expect(tzToday).not.toBe(browserToday);
+    const [dayFrom, dayBefore] = dayBounds(tzToday, tz);
+    const recNow = rec("now", now - 600, now + 60, { motion: 1 });
+    const clock = { hour12: false, timezone: tz };
+    const fetchMock = stubDay({
+      config: { ui: { time_format: "24hour", timezone: tz } },
+      recordingsFor: (url) => (Number(url.searchParams.get("after")) === dayFrom ? [recNow] : []),
+      summary: summaryFor(tzToday),
+      days: { [tzToday]: true, [tzYesterday]: true },
+      events: [],
+      motion: [],
+    });
+
+    render(<Playback />);
+    const picker = (await screen.findByLabelText("Pick a day", undefined, { timeout: 3000 })) as HTMLInputElement;
+    await waitFor(() => expect(picker).toHaveValue(tzToday), { timeout: 3000 });
+    expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled();
+    expect(screen.getByText(timeOf(recNow.start_time, clock)).closest("tr")).toBeInTheDocument();
+    // The day bounds queried are the configured timezone's, not the browser's.
+    expect(
+      fetchMock.mock.calls.some(([u]) => String(u) === `/api/front/recordings?after=${dayFrom}&before=${dayBefore}`),
+    ).toBe(true);
+
+    // Move to the previous day, then Now: it must return to the configured
+    // today and open the recording covering the current instant.
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() => expect(picker).toHaveValue(tzYesterday), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: /Now/ }));
+
+    const video = (await screen.findByLabelText("Recorded video", undefined, { timeout: 3000 })) as HTMLVideoElement;
+    await waitFor(
+      () =>
+        expect(video.getAttribute("src")).toBe(
+          `/vod/front/start/${(now - 300).toFixed(3)}/end/${now.toFixed(3)}/master.m3u8`,
+        ),
+      { timeout: 3000 },
+    );
+    expect(picker).toHaveValue(tzToday);
+    expect(screen.queryByText(/The recordings could not be read/)).toBeNull();
+    expect(screen.queryByText(/No recording at/)).toBeNull();
+    expect(screen.getByText(`front · ${timeOf(now - 300, clock)} – ${timeOf(now, clock)}`)).toBeInTheDocument();
+  });
+});
+
+describe("Playback midnight link and mismatched at= day (PLAYBACK-R3-3)", () => {
+  it("follows the day of an at= instant that differs from day=", async () => {
+    const yesterday = dayjs().subtract(1, "day").format(DAY);
+    const [, yBefore] = dayBounds(yesterday);
+    const at = yBefore - 2; // 23:59:58 yesterday
+    const recMid = rec("mid", yBefore - 300, yBefore + 600, { motion: 2 });
+    const [yFrom] = dayBounds(yesterday);
+    stubDay({
+      recordingsFor: (url) => (Number(url.searchParams.get("after")) === yFrom ? [recMid] : []),
+      summary: summaryFor(yesterday),
+      days: { [yesterday]: true, [today]: true },
+      events: [],
+      motion: [],
+    });
+    // Events-shaped link with the event's own day (today) while `at` is on
+    // yesterday: Playback must switch to yesterday and play the recording.
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${today}&at=${at}`);
+    render(<Playback />);
+
+    await waitFor(() => expect(screen.getByText("front · 23:59:58 – 00:10:00 (+1d)")).toBeInTheDocument(), {
+      timeout: 3000,
+    });
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBe(
+      `/vod/front/start/${at.toFixed(3)}/end/${(yBefore + 600).toFixed(3)}/master.m3u8`,
+    );
+    expect(screen.getByRole("button", { name: "Playing the recording at 23:55:00" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Pick a day")).toHaveValue(yesterday);
+    await waitFor(() => expect(window.location.hash).toContain(`day=${yesterday}`));
+  });
+
+  it("shows a notice instead of silently ignoring a mismatched at= in a gap", async () => {
+    const yesterday = dayjs().subtract(1, "day").format(DAY);
+    const [yFrom] = dayBounds(yesterday);
+    const at = yFrom + 5 * 3600;
+    stubDay({
+      recordingsFor: () => [],
+      summary: summaryFor(yesterday),
+      days: { [yesterday]: true },
+      events: [],
+      motion: [],
+    });
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${today}&at=${at}`);
+    render(<Playback />);
+    expect(await screen.findByText("No recording at 05:00:00.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByLabelText("Pick a day")).toHaveValue(yesterday);
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBeNull();
+  });
+});
+
+describe("Playback configured timezone timeline and range picker (PLAYBACK-R3-4, R3-5)", () => {
+  it("formats ruler ticks in the configured UTC timezone with 24:00 at the day end", async () => {
+    const day = "2026-12-20";
+    const [dayFrom] = dayBounds(day, "UTC");
+    const recU = rec("u", dayFrom + 10 * 3600, dayFrom + 10 * 3600 + 1800, { motion: 2 });
+    stubDay({
+      config: { ui: { time_format: "24hour", timezone: "UTC" } },
+      recordings: [recU],
+      summary: [
+        {
+          day,
+          events: 0,
+          hours: [{ hour: "10", duration: 1800, motion: 2, events: 0, objects: 0 }],
+        },
+      ],
+      days: { [day]: true },
+      events: [],
+      motion: [],
+    });
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${day}`);
+    render(<Playback />);
+    await screen.findByRole("button", { name: "Play the recording at 10:00:00" }, { timeout: 3000 });
+    expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
+      "00:00",
+      "06:00",
+      "12:00",
+      "18:00",
+      "24:00",
+    ]);
+  });
+
+  it("shows range picker values in the configured timezone instead of the browser's", async () => {
+    const browser = browserTimeZone();
+    const tz = browser === "UTC" ? "Asia/Tokyo" : "UTC";
+    const day = "2026-12-22";
+    const [dayFrom] = dayBounds(day, tz);
+    const start = dayFrom + 10 * 3600;
+    const end = start + 1800;
+    const recU = rec("u", start, end, { motion: 2 });
+    stubDay({
+      config: { ui: { time_format: "24hour", timezone: tz } },
+      recordings: [recU],
+      summary: [
+        { day, events: 0, hours: [{ hour: "10", duration: 1800, motion: 2, events: 0, objects: 0 }] },
+      ],
+      days: { [day]: true },
+      events: [],
+      motion: [],
+    });
+    window.history.replaceState(
+      null,
+      "",
+      playbackHash({ camera: "front", day, range: { from: start, to: end }, filter: "all" }),
+    );
+    render(<Playback />);
+    const video = (await screen.findByLabelText("Recorded video", undefined, { timeout: 3000 })) as HTMLVideoElement;
+    await waitFor(
+      () =>
+        expect(video.getAttribute("src")).toBe(
+          `/vod/front/start/${start.toFixed(3)}/end/${end.toFixed(3)}/master.m3u8`,
+        ),
+      { timeout: 3000 },
+    );
+    expect(screen.getByText("front · 10:00:00 – 10:30:00")).toBeInTheDocument();
+    const inputs = [...document.querySelectorAll<HTMLInputElement>(".ant-picker-range input")].map((i) => i.value);
+    expect(inputs).toEqual(["10:00:00", "10:30:00"]);
+  });
+});
+
+describe("Playback recording boundaries (PLAYBACK-R3-6)", () => {
+  const boundary = from + 10 * 3600 + 600; // 10:10:00
+  const recEndFirst = rec("a", boundary - 600, boundary, { motion: 2 });
+  const recStartSecond = rec("b", boundary, boundary + 600, { motion: 3 });
+
+  it("jumps to the recording that starts at the boundary instead of a zero-length clip", async () => {
+    stubDay({ recordings: [recEndFirst, recStartSecond], events: [], motion: [] });
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${today}&at=${boundary}`);
+    render(<Playback />);
+    const video = (await screen.findByLabelText("Recorded video", undefined, { timeout: 3000 })) as HTMLVideoElement;
+    await waitFor(
+      () =>
+        expect(video.getAttribute("src")).toBe(
+          `/vod/front/start/${boundary.toFixed(3)}/end/${(boundary + 600).toFixed(3)}/master.m3u8`,
+        ),
+      { timeout: 3000 },
+    );
+    expect(screen.getByText("front · 10:10:00 – 10:20:00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Playing the recording at 10:10:00" })).toBeInTheDocument();
+    expect(screen.queryByText(/No recording at/)).toBeNull();
+    expect(video.getAttribute("src")).not.toContain(`/start/${boundary.toFixed(3)}/end/${boundary.toFixed(3)}/`);
+  });
+
+  it("selects the later recording when the timeline is clicked exactly on the boundary", async () => {
+    stubDay({ recordings: [recEndFirst, recStartSecond], events: [], motion: [] });
+    render(<Playback />);
+    await screen.findByRole("button", { name: "Play the recording at 10:00:00" }, { timeout: 5000 });
+    const track = screen.getByRole("slider", { name: "Recording timeline" });
+    mockRect(track, 2400, 148);
+    const x = xAt(boundary, 2400);
+    fireEvent(track, new MouseEvent("pointerdown", { clientX: x, bubbles: true, cancelable: true, button: 0 }));
+    fireEvent(track, new MouseEvent("pointerup", { clientX: x, bubbles: true, cancelable: true, button: 0 }));
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    await waitFor(
+      () =>
+        expect(video.getAttribute("src")).toBe(
+          `/vod/front/start/${boundary.toFixed(3)}/end/${(boundary + 600).toFixed(3)}/master.m3u8`,
+        ),
+    );
+    expect(screen.getByText("front · 10:10:00 – 10:20:00")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Playing the recording at 10:10:00" })).toBeInTheDocument();
+  });
+
+  it("shows No recording at a boundary with no following recording", async () => {
+    stubDay({ recordings: [recEndFirst], events: [], motion: [] });
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${today}&at=${boundary}`);
+    render(<Playback />);
+    expect(await screen.findByText("No recording at 10:10:00.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    expect(video.getAttribute("src")).toBeNull();
+  });
+});
+
+describe("Playback stale error scoping and invalid timezone (PLAYBACK-R3-7, R3-10)", () => {
+  it("does not let yesterday's recordings error abort Today's Now", async () => {
+    const instant = "2026-12-22T15:53:00Z";
+    const nowSec = Math.floor(Date.parse(instant) / 1000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(instant));
+    const yesterday = dayjs().subtract(1, "day").format(DAY);
+    const [yFrom] = dayBounds(yesterday);
+    const recNow = rec("now", nowSec - 600, nowSec + 60, { motion: 1 });
+    stubFetch((raw) => {
+      const url = new URL(raw, "http://localhost");
+      const path = url.pathname;
+      if (path === "/api/config") return jsonResponse({ ui: { time_format: "24hour" } });
+      if (path === "/api/cameras") return jsonResponse(cameras);
+      if (path === "/api/events/summary") return jsonResponse([]);
+      if (path === "/api/front/recordings/summary") return jsonResponse(summaryFor(today));
+      if (path === "/api/front/recordings") {
+        if (Number(url.searchParams.get("after")) === yFrom) throw new Error("storage hiccup");
+        return jsonResponse([recNow]);
+      }
+      if (path === "/api/recordings/summary") return jsonResponse({ [today]: true, [yesterday]: true });
+      if (path === "/api/review/activity/motion") return jsonResponse([]);
+      if (path === "/api/events") return jsonResponse([]);
+      throw new Error(`unexpected ${raw}`);
+    });
+    window.history.replaceState(null, "", `#/playback?camera=front&day=${yesterday}`);
+    render(<Playback />);
+    expect(await screen.findByText("storage hiccup", undefined, { timeout: 3000 })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Now/ }));
+    const video = screen.getByLabelText("Recorded video") as HTMLVideoElement;
+    await waitFor(
+      () =>
+        expect(video.getAttribute("src")).toBe(
+          `/vod/front/start/${(nowSec - 300).toFixed(3)}/end/${nowSec.toFixed(3)}/master.m3u8`,
+        ),
+      { timeout: 3000 },
+    );
+    expect(screen.getByLabelText("Pick a day")).toHaveValue(today);
+    expect(screen.queryByText("storage hiccup")).toBeNull();
+    expect(screen.queryByText("The recordings could not be read.")).toBeNull();
+    expect(screen.getByRole("button", { name: `Playing the recording at ${timeOf(nowSec - 600)}` })).toBeInTheDocument();
+  });
+
+  it("falls back to the browser timezone when ui.timezone is invalid", async () => {
+    const fetchMock = stubDay({
+      config: { ui: { time_format: "24hour", timezone: "Mars/Olympus" } },
+      events: [],
+      motion: [],
+    });
+    render(<Playback />);
+    expect(
+      await screen.findByRole("button", { name: "Play the recording at 10:00:00" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Something went wrong")).toBeNull();
+    expect(screen.getByLabelText("Pick a day")).toHaveValue(today);
+    expect(
+      fetchMock.mock.calls.some(([u]) =>
+        String(u).startsWith(`/api/front/recordings/summary?timezone=${encodeURIComponent(browserTimeZone())}`),
+      ),
+    ).toBe(true);
   });
 });

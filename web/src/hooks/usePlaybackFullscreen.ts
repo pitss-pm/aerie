@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { FULLSCREEN_ERROR, useScreenWakeLock } from "./useFullscreen";
 
 type FullscreenElement = HTMLElement & {
   requestFullscreen?: () => Promise<void> | void;
@@ -26,6 +27,7 @@ type FullscreenDocument = Document & {
 };
 
 const CHANGE_EVENTS = ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"];
+const ERROR_EVENTS = ["fullscreenerror", "webkitfullscreenerror", "mozfullscreenerror", "MSFullscreenError"];
 
 function fullscreenElement(): Element | null {
   const d = document as FullscreenDocument;
@@ -78,6 +80,8 @@ export type PlaybackFullscreen = {
   expanded: boolean;
   /** browserFullscreen is true while the Fullscreen API is active. */
   browserFullscreen: boolean;
+  /** error is set when the browser refuses or reports a fullscreen error. */
+  error?: string;
   enter: () => void;
   exit: () => void;
   toggle: () => void;
@@ -89,6 +93,7 @@ export function usePlaybackFullscreen(
 ): PlaybackFullscreen {
   const [expanded, setExpanded] = useState(false);
   const [browserFullscreen, setBrowserFullscreen] = useState(false);
+  const [error, setError] = useState<string>();
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   // wantFullscreen remembers whether the user still wants the player open, so
@@ -98,11 +103,17 @@ export function usePlaybackFullscreen(
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
+  // Hold a screen wake lock while the player is expanded (browser fullscreen
+  // or the overlay fallback), matching the shell's fullscreen behaviour so a
+  // long recording does not let the device sleep.
+  useScreenWakeLock(expanded);
+
   useEffect(() => {
     const onChange = () => {
       const active = !!target.current && fullscreenElement() === target.current;
       setBrowserFullscreen(active);
       if (active) {
+        setError(undefined);
         if (wantFullscreen.current) {
           setExpanded(true);
         } else {
@@ -114,15 +125,19 @@ export function usePlaybackFullscreen(
         if (expandedRef.current) setExpanded(false);
       }
     };
+    const onError = () => setError(FULLSCREEN_ERROR);
     for (const name of CHANGE_EVENTS) document.addEventListener(name, onChange);
+    for (const name of ERROR_EVENTS) document.addEventListener(name, onError);
     return () => {
       for (const name of CHANGE_EVENTS) document.removeEventListener(name, onChange);
+      for (const name of ERROR_EVENTS) document.removeEventListener(name, onError);
     };
   }, [target]);
 
   const enter = useCallback(() => {
     if (expandedRef.current) return;
     wantFullscreen.current = true;
+    setError(undefined);
     setExpanded(true);
     const el = target.current;
     const request = el ? requestFullscreen(el) : undefined;
@@ -132,10 +147,12 @@ export function usePlaybackFullscreen(
       if (result && typeof result.catch === "function") {
         result.catch(() => {
           // Refused (for example without a user gesture): keep the overlay.
+          setError(FULLSCREEN_ERROR);
           setBrowserFullscreen(false);
         });
       }
     } catch {
+      setError(FULLSCREEN_ERROR);
       setBrowserFullscreen(false);
     }
   }, [target]);
@@ -153,6 +170,20 @@ export function usePlaybackFullscreen(
     if (expandedRef.current) exit();
     else enter();
   }, [enter, exit]);
+
+  // F11 toggles fullscreen like the shell's Live view. Typing in a form control
+  // is left to the browser.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "F11" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
 
   // Scroll lock, focus move/trap and focus restore while expanded.
   useEffect(() => {
@@ -194,5 +225,5 @@ export function usePlaybackFullscreen(
     };
   }, [expanded, target]);
 
-  return { expanded, browserFullscreen, enter, exit, toggle };
+  return { expanded, browserFullscreen, error, enter, exit, toggle };
 }

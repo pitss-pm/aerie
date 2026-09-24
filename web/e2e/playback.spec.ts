@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { dayBounds as zonedDayBounds, todayKey as zonedTodayKey } from "../src/lib/playback";
 
 test("Playback shows the camera select empty state", async ({ page }) => {
   await page.route("**/api/cameras", (route) => route.fulfill({ json: [] }));
@@ -702,6 +703,190 @@ test("Playback shows section errors with retries instead of an empty day", async
   await expect(page.getByText("Some timeline data could not be read")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "10:00 – 11:00: 30m 0s recorded, 3 motion, 1 event" })).toBeEnabled();
   void vod;
+});
+
+test("Playback reopens an at= jump after Back from another hour", async ({ page }) => {
+  const { vod } = await mockDay(page);
+  const at = recA.start_time + 60; // 10:01:00
+  await page.goto(`/aerie/#/playback?camera=front&day=${today}&at=${at}`);
+  await expect(page.getByText("front · 10:01:00 – 10:30:00")).toBeVisible();
+  await expectPlaylist(vod, at, recA.end_time);
+  await expect(page.getByRole("button", { name: "Playing the recording at 10:00:00" })).toBeVisible();
+
+  // Pick hour 12 (pushes a from/to entry), then go Back to the at= entry.
+  await page.getByRole("button", { name: /^12:00 – 13:00/ }).click();
+  await expect(page.getByText("front · 12:00:00 – 13:00:00")).toBeVisible();
+  await page.goBack();
+  // The jump resolves immediately, not on the next 30 s recordings poll.
+  await expect(page.getByText("front · 10:01:00 – 10:30:00")).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole("button", { name: "Playing the recording at 10:00:00" })).toBeVisible();
+  await expect(page.getByText("Pick a recording or a range to watch.")).toHaveCount(0);
+  await expectPlaylist(vod, at, recA.end_time);
+
+  // Forward and Back again keeps resolving.
+  await page.goForward();
+  await expect(page.getByText("front · 12:00:00 – 13:00:00")).toBeVisible({ timeout: 1000 });
+  await page.goBack();
+  await expect(page.getByText("front · 10:01:00 – 10:30:00")).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole("button", { name: "Playing the recording at 10:00:00" })).toBeVisible();
+});
+
+test("Playback at= on a recording boundary plays the following recording", async ({ page }) => {
+  const { vod } = await mockDay(page);
+  const boundary = dayStart + 10 * HOUR + 600; // 10:10:00
+  const first = { ...recA, id: "first", start_time: boundary - 600, end_time: boundary, duration: 600 };
+  const second = { ...recB, id: "second", start_time: boundary, end_time: boundary + 600, duration: 600 };
+  await page.route(/\/api\/front\/recordings\?/, (route) => route.fulfill({ json: [first, second] }));
+  await page.goto(`/aerie/#/playback?camera=front&day=${today}&at=${boundary}`);
+  await expect(page.getByText("front · 10:10:00 – 10:20:00")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Playing the recording at 10:10:00" })).toBeVisible();
+  await expectPlaylist(vod, boundary, boundary + 600);
+  expect(vod.some((p) => p.includes(`/start/${boundary.toFixed(3)}/end/${boundary.toFixed(3)}/`))).toBe(false);
+});
+
+test("Playback falls back to the browser timezone for an invalid ui.timezone", async ({ page }) => {
+  await mockDay(page, { config: { ui: { time_format: "24hour", timezone: "Mars/Olympus" } } });
+  await page.goto("/aerie/#/playback");
+  await expect(page.getByRole("cell", { name: "10:00:00", exact: true })).toBeVisible();
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  await expect(page.getByLabel("Pick a day")).toHaveValue(today);
+});
+
+test.describe("Playback with a configured timezone behind the browser date", () => {
+  test.use({ timezoneId: "Asia/Calcutta" });
+
+  test("opens the configured timezone's today and Now plays there", async ({ page }) => {
+    const now = Math.floor(Date.now() / 1000);
+    const browserToday = zonedTodayKey("Asia/Calcutta", now);
+    const tz = ["Pacific/Midway", "Pacific/Kiritimati"].find((z) => zonedTodayKey(z, now) !== browserToday)!;
+    const tzToday = zonedTodayKey(tz, now);
+    expect(tzToday).not.toBe(browserToday);
+    const [from] = zonedDayBounds(tzToday, tz);
+    const recNow = { id: "now", start_time: now - 600, end_time: now + 60, duration: 660, segment_size: 1, motion: 1, objects: 0 };
+    const recMorning = { id: "m", start_time: from + 10 * HOUR, end_time: from + 10 * HOUR + 1800, duration: 1800, segment_size: 2, motion: 2, objects: 0 };
+    const vod = await mockVod(page);
+    await page.route("**/api/config", (route) =>
+      route.fulfill({ json: { ui: { time_format: "24hour", timezone: tz } } }),
+    );
+    await page.route("**/api/cameras", (route) => route.fulfill({ json: [{ name: "front", running_here: true }] }));
+    await page.route(/\/api\/events\/summary/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/front\/recordings\/summary/, (route) =>
+      route.fulfill({
+        json: [
+          {
+            day: tzToday,
+            events: 0,
+            hours: [
+              { hour: "10", duration: 1800, motion: 2, events: 0, objects: 0 },
+              { hour: "23", duration: 600, motion: 1, events: 0, objects: 0 },
+            ],
+          },
+        ],
+      }),
+    );
+    await page.route(/\/api\/front\/recordings\?/, (route) => {
+      const after = Number(new URL(route.request().url()).searchParams.get("after"));
+      return route.fulfill({ json: after === from ? [recNow, recMorning] : [] });
+    });
+    await page.route(/\/api\/recordings\/summary/, (route) => route.fulfill({ json: { [tzToday]: true } }));
+    await page.route(/\/api\/review\/activity\/motion/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/events\?/, (route) => route.fulfill({ json: [] }));
+
+    await page.goto("/aerie/#/playback");
+    await expect(page.getByLabel("Pick a day")).toHaveValue(tzToday);
+    await expect(page.getByText(/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+
+    await page.getByRole("button", { name: /Now/ }).click();
+    await expect(page.getByRole("button", { name: /^Playing the recording at / })).toBeVisible();
+    await expect(page.getByText(/No recording at/)).toHaveCount(0);
+    await expect(page.getByText(/front · \d\d:\d\d:\d\d – \d\d:\d\d:\d\d/)).toBeVisible();
+    await expect(page.getByLabel("Pick a day")).toHaveValue(tzToday);
+    await expect
+      .poll(() => {
+        const paths = vod.filter((p) => p.endsWith("/master.m3u8") && p.startsWith("/vod/front/start/"));
+        if (paths.length === 0) return false;
+        const m = /start\/(\d+\.\d+)\/end\/(\d+\.\d+)\//.exec(paths[paths.length - 1]);
+        if (!m) return false;
+        const start = Number(m[1]) === now - 300 || Math.abs(Number(m[1]) - (now - 300)) <= 2;
+        const end = Number(m[2]) === now || Math.abs(Number(m[2]) - now) <= 2;
+        return start && end;
+      })
+      .toBe(true);
+  });
+
+  test("formats ruler ticks in UTC and the range picker round-trips configured times", async ({ page }) => {
+    const day = "2026-12-20";
+    const [from] = zonedDayBounds(day, "UTC");
+    const start = from + 10 * HOUR;
+    const end = start + 1800;
+    const recUTC = { id: "u", start_time: start, end_time: end, duration: 1800, segment_size: 2, motion: 2, objects: 0 };
+    await mockVod(page);
+    await page.route("**/api/config", (route) =>
+      route.fulfill({ json: { ui: { time_format: "24hour", timezone: "UTC" } } }),
+    );
+    await page.route("**/api/cameras", (route) => route.fulfill({ json: [{ name: "front", running_here: true }] }));
+    await page.route(/\/api\/events\/summary/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/front\/recordings\/summary/, (route) =>
+      route.fulfill({
+        json: [{ day, events: 0, hours: [{ hour: "10", duration: 1800, motion: 2, events: 0, objects: 0 }] }],
+      }),
+    );
+    await page.route(/\/api\/front\/recordings\?/, (route) => route.fulfill({ json: [recUTC] }));
+    await page.route(/\/api\/recordings\/summary/, (route) => route.fulfill({ json: { [day]: true } }));
+    await page.route(/\/api\/review\/activity\/motion/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/api\/events\?/, (route) => route.fulfill({ json: [] }));
+
+    await page.goto(`/aerie/#/playback?camera=front&day=${day}`);
+    await expect(page.getByRole("cell", { name: "10:00:00", exact: true })).toBeVisible();
+    const expected = ["00:00", "02:00", "04:00", "06:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00", "22:00", "24:00"];
+    await expect.poll(() => page.locator(".timeline-tick-label").allTextContents()).toEqual(expected);
+
+    await page.goto(`/aerie/#/playback?camera=front&day=${day}&from=${start}&to=${end}`);
+    await expect(page.getByText("front · 10:00:00 – 10:30:00")).toBeVisible();
+    const inputs = page.locator(".ant-picker-range input");
+    await expect(inputs).toHaveCount(2);
+    expect(await inputs.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual([
+      "10:00:00",
+      "10:30:00",
+    ]);
+
+    const startInput = page.getByPlaceholder("Start time");
+    await startInput.click();
+    await startInput.fill("10:15:00");
+    await page.keyboard.press("Enter");
+    await page.getByPlaceholder("End time").fill("10:20:00");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("front · 10:15:00 – 10:20:00")).toBeVisible();
+    expect(await inputs.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual([
+      "10:15:00",
+      "10:20:00",
+    ]);
+    await expect.poll(() => page.evaluate(() => location.hash)).toContain(`from=${start + 900}`);
+    await expect.poll(() => page.evaluate(() => location.hash)).toContain(`to=${start + 1200}`);
+  });
+});
+
+test.describe("Playback on Safari", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+  });
+
+  test("keeps a Settings default above 2x within Safari's rates", async ({ page }) => {
+    await mockDay(page);
+    await page.addInitScript(() => localStorage.setItem("playbackRate", "8"));
+    await page.goto("/aerie/#/playback");
+    await expect(page.getByRole("cell", { name: "10:00:00", exact: true })).toBeVisible();
+    const speedOptions = page.locator(".ant-segmented-item", { hasText: "×" });
+    await expect(speedOptions).toHaveText(["0.5×", "1×", "2×"]);
+    const selectedSpeed = page.locator(".ant-segmented-item-selected", { hasText: "×" });
+    await expect(selectedSpeed).toHaveText("1×");
+    await page.getByRole("cell", { name: "10:00:00", exact: true }).click();
+    await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).playbackRate)).toBe(1);
+    await expect(selectedSpeed).toHaveText("1×");
+  });
 });
 
 test.describe("on a phone", () => {

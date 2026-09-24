@@ -280,8 +280,14 @@ export function recordingSpans(
   return out;
 }
 
+// recordingAtTime finds the recording that covers a time: start inclusive and
+// end exclusive, so a time on the boundary between two contiguous recordings
+// belongs to the later one (matching recordingAt on the Playback page).
 export function recordingAtTime(recordings: RecordingLike[], time: number): RecordingLike | undefined {
-  return recordings.find((r) => r.start_time <= time && time <= recordingStop(r));
+  return (
+    recordings.find((r) => r.start_time <= time && time < recordingStop(r)) ??
+    recordings.find((r) => r.start_time <= time && time <= recordingStop(r))
+  );
 }
 
 export function recordingsOverlap(recordings: RecordingLike[], from: number, to: number): boolean {
@@ -453,12 +459,19 @@ export type TimelineTick = {
   frac: number;
 };
 
+// TickLabelFormatter formats a ruler tick from its instant. dayEnd marks the
+// last tick at the end of the day; minuteLabels is set when the view spans an
+// hour or less.
+export type TickLabelFormatter = (time: number, minuteLabels: boolean, dayEnd: boolean) => string;
+
 export type TickOptions = {
   dayFrom: number;
   dayBefore: number;
   // How many hours between labels across a full day (2 on wide screens, 6 on
   // phones).
   density?: number;
+  // Optional label formatter for pages that show the configured clock/timezone.
+  label?: TickLabelFormatter;
 };
 
 export function timelineTicks(from: number, before: number, options: TickOptions): TimelineTick[] {
@@ -495,9 +508,9 @@ export function timelineTicks(from: number, before: number, options: TickOptions
       Math.abs((offset % labelEvery) - labelEvery) < eps;
     let label = "";
     if (major) {
-      if (dayEnd) label = "24:00";
+      if (options.label) label = options.label(time, minuteLabels, dayEnd);
+      else if (dayEnd) label = "24:00";
       else label = dayjs.unix(time).format(minuteLabels ? "HH:mm" : "HH:00");
-      if (minuteLabels && dayEnd) label = "24:00";
     }
     out.push({ time, label, major, frac: fractionOf(time, from, before) });
   }

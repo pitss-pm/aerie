@@ -120,5 +120,16 @@ describe("event format helpers", () => {
     expect(playbackLink({ camera: "front", start_time: 1_700_000_100 }, { timezone: "UTC" })).toBe(
       `#/playback?camera=front&day=2023-11-14&at=${1_700_000_100 - REVIEW_PADDING}`,
     );
+    // An event just after midnight pads `at` into the previous day; the link's
+    // day follows the padded `at` like Review, never disagreeing with it.
+    const midnight = Math.floor(Date.UTC(2026, 11, 22, 0, 0, 0) / 1000);
+    const early = { camera: "front", start_time: midnight + 2 };
+    expect(playbackLink(early, { timezone: "UTC" })).toBe(
+      `#/playback?camera=front&day=2026-12-21&at=${midnight - 2}`,
+    );
+    // The same event viewed in Tokyo time is 09:00:02 on the 22nd.
+    expect(playbackLink(early, { timezone: "Asia/Tokyo" })).toBe(
+      `#/playback?camera=front&day=2026-12-22&at=${midnight - 2}`,
+    );
   });
 });

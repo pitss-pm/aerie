@@ -5,9 +5,17 @@
 // pause and defer the HLS seek until release) and redos the shared
 // timeline's time labels into the configured clock/timezone.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { clockTextConverter, type MotionBin, type PlaybackClock, type Recording } from "../lib/playback";
+import {
+  browserTimeZone,
+  clockTextConverter,
+  hourOf,
+  validTimeZone,
+  type MotionBin,
+  type PlaybackClock,
+  type Recording,
+} from "../lib/playback";
 import type { TimelineEvent } from "../lib/timeline";
 import Timeline from "./timeline/Timeline";
 
@@ -41,7 +49,12 @@ const rawAttrs = new WeakMap<Element, Map<string, { raw: string; out: string }>>
 function redoTimes(root: HTMLElement, convert: (text: string) => string) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
-  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const node = n as Text;
+    // Tick labels formatted directly from the configured clock are final.
+    if (node.parentElement?.closest("[data-clock-formatted]")) continue;
+    nodes.push(node);
+  }
   for (const node of nodes) {
     const value = node.nodeValue ?? "";
     const seen = rawText.get(node);
@@ -91,16 +104,33 @@ export default function PlaybackTimeline({
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const pressedRef = useRef(false);
-  const hour12 = clock?.hour12;
-  const timezone = clock?.timezone;
+  const hour12 = !!clock?.hour12;
+  const timezone = validTimeZone(clock?.timezone);
+  const effectiveClock = useMemo<PlaybackClock | undefined>(
+    () => (clock ? { hour12, timezone } : undefined),
+    [clock, hour12, timezone],
+  );
+  // Ruler ticks are whole hours (or minutes when zoomed) of the configured
+  // day. Formatting each one from its own instant in the configured clock keeps
+  // the ruler aligned with the Hours strip and data even when the browser's
+  // zone has a fractional offset (e.g. IST browser, UTC config).
+  const tickLabel = useMemo(() => {
+    if (!effectiveClock) return undefined;
+    const tz = effectiveClock.timezone && effectiveClock.timezone !== browserTimeZone() ? effectiveClock.timezone : undefined;
+    if (!effectiveClock.hour12 && !tz) return undefined;
+    return (_time: number, _minuteLabels: boolean, dayEnd: boolean) => {
+      if (dayEnd) return effectiveClock.hour12 ? "12:00 AM" : "24:00";
+      return hourOf(_time, effectiveClock);
+    };
+  }, [effectiveClock]);
 
   // The shared timeline draws times in the browser's 24 hour clock. When the
   // configured clock or timezone differs, redo the rendered text and aria
-  // labels after each render.
+  // labels after each render (tick labels already use the configured clock).
   useEffect(() => {
     const root = wrapRef.current;
     if (!root) return;
-    const convert = clockTextConverter(clock ? { hour12: !!hour12, timezone } : undefined, from, before);
+    const convert = clockTextConverter(effectiveClock, from, before);
     if (!convert) return;
     const observer = new MutationObserver(() => {
       observer.disconnect();
@@ -111,7 +141,7 @@ export default function PlaybackTimeline({
     observer.observe(root, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hour12, timezone, from, before]);
+  }, [effectiveClock, from, before]);
 
   const onPointerDown = (_e: ReactPointerEvent<HTMLDivElement>) => {
     pressedRef.current = true;
@@ -163,6 +193,7 @@ export default function PlaybackTimeline({
         onSelectRange={(next) => handleSelectRange({ from: next.start, to: next.end })}
         onClearSelection={onClearSelection}
         onEventActivate={onEventActivate}
+        tickLabel={tickLabel}
       />
     </div>
   );

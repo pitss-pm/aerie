@@ -155,6 +155,46 @@ describe("usePlaybackDay", () => {
     expect(result.current.summaryLoading).toBe(false);
   });
 
+  it("hides an error from the previous day while the new day loads", async () => {
+    let releaseToday: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (releaseToday = r));
+    const [yFrom] = dayBounds("2026-12-21", "UTC");
+    const recToday = { id: "t", start_time: 1797900000, end_time: 1797900600, duration: 600, segment_size: 1, motion: 0, objects: 0 };
+    stubFetch(async (url) => {
+      const u = new URL(url, "http://localhost");
+      const after = Number(u.searchParams.get("after") ?? 0);
+      if (u.pathname === "/api/front/recordings") {
+        if (after === yFrom) throw new Error("storage hiccup");
+        await gate;
+        return jsonResponse([recToday]);
+      }
+      if (u.pathname === "/api/front/recordings/summary") {
+        if (u.searchParams.has("timezone")) return jsonResponse([]);
+      }
+      if (u.pathname === "/api/recordings/summary") return jsonResponse({});
+      if (u.pathname === "/api/events/summary") return jsonResponse([]);
+      if (u.pathname === "/api/review/activity/motion") return jsonResponse([]);
+      if (u.pathname === "/api/events") return jsonResponse([]);
+      throw new Error(`unexpected ${url}`);
+    });
+    const { result, rerender } = renderHook(({ day }) => usePlaybackDay("front", day, "UTC"), {
+      initialProps: { day: "2026-12-21" },
+    });
+    await waitFor(() => expect(result.current.recordings.error).toBe("storage hiccup"));
+    expect(result.current.recordings.loading).toBe(false);
+
+    rerender({ day: "2026-12-22" });
+    // The failed yesterday stays hidden: today has no error and is loading.
+    expect(result.current.recordings.error).toBeUndefined();
+    expect(result.current.recordings.loading).toBe(true);
+    expect(result.current.recordings.data).toBeUndefined();
+
+    releaseToday?.();
+    await waitFor(() => expect(result.current.recordings.data).toEqual([recToday]));
+    expect(result.current.recordings.error).toBeUndefined();
+    expect(result.current.recordings.loading).toBe(false);
+  });
+
   it("uses the configured timezone for day bounds and summary queries", async () => {
     const urls: string[] = [];
     stubFetch((url) => {
