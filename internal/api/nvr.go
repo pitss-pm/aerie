@@ -63,7 +63,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 	if s.nvr != nil {
 		return s.nvr
 	}
-	a := &nvrAPI{s: s, base: &nvr.Config{}, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
+	a := &nvrAPI{s: s, base: &nvr.Config{Cameras: []string{}}, log: log, started: time.Now(), transcodes: make(chan struct{}, maxTranscodes),
 		clips: newClipCache[*live.Clip](clipCacheLimit, (*live.Clip).Size)}
 	a.ffmpeg, _ = exec.LookPath(s.n.Config().Node.FFmpegPath)
 	s.nvr = a
@@ -114,6 +114,22 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 	s.mux.HandleFunc("POST /api/login", a.login)
 	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("GET /login", a.loginPage)
+	// Read-only node facts work without nvr.config too, so the Settings
+	// read-only views show real values on a standalone node. /api/config
+	// carries no camera configuration there and answers with an honest JSON
+	// 404 instead of the mux's raw plain-text 404.
+	for _, route := range []struct {
+		pattern string
+		h       http.HandlerFunc
+	}{
+		{"GET /api/version", a.version},
+		{"GET /api/profile", a.profile},
+		{"GET /api/users", a.users},
+		{"GET /api/labels", a.labels},
+		{"GET /api/config", a.configDoc},
+	} {
+		s.mux.HandleFunc(route.pattern, s.auth(route.h))
+	}
 	s.mux.HandleFunc("GET /aerie", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/aerie/", http.StatusFound)
 	})
@@ -165,6 +181,9 @@ func mountUI(mux *http.ServeMux, dist fs.FS) {
 func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	a := s.EnableAerie(log)
 	a.base, a.extended = cfg, true
+	a.confMu.Lock()
+	a.cur = nil // the cached configuration was built without the configuration file
+	a.confMu.Unlock()
 	s.mux.HandleFunc("/api/", s.auth(a.api))
 	s.mux.HandleFunc("GET /api/preview/{camera}/start/{start}/end/{end}", s.auth(a.previews))
 	s.mux.HandleFunc("GET /api/preview/{name}/thumbnail.webp", s.auth(a.previewAt))
@@ -322,6 +341,28 @@ var emptyLists = map[string]bool{"events/explore": true, "events/search": true,
 
 var emptyObjects = map[string]bool{"faces": true, "timeline/hourly": true}
 
+func (a *nvrAPI) version(w http.ResponseWriter, _ *http.Request) {
+	io.WriteString(w, compatVersion+"-aerie")
+}
+
+func (a *nvrAPI) profile(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]string{"username": "admin", "role": "admin"})
+}
+
+func (a *nvrAPI) users(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, []map[string]string{{"username": "admin", "role": "admin"}})
+}
+
+func (a *nvrAPI) labels(w http.ResponseWriter, _ *http.Request) { writeJSON(w, a.conf().Labels()) }
+
+func (a *nvrAPI) configDoc(w http.ResponseWriter, _ *http.Request) {
+	if !a.extended {
+		fail(w, http.StatusNotFound, "This node has no nvr.config, so there is no camera configuration to read.")
+		return
+	}
+	writeJSON(w, a.conf().Document())
+}
+
 func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 	p := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api"), "/")
 	if r.Method != http.MethodGet {
@@ -330,16 +371,16 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case p == "version":
-		io.WriteString(w, compatVersion+"-aerie")
+		a.version(w, r)
 		return
 	case p == "profile":
-		writeJSON(w, map[string]string{"username": "admin", "role": "admin"})
+		a.profile(w, r)
 		return
 	case p == "users":
-		writeJSON(w, []map[string]string{{"username": "admin", "role": "admin"}})
+		a.users(w, r)
 		return
 	case p == "config":
-		writeJSON(w, a.conf().Document())
+		a.configDoc(w, r)
 		return
 	case p == "config/raw":
 		writeJSON(w, a.conf().Raw())
@@ -351,7 +392,7 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, h)
 		return
 	case p == "labels":
-		writeJSON(w, a.conf().Labels())
+		a.labels(w, r)
 		return
 	case p == "recordings/summary":
 		a.recordingDays(w, r)
