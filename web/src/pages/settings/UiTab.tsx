@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import { Alert, Button, Card, Divider, Select, Switch, Typography } from "antd";
+import { playbackRates } from "../../lib/playback";
 import {
   clearStoredLayouts,
   clearStreamingSettings,
@@ -10,7 +11,6 @@ import {
   readAutoLiveView,
   readDefaultPlaybackRate,
   readWeekStartsOn,
-  UI_PLAYBACK_RATES,
   UI_WEEKDAYS,
   writeAlertVideos,
   writeAutoLiveView,
@@ -27,6 +27,14 @@ export default function UiTab() {
   const [playbackRate, setPlaybackRateState] = useState(readDefaultPlaybackRate);
   const [weekStartsOn, setWeekStartsOnState] = useState<WeekStart>(readWeekStartsOn);
   const [feedback, setFeedback] = useState<Feedback>();
+  // Offer only the rates this browser can play; a saved rate Safari cannot
+  // play is shown as the clamped effective rate.
+  const rates = playbackRates();
+  const effectivePlaybackRate = rates.includes(playbackRate)
+    ? playbackRate
+    : playbackRate > 2 && rates.includes(2)
+      ? 2
+      : 1;
 
   const setAutoLive = (value: boolean) => {
     setAutoLiveState(value);
@@ -153,9 +161,9 @@ export default function UiTab() {
           <Select
             id="ui-playback-rate"
             aria-label="Default Playback Rate"
-            value={String(playbackRate)}
+            value={String(effectivePlaybackRate)}
             onChange={(v) => setPlaybackRate(Number(v))}
-            options={UI_PLAYBACK_RATES.map((rate) => ({ value: String(rate), label: `${rate}x` }))}
+            options={rates.map((rate) => ({ value: String(rate), label: `${rate}x` }))}
             style={{ width: 110 }}
           />
         </SettingRow>

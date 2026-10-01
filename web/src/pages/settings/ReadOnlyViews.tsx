@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Button, Card, Descriptions, Skeleton, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { api } from "../../api";
+import { api, redirectToLogin } from "../../api";
 import {
   ConfigError,
   ConfigLoading,
@@ -20,6 +20,7 @@ import {
 export type ReadOnlyViewProps = {
   config?: ConfigDoc;
   configError?: string;
+  configErrorStatus?: number;
   configLoading: boolean;
   reloadConfig: () => void;
   camera?: string;
@@ -37,9 +38,13 @@ function CameraMissing() {
   );
 }
 
-export function EnrichmentsView({ config, configError, configLoading, reloadConfig }: ReadOnlyViewProps) {
+export function EnrichmentsView({ config, configError, configErrorStatus, configLoading, reloadConfig }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const search = config.semantic_search ?? {};
   const bird = config.classification?.bird ?? {};
@@ -48,6 +53,7 @@ export function EnrichmentsView({ config, configError, configLoading, reloadConf
   const genai = config.genai ?? {};
   return (
     <Card className="settings-section-card" title="Enrichments Settings">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="Aerie does not run semantic search, face recognition, bird classification, license-plate recognition or generated descriptions yet. These values are read from GET /api/config; changing them from the UI is not supported by the backend." />
 
       <h4 className="settings-subsection-heading">Semantic Search</h4>
@@ -119,12 +125,23 @@ export function EnrichmentsView({ config, configError, configLoading, reloadConf
   );
 }
 
-export function CameraSettingsView({ config, configError, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
+export function CameraSettingsView({ config, configError, configErrorStatus, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const cam = camera ? config.cameras?.[camera] : undefined;
-  if (!cam) return <CameraMissing />;
+  if (!cam) {
+    return (
+      <>
+        {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
+        <CameraMissing />
+      </>
+    );
+  }
   const inputs = cam.ffmpeg?.inputs ?? [];
   const inputRows = inputs.map((input, index) => ({
     key: String(index),
@@ -133,6 +150,7 @@ export function CameraSettingsView({ config, configError, configLoading, reloadC
   }));
   return (
     <Card className="settings-section-card" title="Camera settings">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="These values come from GET /api/config for the selected camera. Changing camera settings from the UI is not supported by the backend yet; edit the configuration file and restart Aerie." />
 
       <h4 className="settings-subsection-heading">Streams</h4>
@@ -220,12 +238,23 @@ function zoneColor(color?: number[]): string | undefined {
   return `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
 }
 
-export function MasksZonesView({ config, configError, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
+export function MasksZonesView({ config, configError, configErrorStatus, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const cam = camera ? config.cameras?.[camera] : undefined;
-  if (!cam) return <CameraMissing />;
+  if (!cam) {
+    return (
+      <>
+        {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
+        <CameraMissing />
+      </>
+    );
+  }
   const zones = Object.entries(cam.zones ?? {}).map(([name, zone]) => ({
     name,
     objects: zone?.objects?.length ? zone.objects.join(", ") : "Any",
@@ -251,6 +280,7 @@ export function MasksZonesView({ config, configError, configLoading, reloadConfi
   ];
   return (
     <Card className="settings-section-card" title="Masks & zones">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="Zones and masks are read from GET /api/config. The polygon editor and saving mask changes are not supported by the backend yet; edit the configuration file and restart Aerie." />
 
       <h4 className="settings-subsection-heading">Zones</h4>
@@ -289,15 +319,27 @@ export function MasksZonesView({ config, configError, configLoading, reloadConfi
   );
 }
 
-export function MotionTunerView({ config, configError, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
+export function MotionTunerView({ config, configError, configErrorStatus, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const cam = camera ? config.cameras?.[camera] : undefined;
-  if (!cam) return <CameraMissing />;
+  if (!cam) {
+    return (
+      <>
+        {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
+        <CameraMissing />
+      </>
+    );
+  }
   const motion = cam.motion ?? {};
   return (
     <Card className="settings-section-card" title="Motion tuner">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="Aerie reads motion settings from GET /api/config. The backend does not accept motion tuner changes from the UI yet; edit the configuration file and restart Aerie." />
 
       <p className="settings-section-intro">
@@ -340,7 +382,7 @@ type NodeDebug = {
   healthError?: string;
 };
 
-export function DebugView({ config, configError, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
+export function DebugView({ config, configError, configErrorStatus, configLoading, reloadConfig, camera }: ReadOnlyViewProps) {
   const [debug, setDebug] = useState<NodeDebug>({});
   const [nonce, setNonce] = useState(0);
   const alive = useRef(true);
@@ -357,7 +399,7 @@ export function DebugView({ config, configError, configLoading, reloadConfig, ca
     const load = async () => {
       const version = fetch("/api/version").then(async (r) => {
         if (r.status === 401) {
-          location.href = "/login";
+          redirectToLogin();
           throw new Error("Signed out");
         }
         const text = await r.text().catch(() => "");
@@ -392,31 +434,38 @@ export function DebugView({ config, configError, configLoading, reloadConfig, ca
     };
   }, [nonce]);
 
-  if (!config) {
-    return configError && !configLoading ? (
-      <ConfigError
-        error={configError}
-        onReload={() => {
-          reloadConfig();
-          setNonce((n) => n + 1);
-        }}
-      />
-    ) : (
-      <ConfigLoading />
-    );
-  }
-
   const reload = () => {
     reloadConfig();
     setNonce((n) => n + 1);
   };
-  const cam = camera ? config.cameras?.[camera] : undefined;
-  const detectorNames = Object.keys(config.detectors ?? {});
-  const model = config.model ?? {};
+  // A node without nvr.config has no camera configuration, but its version,
+  // health and labels still work; show those with an honest notice in place
+  // of the configuration-backed sections.
+  const noConfig = !config && !configLoading && configError !== undefined && configErrorStatus === 404;
+  if (!config && !noConfig) {
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reload} />
+    ) : (
+      <ConfigLoading />
+    );
+  }
+  const cam = config && camera ? config.cameras?.[camera] : undefined;
+  const detectorNames = Object.keys(config?.detectors ?? {});
+  const model = config?.model ?? {};
 
   return (
     <Card className="settings-section-card" title="Debug">
-      <ReadOnlyNotice description="Debug views for live detectors and tracked objects are not implemented in Aerie yet. This page shows the version, health, labels, detectors and camera values the existing API returns." />
+      {!config && <ConfigError error={configError ?? ""} status={404} onReload={reload} />}
+      {config && configError && (
+        <ConfigError error={configError} status={configErrorStatus} onReload={reload} stale />
+      )}
+      <ReadOnlyNotice
+        description={
+          config
+            ? "Debug views for live detectors and tracked objects are not implemented in Aerie yet. This page shows the version, health, labels, detectors and camera values the existing API returns."
+            : "Debug views for live detectors and tracked objects are not implemented in Aerie yet. This node has no nvr.config, so only its version, health and labels are shown."
+        }
+      />
 
       <div className="settings-actions">
         <Button size="small" onClick={reload}>
@@ -441,16 +490,22 @@ export function DebugView({ config, configError, configLoading, reloadConfig, ca
       />
 
       <h4 className="settings-subsection-heading">Detectors</h4>
-      {detectorNames.length ? (
-        <div className="settings-tag-row">
-          {detectorNames.map((name) => (
-            <Tag key={name}>{name}</Tag>
-          ))}
-        </div>
+      {config ? (
+        <>
+          {detectorNames.length ? (
+            <div className="settings-tag-row">
+              {detectorNames.map((name) => (
+                <Tag key={name}>{name}</Tag>
+              ))}
+            </div>
+          ) : (
+            <Typography.Text type="secondary">No detectors are configured.</Typography.Text>
+          )}
+          <SectionNote>Aerie does not run object detection yet; these detector names come from the configuration file.</SectionNote>
+        </>
       ) : (
-        <Typography.Text type="secondary">No detectors are configured.</Typography.Text>
+        <Typography.Text type="secondary">Detector names are not available without nvr.config.</Typography.Text>
       )}
-      <SectionNote>Aerie does not run object detection yet; these detector names come from the configuration file.</SectionNote>
 
       <h4 className="settings-subsection-heading">Labels</h4>
       {debug.labelsError ? (
@@ -489,7 +544,9 @@ export function DebugView({ config, configError, configLoading, reloadConfig, ca
           ]}
         />
       ) : (
-        <Typography.Text type="secondary">Select a camera to see its debug values.</Typography.Text>
+        <Typography.Text type="secondary">
+          {config ? "Select a camera to see its debug values." : "Camera debug values are not available without nvr.config."}
+        </Typography.Text>
       )}
 
       <h4 className="settings-subsection-heading">Live tracked objects</h4>
@@ -595,13 +652,18 @@ export function UsersView({}: ReadOnlyViewProps) {
   );
 }
 
-export function NotificationsView({ config, configError, configLoading, reloadConfig }: ReadOnlyViewProps) {
+export function NotificationsView({ config, configError, configErrorStatus, configLoading, reloadConfig }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const notifications = config.notifications ?? {};
   return (
     <Card className="settings-section-card" title="Notification Settings">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="Aerie does not send web push notifications or store notification preferences yet. The values below are read from GET /api/config and cannot be changed here." />
 
       <ReadOnlySwitchRow
@@ -626,9 +688,13 @@ export function NotificationsView({ config, configError, configLoading, reloadCo
   );
 }
 
-export function PlusView({ config, configError, configLoading, reloadConfig }: ReadOnlyViewProps) {
+export function PlusView({ config, configError, configErrorStatus, configLoading, reloadConfig }: ReadOnlyViewProps) {
   if (!config) {
-    return configError && !configLoading ? <ConfigError error={configError} onReload={reloadConfig} /> : <ConfigLoading />;
+    return configError && !configLoading ? (
+      <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} />
+    ) : (
+      <ConfigLoading />
+    );
   }
   const model = config.model ?? {};
   const cameras = Object.entries(config.cameras ?? {});
@@ -655,6 +721,7 @@ export function PlusView({ config, configError, configLoading, reloadConfig }: R
   ];
   return (
     <Card className="settings-section-card" title="Plus">
+      {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
       <ReadOnlyNotice description="Aerie does not connect to the Plus model service or validate a Plus key. The values below are read from GET /api/config and cannot be changed here." />
 
       <Descriptions

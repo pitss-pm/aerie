@@ -1,7 +1,7 @@
 // Features tab: optional work (motion, detection, events) that can be
 // switched off to save processor time.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Switch } from "antd";
 import { request } from "./api";
 import { useFilesDraft, useRecDraft } from "./drafts";
@@ -30,9 +30,15 @@ export default function FeaturesTab({
   const [files] = useFilesDraft(settings);
   const [rec] = useRecDraft(settings);
 
+  // Reset only when the saved extras values changed; reloading fresh objects
+  // after saving a sibling card keeps an unsaved draft here.
+  const savedSnapshot = JSON.stringify(draftFrom(settings));
+  const lastSaved = useRef(savedSnapshot);
   useEffect(() => {
+    if (savedSnapshot === lastSaved.current) return;
+    lastSaved.current = savedSnapshot;
     setDraft(draftFrom(settings));
-  }, [settings.extras]);
+  }, [savedSnapshot, settings]);
 
   const saved = draftFrom(settings);
   useUnsavedChanges(

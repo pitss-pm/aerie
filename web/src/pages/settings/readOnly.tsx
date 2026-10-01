@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Alert, Button, Card, Skeleton, Switch } from "antd";
-import { api } from "../../api";
+import { ApiError, request } from "./api";
 
 export type ConfigZone = {
   objects?: string[];
@@ -95,10 +95,13 @@ export type ConfigDoc = {
 };
 
 // useConfigDoc reads GET /api/config only while enabled, keeping the loaded
-// configuration across the read-only Settings views.
+// configuration across the read-only Settings views. A failed reload keeps
+// the last values on screen but surfaces the error (status included: 404
+// means the node has no nvr.config, which is not retryable).
 export function useConfigDoc(enabled: boolean) {
   const [config, setConfig] = useState<ConfigDoc>();
   const [error, setError] = useState<string>();
+  const [errorStatus, setErrorStatus] = useState<number>();
   const [loading, setLoading] = useState(enabled);
   const alive = useRef(true);
   useEffect(() => {
@@ -111,13 +114,17 @@ export function useConfigDoc(enabled: boolean) {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const next = await api<ConfigDoc>("/api/config");
+      const next = await request<ConfigDoc>("/api/config");
       if (alive.current) {
         setConfig(next);
         setError(undefined);
+        setErrorStatus(undefined);
       }
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : String(e));
+      if (alive.current) {
+        setError(e instanceof Error ? e.message : String(e));
+        setErrorStatus(e instanceof ApiError ? e.status : undefined);
+      }
     } finally {
       if (alive.current) setLoading(false);
     }
@@ -127,7 +134,7 @@ export function useConfigDoc(enabled: boolean) {
     if (enabled) void reload();
   }, [enabled, reload]);
 
-  return { config, error, loading, reload };
+  return { config, error, errorStatus, loading, reload };
 }
 
 export function ReadOnlyNotice({ description, style }: { description: ReactNode; style?: CSSProperties }) {
@@ -142,13 +149,34 @@ export function ReadOnlyNotice({ description, style }: { description: ReactNode;
   );
 }
 
-export function ConfigError({ error, onReload }: { error: string; onReload: () => void }) {
+export function ConfigError({
+  error,
+  status,
+  onReload,
+  stale,
+}: {
+  error: string;
+  status?: number;
+  onReload: () => void;
+  stale?: boolean;
+}) {
+  if (status === 404) {
+    return (
+      <Alert
+        type="info"
+        showIcon
+        title="Configuration is not available on this node"
+        description="This node has no nvr.config, so there is no camera configuration to read. The other Settings tabs still work."
+        style={{ marginBottom: 16 }}
+      />
+    );
+  }
   return (
     <Alert
       type="error"
       showIcon
       title="The configuration cannot be read"
-      description={error}
+      description={stale ? `${error}${/[.!?]$/.test(error) ? "" : "."} Showing the last loaded values.` : error}
       action={
         <Button size="small" onClick={onReload}>
           Try again

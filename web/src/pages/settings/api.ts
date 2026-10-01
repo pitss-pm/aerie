@@ -1,5 +1,6 @@
 // Small JSON client for the settings API. Unlike api(), it keeps the HTTP
 // status so callers can tell a "still listing" 503 from a real failure.
+import { redirectToLogin } from "../../api";
 
 export class ApiError extends Error {
   status: number;
@@ -18,7 +19,9 @@ export async function request<T>(url: string, method = "GET", body?: unknown): P
   }
   const r = await fetch(url, init);
   if (r.status === 401) {
-    location.href = "/login";
+    // Same seam as the rest of the shell: one redirect that keeps the
+    // current page (including its Settings hash) as ?next=.
+    redirectToLogin();
     throw new ApiError("Signed out", 401);
   }
   const data = await r.json().catch(() => null);

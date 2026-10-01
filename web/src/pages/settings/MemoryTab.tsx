@@ -1,7 +1,7 @@
 // Memory tab: the memory budget for video, recording length and hot window,
 // per-camera overrides, and a live summary of what the settings add up to.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Progress, Select, Table, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { request } from "./api";
@@ -67,12 +67,23 @@ export default function MemoryTab({
   const [recSaving, setRecSaving] = useState(false);
   const [camSaving, setCamSaving] = useState(false);
 
+  // Reset the memory form and per-camera rows only when their saved values
+  // really changed. Reloading the same objects after saving another card
+  // keeps the drafts typed here.
+  const memSnapshot = JSON.stringify(memFrom(settings));
+  const lastMem = useRef(memSnapshot);
   useEffect(() => {
+    if (memSnapshot === lastMem.current) return;
+    lastMem.current = memSnapshot;
     setMem(memFrom(settings));
-  }, [settings.memory]);
+  }, [memSnapshot, settings]);
+  const rowsSnapshot = JSON.stringify(rowsFrom(settings));
+  const lastRows = useRef(rowsSnapshot);
   useEffect(() => {
+    if (rowsSnapshot === lastRows.current) return;
+    lastRows.current = rowsSnapshot;
     setRows(rowsFrom(settings));
-  }, [settings.cameras]);
+  }, [rowsSnapshot, settings]);
 
   const savedMem = memFrom(settings);
   const savedRec = recDraftFrom(settings);
@@ -167,20 +178,30 @@ export default function MemoryTab({
     }
   };
 
+  // The backend rule (internal/node/settings.go) is max(1 MB, 2 × smallest
+  // file). Use the live smallest-file draft so validation follows the copy.
+  const smallestMB = Math.max(1, 2 * (files.minSize ?? 0));
+
   const saveCameras = async () => {
     if (camSaving) return;
     setCamFeedback(undefined);
     const changed: { name: string; hot_window: number; max_pending: number }[] = [];
     for (const c of settings.cameras) {
       const row = rows[c.name] ?? { keep: null, limit: null };
-      if (row.keep === null || !Number.isInteger(row.keep) || row.keep < 5) {
-        setCamFeedback({ kind: "error", text: `Seconds to keep for ${c.name} must be a whole number of at least 5.` });
+      if (row.keep === null || !Number.isInteger(row.keep) || row.keep < 1 || row.keep > 604800) {
+        setCamFeedback({
+          kind: "error",
+          text: `Seconds to keep for ${c.name} must be a whole number between 1 and 604800 seconds.`,
+        });
         return;
       }
       let maxPending = 0;
       if (row.limit !== null) {
-        if (!Number.isInteger(row.limit) || row.limit < 8) {
-          setCamFeedback({ kind: "error", text: `Limit in MB for ${c.name} must be a whole number of at least 8, or empty.` });
+        if (!Number.isInteger(row.limit) || row.limit < smallestMB) {
+          setCamFeedback({
+            kind: "error",
+            text: `Limit in MB for ${c.name} must be a whole number of at least ${smallestMB}, or empty.`,
+          });
           return;
         }
         maxPending = Math.round(row.limit) * MB;
@@ -236,7 +257,8 @@ export default function MemoryTab({
           onChange={(v) =>
             setRows((r) => ({ ...r, [c.name]: { keep: v, limit: r[c.name]?.limit ?? null } }))
           }
-          min={5}
+          min={1}
+          max={604800}
           width={108}
         />
       ),
@@ -251,7 +273,7 @@ export default function MemoryTab({
           onChange={(v) =>
             setRows((r) => ({ ...r, [c.name]: { keep: r[c.name]?.keep ?? null, limit: v } }))
           }
-          min={8}
+          min={1}
           width={108}
         />
       ),
@@ -434,9 +456,10 @@ export default function MemoryTab({
       <Card className="settings-section-card" title="Memory for each camera">
         <form onSubmit={submitWith(saveCameras)} noValidate>
           <p className="settings-section-intro">
-            Keep is how long this camera’s uploaded video stays for instant playback; it replaces the value above. Limit is the most that is held while
-            storage cannot be reached: beyond it the oldest is lost, so set it only to stop one camera from crowding out the others. At least 1 MB and
-            twice the smallest file.
+            Keep is how long this camera’s uploaded video stays for instant playback; it replaces the value above (1 to
+            604800 seconds). Limit is the most that is held while storage cannot be reached: beyond it the oldest is lost,
+            so set it only to stop one camera from crowding out the others. At least 1 MB and twice the smallest file
+            ({smallestMB} MB now).
           </p>
           <Table
             rowKey="name"
