@@ -101,6 +101,8 @@ export default function EventDetailDrawer({
   hasPrev,
   hasNext,
   ui = {},
+  configLoading = false,
+  onPendingPlayback,
   onPrev,
   onNext,
   onClose,
@@ -117,6 +119,8 @@ export default function EventDetailDrawer({
   hasPrev: boolean;
   hasNext: boolean;
   ui?: UiConfig;
+  configLoading?: boolean;
+  onPendingPlayback?: () => void;
   onPrev: () => void;
   onNext: () => void;
   onClose: () => void;
@@ -209,7 +213,17 @@ export default function EventDetailDrawer({
         <Button icon={<LinkOutlined />} onClick={copyLink}>
           Copy link
         </Button>
-        <Button icon={<PlayCircleOutlined />} href={playbackLink(event, ui)}>
+        <Button
+          icon={<PlayCircleOutlined />}
+          href={playbackLink(event, ui)}
+          onClick={(e) => {
+            // Wait for /api/config so the day and at= use the configured zone.
+            if (configLoading) {
+              e.preventDefault();
+              onPendingPlayback?.();
+            }
+          }}
+        >
           Open in Playback
         </Button>
       </Space>
@@ -243,11 +257,13 @@ export default function EventDetailDrawer({
           type="error"
           showIcon
           title="The event cannot be read"
-          description={error}
-          action={
-            <Button size="small" onClick={onClose}>
-              Close
-            </Button>
+          description={
+            <Flex vertical gap={8} align="flex-start" style={{ minWidth: 0 }}>
+              <span>{error}</span>
+              <Button size="small" onClick={onClose}>
+                Close
+              </Button>
+            </Flex>
           }
         />
       )}

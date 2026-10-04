@@ -213,4 +213,15 @@ describe("EventTable", () => {
     expect(document.querySelectorAll(".ant-skeleton").length).toBeGreaterThan(0);
     expect(document.querySelector(".ant-empty-description")).toBeNull();
   });
+
+  it("keeps camera names on one line and exposes the full name as a title", () => {
+    const longName: EventRow = { ...person, id: "ev-long", camera: "front_yard_north" };
+    renderTable({ events: [longName], total: 1 });
+    const cell = screen.getByText("front_yard_north").closest('[title="front_yard_north"]') as HTMLElement;
+    expect(cell).not.toBeNull();
+    expect(cell.style.whiteSpace).toBe("nowrap");
+    // The table scrolls horizontally instead of squeezing camera names.
+    const content = document.querySelector(".ant-table-content") as HTMLElement | null;
+    if (content) expect(content.style.overflowX || content.style.overflow).toBeTruthy();
+  });
 });

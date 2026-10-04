@@ -459,12 +459,15 @@ export type TickOptions = {
   // How many hours between labels across a full day (2 on wide screens, 6 on
   // phones).
   density?: number;
+  // Optional configured clock and time zone. Without it labels follow the
+  // browser's local 24 hour clock, as Review and Playback expect.
+  clock?: TimelineClock;
 };
 
 export function timelineTicks(from: number, before: number, options: TickOptions): TimelineTick[] {
   const span = before - from;
   if (span <= 0) return [];
-  const { dayFrom, dayBefore } = options;
+  const { dayFrom, dayBefore, clock } = options;
   const density = Math.max(1, Math.round(options.density ?? 6));
   let step: number;
   let labelEvery: number;
@@ -495,9 +498,14 @@ export function timelineTicks(from: number, before: number, options: TickOptions
       Math.abs((offset % labelEvery) - labelEvery) < eps;
     let label = "";
     if (major) {
-      if (dayEnd) label = "24:00";
-      else label = dayjs.unix(time).format(minuteLabels ? "HH:mm" : "HH:00");
-      if (minuteLabels && dayEnd) label = "24:00";
+      if (clock) {
+        label = shortTimeLabel(time, clock);
+      } else if (dayEnd) {
+        label = "24:00";
+      } else {
+        label = dayjs.unix(time).format(minuteLabels ? "HH:mm" : "HH:00");
+        if (minuteLabels && dayEnd) label = "24:00";
+      }
     }
     out.push({ time, label, major, frac: fractionOf(time, from, before) });
   }
@@ -505,24 +513,96 @@ export function timelineTicks(from: number, before: number, options: TickOptions
 }
 
 // Time and range labels shared by the timeline header, tooltips and pills.
+// Review and Playback keep the browser's local 24 hour clock by default;
+// Events passes a clock built from /api/config so every label follows the
+// configured time zone and 12/24 hour format.
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
-export function timeLabel(time: number): string {
-  const d = new Date(time * 1000);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+export type TimelineClock = {
+  timezone?: string;
+  hour12?: boolean;
+  // Full clock label with seconds (for cursor pills, status and tooltips).
+  formatTime?: (time: number) => string;
+  // Short clock label without seconds (for ticks, ranges and error hints).
+  formatShort?: (time: number) => string;
+};
+
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function clockParts(time: number, clock: TimelineClock): Record<string, string> {
+  const key = `${clock.hour12 === false ? "24" : "12"}|${clock.timezone ?? ""}`;
+  let formatter = clockFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: clock.timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: clock.hour12 === false ? "h23" : "h12",
+    });
+    clockFormatters.set(key, formatter);
+  }
+  const out: Record<string, string> = {};
+  for (const part of formatter.formatToParts(new Date(time * 1000))) {
+    if (part.type !== "literal") out[part.type] = part.value;
+  }
+  return out;
 }
 
-export function shortTimeLabel(time: number): string {
+function localClockText(time: number, seconds: boolean): string {
   const d = new Date(time * 1000);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const base = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return seconds ? `${base}:${pad2(d.getSeconds())}` : base;
 }
 
-export function rangeLabelText(from: number, to: number): string {
-  const a = dayjs.unix(from);
-  const b = dayjs.unix(to);
-  const days = b.startOf("day").diff(a.startOf("day"), "day");
-  return `${a.format("HH:mm:ss")} – ${b.format("HH:mm:ss")}${days > 0 ? ` (+${days}d)` : ""}`;
+function clockText(time: number, clock: TimelineClock | undefined, seconds: boolean): string {
+  if (!clock) return localClockText(time, seconds);
+  if (seconds && clock.formatTime) return clock.formatTime(time);
+  if (!seconds) {
+    if (clock.formatShort) return clock.formatShort(time);
+    if (clock.formatTime && !clock.timezone && clock.hour12 === undefined) return clock.formatTime(time);
+  }
+  if (!clock.timezone && clock.hour12 === undefined) {
+    return clock.formatTime ? clock.formatTime(time) : localClockText(time, seconds);
+  }
+  try {
+    const p = clockParts(time, clock);
+    const period = clock.hour12 !== false && p.dayPeriod ? ` ${p.dayPeriod}` : "";
+    return seconds ? `${p.hour}:${p.minute}:${p.second}${period}` : `${p.hour}:${p.minute}${period}`;
+  } catch {
+    return localClockText(time, seconds);
+  }
+}
+
+export function timeLabel(time: number, clock?: TimelineClock): string {
+  return clockText(time, clock, true);
+}
+
+export function shortTimeLabel(time: number, clock?: TimelineClock): string {
+  return clockText(time, clock, false);
+}
+
+function dayNumberInZone(time: number, timezone: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(time * 1000));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return Math.floor(Date.UTC(get("year"), get("month") - 1, get("day")) / 86_400_000);
+  } catch {
+    return dayjs.unix(time).startOf("day").valueOf() / 86_400_000;
+  }
+}
+
+export function rangeLabelText(from: number, to: number, clock?: TimelineClock): string {
+  const days = clock?.timezone
+    ? Math.max(0, dayNumberInZone(to, clock.timezone) - dayNumberInZone(from, clock.timezone))
+    : Math.max(0, dayjs.unix(to).startOf("day").diff(dayjs.unix(from).startOf("day"), "day"));
+  return `${timeLabel(from, clock)} – ${timeLabel(to, clock)}${days > 0 ? ` (+${days}d)` : ""}`;
 }
 
 export function durationLabel(seconds: number): string {

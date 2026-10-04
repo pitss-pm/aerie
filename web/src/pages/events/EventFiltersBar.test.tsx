@@ -236,17 +236,57 @@ describe("EventFiltersBar", () => {
     expect(onPatch).toHaveBeenLastCalledWith({ after: bounds.after, before: bounds.before });
   });
 
-  it("navigates days and picks the last 24 hours or all time", async () => {
+  it("sends the selected camera group to both event and recording calendar summaries", async () => {
+    const today = dayOf(Date.now() / 1000, { timezone: "UTC" });
+    const fetchMock = stubFetch((url) => {
+      if (url.startsWith("/api/events/summary")) {
+        return jsonResponse([{ camera: "front", label: "person", day: today, data: {}, zones: [], count: 1 }]);
+      }
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [today]: true });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const user = userEvent.setup();
+    renderBar(
+      { ...emptyFilters(), groups: ["outside"] },
+      { ui: { timezone: "UTC" } },
+    );
+    await user.click(screen.getByRole("button", { name: /Pick a day/ }));
+    await screen.findByTestId("event-activity-calendar");
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/events/summary?timezone=UTC&groups=outside", undefined),
+    );
+    expect(fetchMock).toHaveBeenCalledWith("/api/recordings/summary?timezone=UTC&groups=outside", undefined);
+  });
+
+  it("navigates days, disables Next day on today and picks the last 24 hours or all time", async () => {
     stubCalendar();
     const fixed = dayjs("2026-12-22T12:00:00").unix();
     const onPatch = vi.fn();
     const user = userEvent.setup();
-    renderBar(emptyFilters(), { onPatch, now: () => fixed });
+    const { props, rerender } = renderBar(emptyFilters(), { onPatch, now: () => fixed });
+
+    // Today: Next day is disabled and does not patch the filters.
+    const nextToday = screen.getByRole("button", { name: "Next day" });
+    expect(nextToday).toBeDisabled();
+    expect(nextToday).toHaveAttribute("title", "No future days");
+    fireEvent.click(nextToday);
+    expect(onPatch).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Previous day" }));
     expect(onPatch).toHaveBeenLastCalledWith(dayBoundsFor(dayjs("2026-12-21").format("YYYY-MM-DD")));
-    await user.click(screen.getByRole("button", { name: "Next day" }));
-    expect(onPatch).toHaveBeenLastCalledWith(dayBoundsFor(dayjs("2026-12-23").format("YYYY-MM-DD")));
+
+    // From yesterday, Next day advances only to today and stops there.
+    onPatch.mockClear();
+    rerender(
+      <EventFiltersBar
+        {...props}
+        filters={{ ...emptyFilters(), ...dayBoundsFor(dayjs("2026-12-21").format("YYYY-MM-DD")) }}
+      />,
+    );
+    const next = screen.getByRole("button", { name: "Next day" });
+    expect(next).toBeEnabled();
+    await user.click(next);
+    expect(onPatch).toHaveBeenLastCalledWith(dayBoundsFor(dayjs("2026-12-22").format("YYYY-MM-DD")));
 
     await user.click(screen.getByRole("button", { name: /Pick a day/ }));
     await screen.findByTestId("event-activity-calendar");
@@ -257,5 +297,31 @@ describe("EventFiltersBar", () => {
     await screen.findByTestId("event-activity-calendar");
     await user.click(screen.getByRole("button", { name: "All time" }));
     expect(onPatch).toHaveBeenLastCalledWith({ after: undefined, before: undefined });
+  });
+
+  it("uses the configured timezone for calendar today and future dates", async () => {
+    // 2026-12-22 02:00 UTC is 2026-12-21 21:00 in New York.
+    const fixed = Date.UTC(2026, 11, 22, 2, 0, 0) / 1000;
+    const ui = { timezone: "America/New_York", time_format: "12hour" as const };
+    const onPatch = vi.fn();
+    stubFetch((url) => {
+      if (url.startsWith("/api/events/summary")) return jsonResponse([]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+      throw new Error(`unexpected request ${url}`);
+    });
+    const user = userEvent.setup();
+    renderBar(emptyFilters(), { onPatch, ui, now: () => fixed });
+
+    await user.click(screen.getByRole("button", { name: /Pick a day/ }));
+    const calendar = await screen.findByTestId("event-activity-calendar");
+    const todayCell = calendar.querySelector('[data-calendar-day="2026-12-21"]') as HTMLElement;
+    expect(todayCell).not.toBeNull();
+    expect(todayCell).toHaveClass("ant-picker-calendar-date-today");
+    const tomorrow = calendar.querySelector('[data-calendar-day="2026-12-22"]') as HTMLElement;
+    expect(tomorrow).not.toBeNull();
+    expect(tomorrow).not.toHaveClass("ant-picker-calendar-date-today");
+    expect(tomorrow.closest(".ant-picker-cell")).toHaveClass("ant-picker-cell-disabled");
+    await user.click(tomorrow);
+    expect(onPatch).not.toHaveBeenCalled();
   });
 });

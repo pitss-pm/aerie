@@ -213,8 +213,19 @@ async function mockEvents(page: Page, options: MockOptions) {
     const reqUrl = new URL(route.request().url());
     summaryUrls.push(reqUrl.pathname + reqUrl.search);
     const tz = reqUrl.searchParams.get("timezone") ?? "UTC";
+    const groups = (config.camera_groups ?? {}) as Record<string, { cameras?: string[] }>;
+    const camParam = reqUrl.searchParams.get("cameras");
+    const groupParam = reqUrl.searchParams.get("groups") ?? reqUrl.searchParams.get("group");
+    let cams: string[] | null = camParam && camParam !== "all" ? splitParam(camParam) : null;
+    if (groupParam) {
+      const groupCams = splitParam(groupParam).flatMap((g) => groups[g]?.cameras ?? []);
+      cams = cams ? cams.filter((c) => groupCams.includes(c)) : groupCams;
+    }
     const days: Record<string, boolean> = {};
-    for (const e of list) days[dayInZone(e.start_time, tz)] = true;
+    for (const e of list) {
+      if (cams && !cams.includes(e.camera)) continue;
+      days[dayInZone(e.start_time, tz)] = true;
+    }
     return route.fulfill({ json: days });
   });
   await page.route("**/vod/**", (route) => {
@@ -241,8 +252,17 @@ async function mockEvents(page: Page, options: MockOptions) {
     if (url.pathname === "/api/events/summary") {
       summaryUrls.push(url.pathname + url.search);
       const tz = url.searchParams.get("timezone") ?? "UTC";
+      const groupsConfig = (config.camera_groups ?? {}) as Record<string, { cameras?: string[] }>;
+      const camParam = url.searchParams.get("cameras");
+      const groupParam = url.searchParams.get("groups") ?? url.searchParams.get("group");
+      let cams: string[] | null = camParam && camParam !== "all" ? splitParam(camParam) : null;
+      if (groupParam) {
+        const groupCams = splitParam(groupParam).flatMap((g) => groupsConfig[g]?.cameras ?? []);
+        cams = cams ? cams.filter((c) => groupCams.includes(c)) : groupCams;
+      }
       const byDay: Record<string, EventItem[]> = {};
       for (const e of list) {
+        if (cams && !cams.includes(e.camera)) continue;
         const day = dayInZone(e.start_time, tz);
         (byDay[day] ??= []).push(e);
       }
@@ -319,6 +339,13 @@ function row(page: Page, text: string) {
   return page.locator(".ant-table-tbody tr.ant-table-row").filter({ hasText: text });
 }
 
+// lastListUrl is the newest table list request, ignoring the timeline's
+// whole-day fetches and newest-event probes (both ask for limit=100).
+function lastListUrl(urls: string[]): string | undefined {
+  return urls.filter((u) => !u.includes("limit=100")).at(-1);
+}
+
+
 async function confirmPopconfirm(page: Page) {
   const pop = page.locator(".ant-popconfirm");
   await expect(pop).toBeVisible();
@@ -339,14 +366,14 @@ test("lists events, filters by camera and label, keeps the filter in the URL and
   await expect(page.getByText("Camera: front")).toBeVisible();
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   await expect(row(page, "garage")).toHaveCount(0);
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?cameras=front&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?cameras=front&limit=20");
 
   await pickOption(page, "Filter by label", /^person$/);
   await expect(page.getByText("Label: person")).toBeVisible();
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
   await expect(row(page, "garage")).toHaveCount(0);
   await expect(row(page, "front").filter({ hasText: "delivery" })).toHaveCount(0);
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?cameras=front&labels=person&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?cameras=front&labels=person&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?cameras=front&labels=person");
 
   // The filters survive a refresh.
@@ -360,7 +387,7 @@ test("lists events, filters by camera and label, keeps the filter in the URL and
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
   await expect(page.getByText("Camera: front")).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("#/events");
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?limit=20");
 });
 
 test("sorts from the table header and pages through events on the server", async ({ page }) => {
@@ -379,23 +406,23 @@ test("sorts from the table header and pages through events on the server", async
   await expect(page.getByText("25 events", { exact: true })).toBeVisible();
   await expect(page.getByText("1–20 of 25 events")).toBeVisible();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
-  expect(mock.listUrls).toEqual(["/api/events?limit=20"]);
+  expect(mock.listUrls.filter((u) => !u.includes("limit=100"))).toEqual(["/api/events?limit=20"]);
 
   await page.getByRole("button", { name: "Page 2" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(5);
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?offset=20&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?offset=20&limit=20");
   expect(new URL(page.url()).hash).toContain("page=2");
   await expect(page.getByText("21–25 of 25 events")).toBeVisible();
 
   await page.locator(".ant-table-thead th").filter({ hasText: "Score" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText("96%");
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=score:desc&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sort=score:desc&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?sort=score:desc");
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
 
   await page.locator(".ant-table-thead th").filter({ hasText: "Score" }).click();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText("0%");
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=score:asc&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sort=score:asc&limit=20");
   expect(new URL(page.url()).hash).toBe("#/events?sort=score:asc");
 });
 
@@ -424,7 +451,7 @@ test("reaches the oldest event through server paging and clamps the page after d
   await expect(page.getByText("221–240 of 240 events")).toBeVisible();
   await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
   await expect.poll(() => new URL(page.url()).hash).toBe("#/events?page=12");
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?offset=220&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?offset=220&limit=20");
 });
 
 test("filters score range, sub-labels, clip and snapshot on the server so older events are reachable", async ({ page }) => {
@@ -451,13 +478,13 @@ test("filters score range, sub-labels, clip and snapshot on the server so older 
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
   await expect(row(page, "vip")).toBeVisible();
   await expect(row(page, "vip")).toContainText("97%");
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?min_score=0.9&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?min_score=0.9&limit=20");
 
   await page.getByLabel("Maximum score").fill("90");
   await page.getByLabel("Maximum score").press("Tab");
   await expect(page.getByText("Score ≤ 90%")).toBeVisible();
   await expect(page.getByText("No events match the filters.")).toBeVisible();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?min_score=0.9&max_score=0.9&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?min_score=0.9&max_score=0.9&limit=20");
   await page.getByLabel("Remove Score ≥ 90%").click();
   await page.getByLabel("Remove Score ≤ 90%").click();
   await expect(page.getByText("150 events", { exact: true })).toBeVisible();
@@ -468,19 +495,19 @@ test("filters score range, sub-labels, clip and snapshot on the server so older 
   await page.locator(OPTION).filter({ hasText: /^vip$/ }).click();
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
   await expect(row(page, "vip")).toBeVisible();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sub_labels=vip&limit=20");
 
   await page.getByRole("combobox", { name: "Has clip" }).click();
   await page.locator(OPTION).filter({ hasText: /^Yes$/ }).last().click();
   await expect(page.getByText("Has clip: Yes")).toBeVisible();
   await expect(row(page, "vip")).toBeVisible();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&has_clip=1&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sub_labels=vip&has_clip=1&limit=20");
 
   await page.getByRole("combobox", { name: "Has snapshot" }).click();
   await page.locator(OPTION).filter({ hasText: /^No$/ }).last().click();
   await expect(page.getByText("Has snapshot: No")).toBeVisible();
   await expect(row(page, "vip")).toBeVisible();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sub_labels=vip&has_clip=1&has_snapshot=0&limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sub_labels=vip&has_clip=1&has_snapshot=0&limit=20");
 
   await page.getByRole("combobox", { name: "Has snapshot" }).click();
   await page.locator(OPTION).filter({ hasText: /^Yes$/ }).last().click();
@@ -559,7 +586,7 @@ test("opens the event detail drawer with snapshot, seekable clip fallback, metad
   await expect(row(page, "garage")).toHaveCount(0);
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   expect(mock.deleteUrls).toEqual(["/api/events/ev-2"]);
-  await expect.poll(() => mock.listUrls.length).toBe(2);
+  await expect.poll(() => mock.listUrls.filter((u) => !u.includes("limit=100")).length).toBe(2);
   expect(new URL(page.url()).hash).toBe("#/events");
 });
 
@@ -625,7 +652,7 @@ test("shows the error state and retries", async ({ page }) => {
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   await expect(row(page, "front")).toBeVisible();
-  expect(mock.listUrls).toHaveLength(2);
+  expect(mock.listUrls.filter((u) => !u.includes("limit=100"))).toHaveLength(2);
 });
 
 test("shows an empty filtered state and clears all filters", async ({ page }) => {
@@ -641,7 +668,7 @@ test("shows an empty filtered state and clears all filters", async ({ page }) =>
   await expect(row(page, "front")).toBeVisible();
   await expect(row(page, "garage")).toBeVisible();
   await expect(page.getByText("No events match the filters.")).toHaveCount(0);
-  await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?limit=20");
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?limit=20");
   expect(new URL(page.url()).hash).toBe("#/events");
 });
 
@@ -802,7 +829,7 @@ test("whole-day date range includes late events and clears back to all time", as
   await expect(preset).toBeVisible();
   await preset.click();
 
-  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe(
     `/api/events?after=${dayStart}&before=${dayEnd}&limit=20`,
   );
   await expect(page.getByText("2 events", { exact: true })).toBeVisible();
@@ -831,6 +858,8 @@ test("opens the activity calendar with day markers, day navigation and Last 24 h
   const mock = await mockEvents(page, { events: [todayEvent] });
   await page.goto("/aerie/#/events");
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  // Next day is disabled on today and only advances to today from yesterday.
+  await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
 
   await page.getByRole("button", { name: /Pick a day/ }).click();
   const calendar = page.getByTestId("event-activity-calendar");
@@ -842,30 +871,33 @@ test("opens the activity calendar with day markers, day navigation and Last 24 h
 
   // Pick today from the calendar: the list is filtered to the whole local day.
   await calendar.locator(`[data-calendar-day="${today}"]`).click();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe(
     `/api/events?after=${dayStart}&before=${dayStart + 86399}&limit=20`,
   );
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
   await expect(page.getByText(/^From /)).toBeVisible();
 
   // Previous day shifts the window by one day; the chip label follows.
+  await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
   await page.getByRole("button", { name: "Previous day" }).click();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe(
     `/api/events?after=${dayStart - 86400}&before=${dayStart - 1}&limit=20`,
   );
   await expect(page.getByText("No events match the filters.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next day" })).toBeEnabled();
   await page.getByRole("button", { name: "Next day" }).click();
-  await expect.poll(() => mock.listUrls.at(-1)).toBe(
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe(
     `/api/events?after=${dayStart}&before=${dayStart + 86399}&limit=20`,
   );
+  await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
 
   // Last 24 hours and All time quick choices.
   await page.getByRole("button", { name: /Pick a day/ }).click();
   await calendar.getByRole("button", { name: "Last 24 hours" }).click();
   await expect
-    .poll(() => mock.listUrls.at(-1))
+    .poll(() => lastListUrl(mock.listUrls))
     .toMatch(/^\/api\/events\?after=\d+&before=\d+&limit=20$/);
-  const last24 = new URL("http://x" + mock.listUrls.at(-1)!).searchParams;
+  const last24 = new URL("http://x" + lastListUrl(mock.listUrls)!).searchParams;
   expect(Number(last24.get("before")) - Number(last24.get("after"))).toBe(86400);
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page.getByText("1 event", { exact: true })).toBeVisible();
@@ -1051,7 +1083,7 @@ test("Events timeline highlights event spans and a selected window filters the l
   await expect(page.locator(".review-selection")).toBeVisible();
   await page.mouse.up();
 
-  await expect(page.getByText("2 of 3 events", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 events", { exact: true })).toBeVisible();
   await expect(row(page, "person")).toBeVisible();
   await expect(row(page, "delivery")).toBeVisible();
   await expect(row(page, "garage")).toHaveCount(0);
@@ -1062,18 +1094,22 @@ test("Events timeline highlights event spans and a selected window filters the l
     "data-selected",
     "false",
   );
-  // The window is a client-side timeline selection: the events query is unchanged.
-  expect(mock.listUrls.every((u) => u === "/api/events?limit=20")).toBe(true);
+  // The window is a server-side time filter: the last list query carries
+  // after/before bounds for the selected range.
+  await expect.poll(() => lastListUrl(mock.listUrls) ?? "").toContain(`after=${tlAt(2, 0)}`);
+  const windowQuery = new URL("http://x" + lastListUrl(mock.listUrls)!).searchParams;
+  expect(Number(windowQuery.get("before"))).toBeGreaterThanOrEqual(tlAt(5, 0) - 1);
 
   await page.getByRole("button", { name: /Clear selection/ }).click();
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
   await expect(page.locator(".review-selection")).toHaveCount(0);
   await expect(row(page, "garage")).toBeVisible();
+  await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?limit=20");
 
   // Clicking a quiet bin selects an empty window with a clear action.
   await page.mouse.click(xAt(tlAt(0, 30)), y);
   await expect(page.getByText("No events in the selected time window.")).toBeVisible();
-  await expect(page.getByText("0 of 3 events")).toBeVisible();
+  await expect(page.getByText("0 events", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show all events" }).click();
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
 
@@ -1131,7 +1167,7 @@ test.describe("Events on a phone", () => {
       .filter({ hasText: "Oldest first" })
       .click();
     await expect(page).toHaveURL(/sort=time:asc/);
-    await expect.poll(() => mock.listUrls.at(-1)).toBe("/api/events?sort=time:asc&limit=20");
+    await expect.poll(() => lastListUrl(mock.listUrls)).toBe("/api/events?sort=time:asc&limit=20");
 
     const frontCard = cards.filter({ hasText: "front" });
     await frontCard.getByRole("button", { name: "View" }).click();
@@ -1181,7 +1217,7 @@ test.describe("Events timeline on a phone", () => {
     await page.mouse.move(xAt(tlAt(5, 0)), y, { steps: 8 });
     await page.mouse.up();
 
-    await expect(page.getByText("2 of 3 events", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 events", { exact: true })).toBeVisible();
     const cards = page.locator(".ant-col > .ant-card");
     await expect(cards.filter({ hasText: "front" })).toHaveCount(2);
     await expect(cards.filter({ hasText: "garage" })).toHaveCount(0);
@@ -1193,4 +1229,311 @@ test.describe("Events timeline on a phone", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });
+});
+
+test("grid view pages through the server result and renders exactly the chosen columns", async ({ page }) => {
+  const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+    ...person,
+    id: `grid-${i}`,
+    camera: i % 7 === 0 ? "front" : "front_yard",
+    label: i % 2 === 0 ? "person" : "car",
+    sub_label: null,
+    start_time: 1_700_000_000 + i * 10,
+    top_score: 0.5 + (i % 5) * 0.09,
+  }));
+  await mockEvents(page, { events: many });
+  await page.goto("/aerie/#/events?view=grid&columns=5");
+  const grid = page.getByTestId("events-grid");
+  await expect(grid).toHaveAttribute("data-columns", "5");
+  await expect(page.getByTestId("event-grid-card")).toHaveCount(20);
+  await expect(page.getByText("1–20 of 34 events")).toBeVisible();
+
+  // 5 columns: the first five cards share a row, the sixth wraps.
+  const tops = await page
+    .getByTestId("event-grid-card")
+    .evaluateAll((els) => els.slice(0, 6).map((el) => Math.round(el.getBoundingClientRect().top)));
+  expect(new Set(tops.slice(0, 5)).size).toBe(1);
+  expect(tops[5]).toBeGreaterThan(tops[0]);
+
+  await page.getByRole("button", { name: "Page 2" }).click();
+  await expect(page.getByTestId("event-grid-card")).toHaveCount(14);
+  await expect(page.getByText("21–34 of 34 events")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events?page=2&view=grid&columns=5");
+
+  await page.goBack();
+  await expect(page.getByTestId("event-grid-card")).toHaveCount(20);
+  await expect(page.getByText("1–20 of 34 events")).toBeVisible();
+  expect(new URL(page.url()).hash).toBe("#/events?view=grid&columns=5");
+});
+
+test("timeline day stepper loads another day from later pages and window selection filters on the server", async ({ page }) => {
+  const dayStart = Date.UTC(2026, 11, 20, 0, 0, 0) / 1000;
+  const dayEnd = Date.UTC(2026, 11, 21, 0, 0, 0) / 1000;
+  const yesterdayStart = dayStart - 86400;
+  const todayEvents: EventItem[] = Array.from({ length: 20 }, (_, i) => ({
+    ...person,
+    id: `d20-${i}`,
+    camera: "front",
+    label: i === 0 ? "person" : "motion",
+    sub_label: null,
+    start_time: dayStart + 3600 + i * 60,
+    end_time: dayStart + 3600 + i * 60 + 20,
+  }));
+  const yesterdayEvents: EventItem[] = Array.from({ length: 8 }, (_, i) => ({
+    ...van,
+    id: `d19-${i}`,
+    camera: "garage",
+    label: i === 0 ? "delivery" : "motion",
+    sub_label: null,
+    start_time: yesterdayStart + 10 * 3600 + i * 60,
+    end_time: yesterdayStart + 10 * 3600 + i * 60 + 20,
+  }));
+  const mock = await mockEvents(page, {
+    events: [...yesterdayEvents, ...todayEvents],
+    config: { ...DEFAULT_CONFIG, ui: { timezone: "UTC", time_format: "24hour" } },
+  });
+  await page.goto("/aerie/#/events");
+  await expect(page.getByText("28 events", { exact: true })).toBeVisible();
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
+  await expect(page.getByText("Sun, Dec 20, 2026")).toBeVisible();
+  await expect(page.locator(".review-marker")).toHaveCount(20);
+
+  // Page 1 only has today's 20 events; the stepper fetches the whole day.
+  await page.getByRole("button", { name: "Previous timeline day" }).click();
+  await expect(page.getByText("Sat, Dec 19, 2026")).toBeVisible();
+  await expect(page.locator(".review-marker")).toHaveCount(8);
+  await expect(page.getByText("No events on this day.")).toHaveCount(0);
+  await expect(page.locator('.review-marker[data-label="delivery"]')).toBeVisible();
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
+  await expect.poll(() => mock.listUrls.some((u) => u.includes(`after=${yesterdayStart}`) && u.includes("limit=100"))).toBe(true);
+
+  await page.getByRole("button", { name: "Next timeline day" }).click();
+  await expect(page.locator(".review-marker")).toHaveCount(20);
+
+  // A window spanning a busy day filters all 20 matching events on the server,
+  // including the ones on page 2 of the unfiltered list.
+  await page.goto("/aerie/#/events");
+  await expect(page.locator(".timeline-legend")).toContainText("Event");
+  const timeline = page.getByRole("slider", { name: "Events timeline" });
+  const box = (await timeline.boundingBox())!;
+  const xAt = (t: number) => box.x + ((t - dayStart) / (dayEnd - dayStart)) * box.width;
+  const y = box.y + box.height * 0.25;
+  await page.mouse.move(xAt(dayStart + 3500), y);
+  await page.mouse.down();
+  await page.mouse.move(xAt(dayStart + 3600 + 20 * 60), y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => lastListUrl(mock.listUrls) ?? "").toContain("after=");
+  // The server matches 20 events across the window and keeps the pager total.
+  await expect(page.getByText("1–20 of 20 events")).toBeVisible();
+});
+
+test.describe("Events timeline in a configured timezone", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+
+  test("shows the New York day and 12-hour labels in both list and timeline", async ({ page }) => {
+    const ui = { timezone: "America/New_York", time_format: "12hour", date_style: "medium", time_style: "medium" };
+    const start = Date.UTC(2026, 11, 21, 4, 30, 0) / 1000; // Dec 20 23:30 New York, Dec 21 13:30 Tokyo
+    const nyEvent: EventItem = { ...person, id: "ny-1", camera: "front", label: "person", start_time: start, end_time: start + 120 };
+    await mockEvents(page, { events: [nyEvent], config: { ...DEFAULT_CONFIG, ui } });
+    await page.goto("/aerie/#/events");
+    await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+    const rowText = await row(page, "person").textContent();
+    expect(rowText).toContain("Dec 20, 2026");
+    expect(rowText).toMatch(/11:30:00\s?PM/i);
+
+    // Timeline header, day bounds and ticks follow the configured zone/clock.
+    await expect(page.getByText("Sun, Dec 20, 2026")).toBeVisible();
+    const track = page.getByRole("slider", { name: "Events timeline" });
+    const nyFrom = Date.UTC(2026, 11, 20, 5, 0, 0) / 1000;
+    const nyBefore = Date.UTC(2026, 11, 21, 5, 0, 0) / 1000;
+    await expect(track).toHaveAttribute("aria-valuemin", String(nyFrom));
+    await expect(track).toHaveAttribute("aria-valuemax", String(nyBefore));
+    await expect(page.locator('.review-marker[data-label="person"]')).toHaveAttribute("aria-label", /11:30:00\s?PM/i);
+    await expect(page.locator(".timeline-tick-label").filter({ hasText: /^12:00\s?PM$/i })).toBeVisible();
+
+    // Calendar today and future days follow the configured zone too.
+    await page.getByRole("button", { name: /Pick a day/ }).click();
+    const calendar = page.getByTestId("event-activity-calendar");
+    await expect(calendar).toBeVisible();
+    const todayNY = await page.evaluate(() => {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/New_York",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).formatToParts(new Date());
+      const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+      return `${get("year")}-${get("month")}-${get("day")}`;
+    });
+    await expect(calendar.locator(`[data-calendar-day="${todayNY}"]`)).toHaveClass(/ant-picker-calendar-date-today/);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+  });
+});
+
+test("new-events pill counts a real arrival on page 2 and opens it on page 1", async ({ page }) => {
+  const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+    ...person,
+    id: `pill-${i}`,
+    camera: i % 2 === 0 ? "front" : "garage",
+    label: i % 3 === 0 ? "person" : "car",
+    start_time: 1_700_000_000 + i * 10,
+  }));
+  const mock = await mockEvents(page, { events: many });
+  const sockets: { send: (data: string) => void }[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    sockets.push({ send: (data) => ws.send(data) });
+  });
+  await page.goto("/aerie/#/events?page=2");
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(14);
+  await expect.poll(() => sockets.length).toBe(1);
+
+  const newer: EventItem = {
+    ...person,
+    id: "ev-new-offpage",
+    camera: "front",
+    label: "person",
+    start_time: 1_700_010_000,
+  };
+  mock.addEvent(newer);
+  sockets[0].send(
+    JSON.stringify({ topic: "events", payload: JSON.stringify({ type: "new", before: {}, after: newer }) }),
+  );
+  const pill = page.getByTestId("new-events-pill");
+  // Only the genuinely new event is counted, not the older row sliding onto page 2.
+  await expect(pill).toHaveText("1 new event");
+  await pill.click();
+  await expect(page.locator('.ant-table-tbody tr[data-event-id="ev-new-offpage"]')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).hash).toBe("#/events");
+});
+
+test("drawer shows the global position and steps across page boundaries", async ({ page }) => {
+  const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+    ...person,
+    id: `drawer-${i}`,
+    camera: "front",
+    label: "person",
+    start_time: 1_700_000_000 + i * 10,
+  }));
+  await mockEvents(page, { events: many });
+  await page.goto("/aerie/#/events");
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
+
+  // The last row on page 1 is item 20 of 34.
+  const lastRow = page.locator(".ant-table-tbody tr.ant-table-row").nth(19);
+  await lastRow.getByRole("button", { name: "View" }).click();
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.locator(".ant-drawer-extra")).toContainText("20 / 34");
+
+  await drawer.getByRole("button", { name: "Next event" }).click();
+  await expect(drawer.locator(".ant-drawer-extra")).toContainText("21 / 34");
+  await expect.poll(() => new URL(page.url()).hash).toContain("page=2");
+  await expect.poll(() => new URL(page.url()).hash).toContain("event=drawer-13");
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(14);
+
+  await drawer.getByRole("button", { name: "Previous event" }).click();
+  await expect(drawer.locator(".ant-drawer-extra")).toContainText("20 / 34");
+  await expect.poll(() => new URL(page.url()).hash).toContain("event=drawer-14");
+  await expect(page.locator(".ant-table-tbody tr.ant-table-row")).toHaveCount(20);
+});
+
+test("stacks the clip fallback alert and retry button at phone width", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockEvents(page, { events: [person] });
+  await page.goto("/aerie/#/events");
+  await page.locator(".ant-col > .ant-card").filter({ hasText: "front" }).getByRole("button", { name: "View" }).click();
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  const warning = drawer.locator(".ant-alert-warning");
+  await expect(warning).toBeVisible();
+  await expect(warning.getByText("Seekable playback is not available for this clip.")).toBeVisible();
+  const retry = warning.getByRole("button", { name: /Try seekable playback/ });
+  await expect(retry).toBeVisible();
+
+  const alertBox = (await warning.boundingBox())!;
+  const descBox = (await warning.locator(".ant-alert-description").boundingBox())!;
+  const textBox = (await warning.locator(".ant-alert-description span").first().boundingBox())!;
+  const retryBox = (await retry.boundingBox())!;
+  expect(alertBox.width).toBeGreaterThan(300);
+  expect(alertBox.height).toBeLessThan(220);
+  expect(descBox.width).toBeGreaterThan(230);
+  // The retry action stacks below the warning text, not beside it.
+  expect(retryBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height - 2);
+  expect(retryBox.x).toBeLessThan(textBox.x + 16);
+});
+
+test("calendar recording markers follow the camera group filter", async ({ page }) => {
+  const nowUtc = new Date();
+  const todayUtcStart = Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate()) / 1000;
+  const yesterdayUtcStart = todayUtcStart - 86400;
+  const todayKey = dayInZone(todayUtcStart + 3600, "UTC");
+  const yesterdayKey = dayInZone(yesterdayUtcStart + 3600, "UTC");
+  const frontToday: EventItem = { ...person, id: "grp-front", camera: "front", start_time: todayUtcStart + 3600 };
+  const garageYesterday: EventItem = {
+    ...car,
+    id: "grp-garage",
+    camera: "garage",
+    start_time: yesterdayUtcStart + 3600,
+    end_time: yesterdayUtcStart + 3660,
+  };
+  const config = {
+    cameras: { front: { zones: {} }, garage: { zones: {} } },
+    camera_groups: { outside: { cameras: ["front"], order: 1 } },
+    ui: { timezone: "UTC" },
+  };
+  const mock = await mockEvents(page, { events: [frontToday, garageYesterday], config });
+  await page.goto("/aerie/#/events?group=outside");
+  await expect(page.locator(".ant-tag").filter({ hasText: "Group: outside" })).toBeVisible();
+  await expect(page.getByText("1 event", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Pick a day/ }).click();
+  const calendar = page.getByTestId("event-activity-calendar");
+  await expect(calendar).toBeVisible();
+  await expect
+    .poll(() => mock.summaryUrls.some((u) => u.startsWith("/api/recordings/summary") && u.includes("groups=outside")))
+    .toBe(true);
+  // Only the front camera (in group outside) has a recording marker.
+  await expect(calendar.locator(`[data-calendar-day="${todayKey}"]`)).toHaveAttribute("data-calendar-recordings", "true");
+  await expect(calendar.locator(`[data-calendar-day="${yesterdayKey}"]`)).toHaveAttribute("data-calendar-recordings", "false");
+  await expect(calendar.locator(`[data-calendar-day="${yesterdayKey}"]`)).toHaveAttribute("data-calendar-events", "0");
+});
+
+test("keeps long camera names on one line and scrolls the table at tablet width", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await mockEvents(page, { events: [{ ...person, id: "tablet-1", camera: "front_yard", label: "person" }] });
+  await page.goto("/aerie/#/events");
+  const rowLoc = row(page, "front_yard");
+  await expect(rowLoc).toBeVisible();
+  const name = rowLoc.locator("td").nth(2).locator(".ant-typography").first();
+  await expect(name).toHaveText("front_yard");
+  expect(await name.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
+  const box = (await name.boundingBox())!;
+  expect(box.height).toBeLessThan(26);
+  const scrolls = await page.evaluate(() => {
+    const el = document.querySelector(".ant-table-content") as HTMLElement | null;
+    return el ? el.scrollWidth > el.clientWidth : false;
+  });
+  expect(scrolls).toBe(true);
+});
+
+test("Open in Playback keeps day and at on the same configured day just after midnight", async ({ page }) => {
+  const ui = { timezone: "America/New_York", time_format: "24hour", time_style: "medium", date_style: "medium" };
+  const dayStart = Date.UTC(2026, 11, 20, 5, 0, 0) / 1000; // 2026-12-20 00:00 in New York
+  const midnightEvent: EventItem = {
+    ...person,
+    id: "midnight-1",
+    camera: "front",
+    label: "person",
+    start_time: dayStart + 2,
+    end_time: dayStart + 60,
+  };
+  await mockEvents(page, { events: [midnightEvent], config: { ...DEFAULT_CONFIG, ui } });
+  await page.goto("/aerie/#/events?event=midnight-1");
+  const drawer = page.locator(".ant-drawer-open");
+  await expect(drawer).toBeVisible();
+  const link = drawer.getByRole("link", { name: /Open in Playback/ });
+  await expect(link).toHaveAttribute("href", `#/playback?camera=front&day=2026-12-20&at=${dayStart}`);
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`#/playback\\?camera=front&day=2026-12-20&at=${dayStart}$`));
+  await expect(page.locator(".ant-picker input").first()).toHaveValue("2026-12-20");
 });
