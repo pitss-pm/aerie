@@ -117,6 +117,7 @@ type MockOptions = {
   clip?: "missing" | "ok";
   previews?: "missing" | "ok";
   motionEmpty?: boolean;
+  motionBins?: { start_time: number; motion: number; camera: string }[];
   linked?: Record<string, ReviewEvent>;
 };
 
@@ -177,7 +178,7 @@ async function mockReview(page: Page, options: MockOptions = {}) {
     if (path === "/api/review/activity/motion") {
       state.motionCalls.push(url.search);
       if (state.failing) return route.fulfill({ status: 500, json: { message: "motion is down" } });
-      return route.fulfill({ json: options.motionEmpty || options.empty ? [] : bins });
+      return route.fulfill({ json: options.motionEmpty || options.empty ? [] : (options.motionBins ?? bins) });
     }
     if (path === "/api/events" && method === "GET") {
       state.eventsCalls.push(url.search);
@@ -620,6 +621,17 @@ test("drawer shows 12-hour times in the configured timezone", async ({ page }) =
   await expect(card).toBeVisible();
   await expect(page.getByText("8:00 AM – 9:00 AM")).toBeVisible();
   await expect(card.getByText("8:45:00 AM")).toBeVisible();
+  // The shared timeline uses the configured 12-hour clock too.
+  await expect(page.locator(".timeline-tick-label", { hasText: "12:00 PM" })).toBeVisible();
+  await expect(page.locator(".timeline-tick-label", { hasText: "24:00" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Event person at 8:45:00 AM" })).toBeVisible();
+  const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+  await slider.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext", "12:05 AM");
+  await expect(page.locator(".timeline-status")).toContainText("Cursor 12:05:00 AM");
+  await expect(page.locator(".timeline-cursor-pill")).toHaveText("12:05:00 AM");
+  await expect(page.getByRole("tooltip")).toContainText("12:05 AM");
   const query = new URLSearchParams(state.eventsCalls[0]);
   expect(query.get("after")).toBe(String(Date.UTC(2026, 11, 22, 0, 0, 0) / 1000));
   expect(query.get("before")).toBe(String(Date.UTC(2026, 11, 23, 0, 0, 0) / 1000));
@@ -757,8 +769,8 @@ test("Motion mode renders a preview tile when the preview endpoint has a recordi
   await mockReview(page, { previews: "ok" });
   await page.goto(DAY_ROUTE);
   await page.getByRole("radiogroup", { name: "Review mode" }).getByText("Motion").click();
-  await expect(page.getByLabel("Preview of cam0")).toBeVisible();
-  await expect(page.getByLabel("Preview of cam1")).toBeVisible();
+  await expect(page.getByLabel("Preview of cam0", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Preview of cam1", { exact: true })).toBeVisible();
 });
 
 test("Motion mode shows an honest empty state when there is no motion", async ({ page }) => {
@@ -1129,5 +1141,357 @@ test.describe("Review on a phone", () => {
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe("Review Round 3 rolling window and timeline", () => {
+  test.use({ timezoneId: "UTC" });
+
+  test("keeps zoom, visible window and playhead across the 30 second rolling tick", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utc = (h: number, m: number, s = 0) => Math.floor(Date.UTC(2026, 11, 22, h, m, s) / 1000);
+    const state = await mockReview(page, {
+      config,
+      events: [
+        { ...motion, id: "ev-motion", start_time: utc(3, 10), end_time: utc(3, 12) },
+        { ...person, id: "ev-person", start_time: utc(3, 15), end_time: utc(3, 20) },
+      ],
+      motionBins: [{ start_time: utc(3, 10), motion: 60, camera: "cam0" }],
+    });
+    await page.goto("/aerie/#/review");
+    await expect(page.locator(".review-event-card").first()).toBeVisible();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("1h");
+    await expect(page.locator(".timeline-view-range")).toHaveText("03:00 – 04:00");
+    const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "03:05");
+    await expect(page.locator(".timeline-playhead")).toBeVisible();
+
+    const callsBefore = state.eventsCalls.length;
+    await page.clock.fastForward(31000);
+    await expect.poll(() => state.eventsCalls.length).toBeGreaterThan(callsBefore);
+    await expect
+      .poll(() => {
+        const q = new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]);
+        return Number(q.get("before"));
+      })
+      .toBe(utc(15, 30, 31));
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("1h");
+    await expect(page.locator(".timeline-view-range")).toHaveText("03:00 – 04:00");
+    await expect(slider).toHaveAttribute("aria-valuetext", "03:05");
+    await expect(page.locator(".timeline-playhead")).toBeVisible();
+
+    // A real range change still resets zoom and the playhead.
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.locator(".timeline-zoom-level")).toHaveText("24h");
+    await expect(page.locator(".timeline-view-range")).toHaveCount(0);
+    await expect(page.locator(".timeline-playhead")).toHaveCount(0);
+  });
+
+  test("labels rolling ticks on real local hours and shows the actual end time", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:31Z") });
+    await mockReview(page, {
+      config,
+      events: [],
+      motionBins: [{ start_time: Date.UTC(2026, 11, 22, 15, 25) / 1000, motion: 60, camera: "cam0" }],
+    });
+    await page.goto("/aerie/#/review");
+    await expect(page.locator(".timeline-tick-label").first()).toBeVisible();
+    const labels = await page.locator(".timeline-tick-label").allInnerTexts();
+    expect(labels[0]).toBe("16:00");
+    expect(labels[labels.length - 1]).toBe("15:30");
+    expect(labels).not.toContain("24:00");
+    for (const label of [
+      "16:00",
+      "18:00",
+      "20:00",
+      "22:00",
+      "00:00",
+      "02:00",
+      "04:00",
+      "06:00",
+      "08:00",
+      "10:00",
+      "12:00",
+      "14:00",
+      "15:30",
+    ]) {
+      expect(labels).toContain(label);
+    }
+  });
+
+  test("draws rolling-window motion bins at their real time span", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:31Z") });
+    const from = Date.UTC(2026, 11, 21, 15, 30, 31) / 1000;
+    const before = Date.UTC(2026, 11, 22, 15, 30, 31) / 1000;
+    const binStart = Date.UTC(2026, 11, 22, 15, 25, 0) / 1000;
+    await mockReview(page, {
+      config,
+      events: [],
+      motionBins: [
+        { start_time: binStart, motion: 80, camera: "cam0" },
+        { start_time: binStart + 300, motion: 90, camera: "cam1" },
+      ],
+    });
+    await page.goto("/aerie/#/review");
+    const track = page.locator(".timeline-track");
+    await expect(track).toBeVisible();
+    await expect(page.locator(".timeline-tick-label").last()).toHaveText("15:30");
+    const active = page.locator('.timeline-bar[data-motion="true"]');
+    await expect(active).toHaveCount(2);
+    const box = (await track.boundingBox())!;
+    const barBox = (await active.first().boundingBox())!;
+    const expectedLeft = box.x + ((binStart - from) / (before - from)) * box.width;
+    expect(Math.abs(barBox.x - expectedLeft)).toBeLessThan(2);
+    expect(Math.abs(barBox.width - (300 / (before - from)) * box.width)).toBeLessThan(2);
+    await page.mouse.move(box.x + ((binStart + 150 - from) / (before - from)) * box.width, box.y + 50);
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText("15:25 – 15:30");
+    await expect(tip).toContainText("motion on cam0");
+  });
+
+  test("keyboard arrows after zoom stay inside the visible window", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utc = (h: number, m: number) => Math.floor(Date.UTC(2026, 11, 22, h, m, 0) / 1000);
+    await mockReview(page, {
+      config,
+      events: [
+        { ...motion, id: "ev-motion", start_time: utc(3, 10), end_time: utc(3, 12) },
+        { ...person, id: "ev-person", start_time: utc(3, 15), end_time: utc(3, 20) },
+      ],
+      motionBins: [{ start_time: utc(3, 10), motion: 60, camera: "cam0" }],
+    });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await expect(page.locator(".review-event-card").first()).toBeVisible();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(page.locator(".timeline-view-range")).toHaveText("11:30 – 12:30");
+    const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "11:35");
+    await expect(slider).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60));
+    await expect(page.locator(".timeline-playhead")).toBeVisible();
+    await expect(page.locator(".timeline-status")).toContainText("Cursor 11:35:00");
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText("11:35");
+    await expect(tip).toContainText("Enter selects 11:35 – 11:40");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("11:35 – 11:40").first()).toBeVisible();
+    await expect(page.locator(".review-selection")).toBeVisible();
+    await expect(page.locator(".timeline-view-range")).toHaveText("11:30 – 12:30");
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "12:35");
+    await expect(page.locator(".timeline-view-range")).toHaveText("12:05 – 13:05");
+    await expect(page.locator(".timeline-playhead")).toBeVisible();
+  });
+
+  test("delete confirmation stays bound to its event under arrow keys", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utc = (h: number, m: number) => Math.floor(Date.UTC(2026, 11, 22, h, m, 0) / 1000);
+    const state = await mockReview(page, {
+      config,
+      events: [
+        { ...person, id: "ev-person", start_time: utc(3, 10), end_time: utc(3, 15) },
+        { ...motion, id: "ev-motion", start_time: utc(3, 20), end_time: utc(3, 22) },
+        { ...car, id: "ev-car", start_time: utc(13, 20) },
+      ],
+    });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await page.getByRole("button", { name: /person on cam0/ }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("1 of 3")).toBeVisible();
+    await dialog.getByRole("button", { name: "Delete event" }).click();
+    await expect(page.getByText("Delete this event?")).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowLeft");
+    await expect(dialog.getByText("1 of 3")).toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect.poll(() => state.deleteCalls).toEqual(["ev-person"]);
+    await expect(dialog).toBeHidden();
+
+    // Navigating to another event closes an open confirmation instead.
+    await page.getByRole("button", { name: /motion on cam0/ }).click();
+    const dialog2 = page.getByRole("dialog");
+    await expect(dialog2.getByText("1 of 2")).toBeVisible();
+    await dialog2.getByRole("button", { name: "Delete event" }).click();
+    await expect(page.getByText("Delete this event?")).toBeVisible();
+    await dialog2.getByRole("button", { name: "Next event" }).click();
+    await expect(dialog2.getByText("2 of 2")).toBeVisible();
+    await expect(page.getByText("Delete this event?")).toBeHidden();
+    await page.keyboard.press("ArrowLeft");
+    await expect(dialog2.getByText("1 of 2")).toBeVisible();
+  });
+
+  test("loads a deep-linked event even when the events list fails", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utcPerson = {
+      ...person,
+      start_time: Date.UTC(2026, 11, 22, 3, 15, 0) / 1000,
+      end_time: Date.UTC(2026, 11, 22, 3, 20, 0) / 1000,
+    };
+    await mockReview(page, {
+      config,
+      events: [utcPerson],
+      linked: { "ev-linked": { ...utcPerson, id: "ev-linked", camera: "cam9" } },
+      errors: true,
+    });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22&event=ev-linked");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("ev-linked")).toBeVisible();
+    await expect(dialog.getByText("cam9").first()).toBeVisible();
+    await expect(dialog.getByRole("status", { name: "Loading event" })).toHaveCount(0);
+    await expect(page.getByText("The events cannot be read")).toBeVisible();
+
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22&event=ev-missing");
+    await expect(dialog.getByText("The event cannot be read")).toBeVisible();
+    await expect(dialog.getByText("Event not found.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Close event details" })).toBeVisible();
+    await expect(dialog.getByRole("status", { name: "Loading event" })).toHaveCount(0);
+  });
+
+  test("gives same-hour Last 24 Hours groups distinct day headings and aria labels", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:31Z") });
+    const utc = (d: number, h: number, m: number, s = 0) => Math.floor(Date.UTC(2026, 11, d, h, m, s) / 1000);
+    await mockReview(page, {
+      config,
+      events: [
+        { ...person, id: "ev-today", start_time: utc(22, 15, 5), end_time: utc(22, 15, 40) },
+        { ...person, id: "ev-yesterday", start_time: utc(21, 15, 40), end_time: utc(21, 16, 10) },
+      ],
+      motionBins: [],
+    });
+    await page.goto("/aerie/#/review");
+    const groups = page.locator('.review-events [role="group"]');
+    await expect(groups).toHaveCount(2);
+    await expect(groups.nth(0)).toHaveAttribute("aria-label", "Events from Today 15:00");
+    await expect(groups.nth(1)).toHaveAttribute("aria-label", "Events from Yesterday 15:00");
+    await expect(groups.nth(0).locator("h5")).toHaveText("Today 15:00 – 16:00");
+    await expect(groups.nth(1).locator("h5")).toHaveText("Yesterday 15:00 – 16:00");
+  });
+
+  test("keeps Today on the node date when the node timezone is behind the browser", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-22T02:00:00Z") });
+    const config = { ui: { time_format: "24hour", timezone: "America/Los_Angeles" }, cameras: {}, camera_groups: {}, zones: {} };
+    const state = await mockReview(page, { config, events: [] });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await expect(page.getByText("Tuesday, December 22, 2026")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+    const todayButton = page.getByRole("button", { name: "Today" });
+    await expect(todayButton).toBeEnabled();
+    await page.getByLabel("Pick a day").click();
+    await expect(page.locator(".review-calendar-day--today")).toHaveText("21");
+    await page.keyboard.press("Escape");
+    await todayButton.click();
+    await expect(page.getByText("Monday, December 21, 2026")).toBeVisible();
+    await expect
+      .poll(() => new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]).get("after"))
+      .toBe(String(Date.UTC(2026, 11, 21, 8, 0, 0) / 1000));
+  });
+});
+
+test.describe("Review Round 3 with the browser timezone different from the node", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("renders the UTC day, its ticks, labels and status in the configured timezone", async ({ page }) => {
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utc = (h: number, m: number) => Math.floor(Date.UTC(2026, 11, 22, h, m, 0) / 1000);
+    await mockReview(page, {
+      config,
+      events: [
+        { ...motion, id: "ev-motion", start_time: utc(3, 10), end_time: utc(3, 12) },
+        { ...person, id: "ev-person", start_time: utc(3, 15), end_time: utc(3, 20) },
+      ],
+      motionBins: [{ start_time: utc(3, 10), motion: 60, camera: "cam0" }],
+    });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await expect(page.getByRole("button", { name: "person on cam0 at 03:15:00" })).toBeVisible();
+    const labels = await page.locator(".timeline-tick-label").allInnerTexts();
+    expect(labels).toEqual([
+      "00:00",
+      "02:00",
+      "04:00",
+      "06:00",
+      "08:00",
+      "10:00",
+      "12:00",
+      "14:00",
+      "16:00",
+      "18:00",
+      "20:00",
+      "22:00",
+      "24:00",
+    ]);
+    await expect(page.getByRole("button", { name: "Event person at 03:15:00" })).toBeVisible();
+    const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "00:05");
+    await expect(page.locator(".timeline-status")).toContainText("Cursor 00:05:00");
+  });
+
+  test("shows the configured 12-hour UTC clock on the timeline when the browser is in Los Angeles", async ({ page }) => {
+    const config = { ui: { time_format: "12hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    await page.clock.install({ time: new Date("2026-12-22T15:30:00Z") });
+    const utcPerson = {
+      ...person,
+      start_time: Date.UTC(2026, 11, 22, 8, 45, 0) / 1000,
+      end_time: Date.UTC(2026, 11, 22, 8, 46, 0) / 1000,
+    };
+    await mockReview(page, {
+      config,
+      events: [utcPerson],
+      motionBins: [{ start_time: Date.UTC(2026, 11, 22, 8, 40, 0) / 1000, motion: 60, camera: "cam0" }],
+    });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await expect(page.getByRole("button", { name: "person on cam0 at 8:45:00 AM" })).toBeVisible();
+    const labels = await page.locator(".timeline-tick-label").allInnerTexts();
+    expect(labels).toContain("8:00 AM");
+    expect(labels).toContain("12:00 PM");
+    expect(labels).not.toContain("24:00");
+    await expect(page.getByRole("button", { name: "Event person at 8:45:00 AM" })).toBeVisible();
+    const slider = page.getByRole("slider", { name: /Motion and events timeline/i });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(slider).toHaveAttribute("aria-valuetext", "12:05 AM");
+    await expect(page.locator(".timeline-status")).toContainText("Cursor 12:05:00 AM");
+    await expect(page.getByRole("tooltip")).toContainText("12:05 AM");
+  });
+
+  test("uses the node's today for Today, Next day and the calendar", async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-22T01:30:00Z") });
+    const config = { ui: { time_format: "24hour", timezone: "UTC" }, cameras: {}, camera_groups: {}, zones: {} };
+    const state = await mockReview(page, { config, events: [] });
+    await page.goto("/aerie/#/review?range=day&day=2026-12-22");
+    await expect(page.getByText("Tuesday, December 22, 2026")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+    await page.getByLabel("Pick a day").click();
+    await expect(page.locator(".review-calendar-day--today")).toHaveText("22");
+    await expect(page.locator(".review-calendar-day--today")).toHaveAttribute("aria-current", "date");
+    await expect(page.locator(".ant-picker-dropdown .ant-picker-today-btn")).toHaveCount(0);
+    await expect(
+      page.locator(".ant-picker-dropdown .ant-picker-cell-in-view").filter({ hasText: /^23$/ }),
+    ).toHaveClass(/ant-picker-cell-disabled/);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Previous day" }).click();
+    await expect(page.getByText("Monday, December 21, 2026")).toBeVisible();
+    await page.getByRole("button", { name: "Today" }).click();
+    await expect(page.getByText("Tuesday, December 22, 2026")).toBeVisible();
+    const last = new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]);
+    expect(last.get("after")).toBe(String(Date.UTC(2026, 11, 22) / 1000));
+    expect(last.get("before")).toBe(String(Date.UTC(2026, 11, 23) / 1000));
   });
 });

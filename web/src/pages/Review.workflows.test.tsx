@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import dayjs from "dayjs";
 import Review from "./Review";
@@ -245,6 +245,8 @@ describe("Review timeline", () => {
     expect(cardButtons()).toHaveLength(3);
     expect(screen.getByText("3 events")).toBeInTheDocument();
     expect(screen.getByText("03:00 – 04:00")).toBeInTheDocument();
+    // Day view keeps its compact hour group heading and aria label.
+    expect(screen.getByRole("group", { name: "Events from 03:00" })).toBeInTheDocument();
     // Cards show labels, zones, status, duration and score.
     const personCard = screen.getByRole("button", { name: /person on cam0/ });
     expect(within(personCard).getByText("person · adult")).toBeInTheDocument();
@@ -483,6 +485,19 @@ describe("Review default window and day navigation", () => {
     expect(card).toBeInTheDocument();
     expect(screen.getByText("8:00 AM – 9:00 AM")).toBeInTheDocument();
     expect(within(card).getByText("8:45:00 AM")).toBeInTheDocument();
+    // The shared timeline uses the same configured 12-hour clock in its
+    // ticks, marker labels, status, aria text and tooltips.
+    expect(screen.getAllByText("12:00 PM", { selector: "span" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Event person at 8:45:00 AM" })).toBeInTheDocument();
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuetext", "12:05 AM");
+    expect(screen.getByText("Cursor 12:05:00 AM")).toBeInTheDocument();
+    expect(screen.getByText("12:05:00 AM", { selector: "div" })).toBeInTheDocument();
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("12:05 AM");
+    expect(tip).toHaveTextContent("Enter selects 12:05 AM – 12:10 AM");
     // Requests use the configured timezone for day bounds.
     const [from, before] = dayBounds("2026-12-22", "UTC");
     const eventUrl = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.startsWith("/api/events?"))!;
@@ -512,9 +527,152 @@ describe("Review default window and day navigation", () => {
     const card = await screen.findByRole("button", { name: "person on cam0 at 08:45:00" });
     expect(within(card).getByText("08:45:00")).toBeInTheDocument();
     expect(screen.getByText("08:00 – 09:00")).toBeInTheDocument();
+    // Ticks stay on the configured UTC day instead of shifting to the
+    // browser's timezone, and status/aria agree with the cards.
+    for (const label of ["00:00", "06:00", "12:00", "18:00"]) {
+      expect(screen.getByText(label, { selector: "span" })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Event person at 08:45:00" })).toBeInTheDocument();
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuetext", "00:05");
+    expect(screen.getByText("Cursor 00:05:00")).toBeInTheDocument();
+    expect(screen.queryByText("05:30", { selector: "span" })).not.toBeInTheDocument();
     await user.click(card);
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Dec 22, 2026, 08:45:00 – Dec 22, 2026, 08:46:00/)).toBeInTheDocument();
+  });
+
+  it("takes Today, Next day, the calendar and range=day from the configured timezone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // UTC is still Dec 22 19:00 while the browser's Asia/Kolkata is Dec 23 00:30.
+    vi.setSystemTime(new Date("2026-12-22T19:00:00Z"));
+    const config: ReviewConfigDoc = {
+      ...CONFIG_24H,
+      ui: { time_format: "24hour", timezone: "UTC" },
+    };
+    const fetchMock = stubReviewApi({ events: [], config });
+    window.history.replaceState(null, "", "/#/review?range=day&day=2026-12-22");
+    const user = userEvent.setup();
+    render(<Review />);
+
+    expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/events?"));
+      expect(urls.length).toBeGreaterThan(0);
+      const q = new URLSearchParams(urls[urls.length - 1].split("?")[1]);
+      expect(q.get("after")).toBe(String(Date.UTC(2026, 11, 22) / 1000));
+      expect(q.get("before")).toBe(String(Date.UTC(2026, 11, 23) / 1000));
+    });
+
+    // The calendar's today marker sits on the node's day (22), not the
+    // browser's (23), and future days are disabled.
+    const picker = screen.getByLabelText("Pick a day");
+    fireEvent.mouseDown(picker);
+    fireEvent.click(picker);
+    await waitFor(() => expect(document.querySelector(".review-calendar-day--today")).toBeInTheDocument());
+    const todayCell = document.querySelector(".review-calendar-day--today") as HTMLElement;
+    expect(todayCell).toHaveAttribute("aria-current", "date");
+    expect(todayCell.textContent).toBe("22");
+    expect(todayCell.closest("td")).not.toHaveClass("ant-picker-cell-disabled");
+    const dayCells = [...document.querySelectorAll(".ant-picker-dropdown .ant-picker-cell-in-view")];
+    const cell23 = dayCells.find((td) => td.textContent === "23");
+    expect(cell23).toHaveClass("ant-picker-cell-disabled");
+    // The picker's own footer Today button (which used the browser date) is hidden.
+    expect(document.querySelector(".ant-picker-dropdown .ant-picker-today-btn")).toBeNull();
+
+    // Previous day, then Today returns to the configured timezone's day.
+    await user.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(await screen.findByText(formatDayTitle("2026-12-21"))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next day" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Today" }));
+    expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
+    expect(window.location.hash).toContain("range=day");
+    expect(window.location.hash).toContain("day=2026-12-22");
+  });
+
+  it("keeps Today on the node's date when the browser is ahead of the node timezone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // The browser (Asia/Kolkata) is on Dec 22 while Los Angeles is still Dec 21.
+    vi.setSystemTime(new Date("2026-12-22T02:00:00Z"));
+    const config: ReviewConfigDoc = {
+      ...CONFIG_24H,
+      ui: { time_format: "24hour", timezone: "America/Los_Angeles" },
+    };
+    const fetchMock = stubReviewApi({ events: [], config });
+    window.history.replaceState(null, "", "/#/review?range=day&day=2026-12-22");
+    const user = userEvent.setup();
+    render(<Review />);
+
+    expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled());
+    const todayButton = screen.getByRole("button", { name: "Today" });
+    expect(todayButton).toBeEnabled();
+
+    const picker = screen.getByLabelText("Pick a day");
+    fireEvent.mouseDown(picker);
+    fireEvent.click(picker);
+    await waitFor(() => expect(document.querySelector(".review-calendar-day--today")).toBeInTheDocument());
+    expect(document.querySelector(".review-calendar-day--today")?.textContent).toBe("21");
+
+    await user.click(todayButton);
+    expect(await screen.findByText(formatDayTitle("2026-12-21"))).toBeInTheDocument();
+    const [from, before] = dayBounds("2026-12-21", "America/Los_Angeles");
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/events?"));
+      const q = new URLSearchParams(urls[urls.length - 1].split("?")[1]);
+      expect(q.get("after")).toBe(String(from));
+      expect(q.get("before")).toBe(String(before));
+    });
+  });
+
+  it("defaults a day link without a day to today in the configured timezone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T19:00:00Z")); // UTC Dec 22, browser Dec 23
+    const config: ReviewConfigDoc = {
+      ...CONFIG_24H,
+      ui: { time_format: "24hour", timezone: "UTC" },
+    };
+    const fetchMock = stubReviewApi({ events: [], config });
+    window.history.replaceState(null, "", "/#/review?range=day");
+    render(<Review />);
+    expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toContain("day=2026-12-22"));
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/events?"));
+      const q = new URLSearchParams(urls[urls.length - 1].split("?")[1]);
+      expect(q.get("after")).toBe(String(Date.UTC(2026, 11, 22) / 1000));
+      expect(q.get("before")).toBe(String(Date.UTC(2026, 11, 23) / 1000));
+    });
+  });
+
+  it("gives same-hour groups distinct day headings and aria labels in Last 24 Hours", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T15:30:31Z"));
+    const config: ReviewConfigDoc = {
+      ...CONFIG_24H,
+      cameras: {},
+      ui: { time_format: "24hour", timezone: "UTC" },
+    };
+    const utc = (d: number, h: number, m: number, s = 0) => Math.floor(Date.UTC(2026, 11, d, h, m, s) / 1000);
+    const todayEv: Event = { ...person, id: "ev-today", start_time: utc(22, 15, 5), end_time: utc(22, 15, 40) };
+    const yesterdayEv: Event = { ...person, id: "ev-yesterday", start_time: utc(21, 15, 40), end_time: utc(21, 16, 10) };
+    stubReviewApi({ events: [yesterdayEv, todayEv], motion: [], config });
+    render(<Review />);
+    await screen.findByRole("button", { name: /person on cam0 at 15:05:00/ });
+
+    const groups = screen.getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    const labels = groups.map((g) => g.getAttribute("aria-label"));
+    const headings = groups.map((g) => g.querySelector("h5")?.textContent);
+    expect(new Set(labels).size).toBe(2);
+    expect(labels).toEqual(["Events from Today 15:00", "Events from Yesterday 15:00"]);
+    expect(headings).toEqual(["Today 15:00 – 16:00", "Yesterday 15:00 – 16:00"]);
+    expect(groups[0].textContent).toContain("2026-12-22");
+    expect(groups[1].textContent).toContain("2026-12-21");
   });
 });
 
@@ -1011,6 +1169,80 @@ describe("Review event detail drawer", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() => expect(personCard).toHaveFocus());
   });
+
+  it("keeps the delete confirmation bound to its event when arrows are pressed", async () => {
+    const state: ApiState = { events: [person, motion, car] };
+    const fetchMock = stubReviewApi(state);
+    const user = userEvent.setup();
+    renderDay();
+    await user.click(await screen.findByRole("button", { name: /person on cam0/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("2 of 3")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete event" }));
+    expect(await screen.findByText("Delete this event?")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(within(dialog).getByText("2 of 3")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/api/events/ev-person", { method: "DELETE" }),
+    );
+    expect(fetchMock.mock.calls.some(([u, init]) => init?.method === "DELETE" && String(u).includes("ev-car"))).toBe(false);
+  });
+
+  it("closes the delete confirmation when the drawer moves to another event", async () => {
+    stubReviewApi({ events: [person, motion, car] });
+    const user = userEvent.setup();
+    renderDay();
+    await user.click(await screen.findByRole("button", { name: /person on cam0/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete event" }));
+    expect(await screen.findByText("Delete this event?")).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Next event" }));
+    await waitFor(() => expect(within(dialog).getByText("3 of 3")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(document.querySelector(".ant-popconfirm:not(.ant-popover-hidden), .ant-popover:not(.ant-popover-hidden)")).toBeNull(),
+    );
+    // Navigation keys work again once the confirmation is gone.
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await waitFor(() => expect(within(dialog).getByText("2 of 3")).toBeInTheDocument());
+  });
+
+  it("fetches a deep-linked event even when the events list request fails", async () => {
+    const old: Event = {
+      ...person,
+      id: "ev-old",
+      camera: "cam9",
+      start_time: at(1, 0),
+      end_time: at(1, 1),
+    };
+    const state: ApiState = { events: [person, motion, car], linked: { "ev-old": old }, failEvents: true };
+    const fetchMock = stubReviewApi(state);
+    window.history.replaceState(null, "", "/#/review?range=day&day=" + today + "&event=ev-old");
+    render(<Review />);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("ev-old")).toBeInTheDocument();
+    expect(within(dialog).getAllByText("cam9").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByRole("status", { name: "Loading event" })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === "/api/events/ev-old")).toBe(true);
+    expect(screen.getByText("The events cannot be read")).toBeInTheDocument();
+
+    // A missing event shows the honest event error with retry and close, not
+    // an endless skeleton, even while the list endpoint is failing.
+    cleanup();
+    window.history.replaceState(null, "", "/#/review?range=day&day=" + today + "&event=ev-missing");
+    stubReviewApi({ events: [person], failEvents: true });
+    render(<Review />);
+    const missing = await screen.findByRole("dialog");
+    expect(await within(missing).findByText("The event cannot be read")).toBeInTheDocument();
+    expect(within(missing).getByText("Event not found.")).toBeInTheDocument();
+    expect(within(missing).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(within(missing).getByRole("button", { name: "Close event details" })).toBeInTheDocument();
+    expect(within(missing).queryByRole("status", { name: "Loading event" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Review URL state", () => {
@@ -1313,6 +1545,52 @@ describe("Review Motion mode", () => {
     expect(window.location.hash).toContain("#/playback?");
     expect(window.location.hash).toContain("camera=cam0");
     expect(window.location.hash).toContain("at=" + at(3, 10));
+  });
+
+  it("keeps the motion playhead across a rolling tick and resets it on a day change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = Date.UTC(2026, 11, 22, 15, 30, 0) / 1000;
+    vi.setSystemTime(base * 1000);
+    const config: ReviewConfigDoc = {
+      ...CONFIG_24H,
+      cameras: {},
+      ui: { time_format: "24hour", timezone: "UTC" },
+    };
+    const bin = { start_time: Math.floor(Date.UTC(2026, 11, 22, 3, 10, 0) / 1000 / 300) * 300, motion: 60, camera: "cam0" };
+    const fetchMock = stubFetch((url, init) => {
+      if (url === "/api/config") return jsonResponse(config);
+      if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url === "/api/labels") return jsonResponse(["person", "motion"]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+      if (url.startsWith("/api/review/activity/motion?")) return jsonResponse([bin]);
+      if (url.startsWith("/api/events?") && !init?.method) return jsonResponse([]);
+      if (url.startsWith("/api/preview/")) return jsonResponse({ message: "No previews found." }, 404, "Not Found");
+      throw new Error(`unexpected request ${init?.method ?? "GET"} ${url}`);
+    });
+    window.history.replaceState(null, "", "/#/review");
+    render(<Review />);
+    const mode = await screen.findByRole("radiogroup", { name: "Review mode" });
+    fireEvent.click(within(mode).getByText("Motion"));
+    const seek = await screen.findByLabelText("Seek motion time");
+    fireEvent.change(seek, { target: { value: String(Date.UTC(2026, 11, 22, 3, 0, 0) / 1000) } });
+    await waitFor(() => expect(document.querySelector(".review-motion-controls")?.textContent).toContain("03:00"));
+    const callsBefore = fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/api/events?")).length;
+
+    await act(async () => {
+      vi.setSystemTime((base + 31) * 1000);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/api/events?")).length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+    expect(document.querySelector(".review-motion-controls")?.textContent).toContain("03:00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() =>
+      expect(document.querySelector(".review-motion-controls")?.textContent).toContain("23:59"),
+    );
   });
 });
 

@@ -700,6 +700,195 @@ describe("Timeline zoom, pan and minimap", () => {
   });
 });
 
+describe("Timeline rolling refresh, configured clock and keyboard visibility", () => {
+  it("keeps zoom, cursor, focus and hover across bounds that slide under the same resetKey, and resets on a new key", () => {
+    const onSelectRange = vi.fn();
+    const onCursorChange = vi.fn();
+    const make = (f: number, b: number, key: string) => (
+      <Timeline
+        from={f}
+        before={b}
+        events={events}
+        motion={bins}
+        resetKey={key}
+        onSelectRange={onSelectRange}
+        onCursorChange={onCursorChange}
+      />
+    );
+    const { rerender } = render(make(from, before, "last24h"));
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    mockRect(track);
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
+
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60));
+    const zoomedX = ((at(11, 52, 30) - at(11, 30)) / 3600) * 1000;
+    fireEvent.pointerMove(track, { clientX: zoomedX, clientY: 30, pointerId: 1 });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("11:50 – 11:55");
+
+    // A rolling tick slides both bounds by 30 seconds; the resetKey stays.
+    rerender(make(from + 30, before + 30, "last24h"));
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
+    expect(track).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60 - 30));
+    expect(track).toHaveAttribute("aria-valuetext", "11:35");
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("11:50 – 11:55");
+
+    // A real range change resets zoom, cursor and interaction state.
+    rerender(make(from + 30, before + 30, "day:2026-12-23"));
+    expect(screen.getByText("24h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toBeNull();
+    expect(track).not.toHaveAttribute("aria-valuenow");
+    expect(screen.queryByTestId("timeline-cursor")).toBeNull();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("starts keyboard navigation inside the zoomed window and pans to keep the playhead visible", () => {
+    const { track, onSelectRange, onCursorChange } = setup({ events: [person, motionEvent] });
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
+
+    fireEvent.focus(track);
+    expect(track).toHaveAttribute("aria-valuenow", String(11 * 3600 + 1800));
+    expect(track).toHaveAttribute("aria-valuetext", "11:30");
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(onCursorChange).toHaveBeenLastCalledWith(at(11, 35));
+    expect(track).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60));
+    expect(track).toHaveAttribute("aria-valuetext", "11:35");
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("11:35");
+    expect(tip).toHaveTextContent("Enter selects 11:35 – 11:40");
+
+    fireEvent.keyDown(track, { key: "Enter" });
+    expect(onSelectRange).toHaveBeenLastCalledWith({ start: at(11, 35), end: at(11, 40) }, { source: "bin" });
+
+    // Stepping past the right edge pans the one hour window along.
+    fireEvent.keyDown(track, { key: "ArrowRight", shiftKey: true });
+    expect(onCursorChange).toHaveBeenLastCalledWith(at(12, 35));
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("12:05 – 13:05");
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+    expect(track).toHaveAttribute("aria-valuetext", "12:35");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Enter selects 12:35 – 12:40");
+  });
+
+  it("keeps Playback keyboard steps inside the zoomed window", () => {
+    const { track } = setup(
+      { variant: "playback", recordings, ariaLabel: "Recording timeline" },
+      "Recording timeline",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuetext", "11:31:00, no recording");
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+  });
+
+  it("draws rolling motion bins at their real span and names the real bin in the tooltip", () => {
+    const utcConfig = { timezone: "UTC", hour12: false };
+    const rFrom = Date.UTC(2026, 11, 21, 15, 30, 31) / 1000;
+    const rBefore = rFrom + 86400;
+    const binA = Date.UTC(2026, 11, 22, 15, 25, 0) / 1000;
+    const binB = binA + 300;
+    const rBins: MotionBinLike[] = [
+      { start_time: binA, motion: 80, camera: "cam0" },
+      { start_time: binB, motion: 90, camera: "cam1" },
+    ];
+    const onSelectRange = vi.fn();
+    render(
+      <Timeline
+        from={rFrom}
+        before={rBefore}
+        events={[]}
+        motion={rBins}
+        timeConfig={utcConfig}
+        onSelectRange={onSelectRange}
+      />,
+    );
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    mockRect(track);
+    const active = [...document.querySelectorAll(".timeline-bar")].filter(
+      (el) => el.getAttribute("data-motion") === "true",
+    ) as HTMLElement[];
+    expect(active).toHaveLength(2);
+    expect(parseFloat(active[0].style.left)).toBeCloseTo(((binA - rFrom) / 86400) * 100, 3);
+    expect(parseFloat(active[0].style.width)).toBeCloseTo((300 / 86400) * 100, 3);
+
+    const x = ((binA + 150 - rFrom) / 86400) * 1000;
+    fireEvent.pointerMove(track, { clientX: x, clientY: 30, pointerId: 1 });
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("15:25 – 15:30");
+    expect(tip).toHaveTextContent("motion on cam0");
+    fireEvent.pointerDown(track, { clientX: x, clientY: 30, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(track, { clientX: x, clientY: 30, pointerId: 1, button: 0 });
+    expect(onSelectRange).toHaveBeenLastCalledWith({ start: binA, end: binB }, { source: "bin" });
+
+    // The axis labels the real hour and the real 15:30 window end, not 24:00.
+    expect(screen.getByText("15:30", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("24:00", { selector: "span" })).toBeNull();
+  });
+
+  it("formats ticks, tooltips, status, pill, selection and ARIA with the configured clock and timezone", () => {
+    const utcConfig = { timezone: "UTC", hour12: true };
+    const utcFrom = Date.UTC(2026, 11, 22, 0, 0, 0) / 1000;
+    const utcBefore = utcFrom + 86400;
+    const utcEvent: TimelineEvent = {
+      ...person,
+      id: "ev-utc",
+      start_time: utcFrom + 13 * 3600 + 15 * 60,
+      end_time: utcFrom + 13 * 3600 + 20 * 60,
+    };
+    const utcBins: MotionBinLike[] = [{ start_time: utcFrom + 13 * 3600 + 5 * 60, motion: 60, camera: "cam0" }];
+    const selection = { start: utcFrom + 13 * 3600 + 5 * 60, end: utcFrom + 13 * 3600 + 10 * 60 };
+    render(
+      <Timeline
+        from={utcFrom}
+        before={utcBefore}
+        events={[utcEvent]}
+        motion={utcBins}
+        selection={selection}
+        timeConfig={utcConfig}
+      />,
+    );
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    mockRect(track);
+    expect(screen.getAllByText("12:00 AM", { selector: "span" }).length).toBeGreaterThanOrEqual(2);
+    for (const label of ["6:00 AM", "12:00 PM", "6:00 PM"]) {
+      expect(screen.getByText(label, { selector: "span" })).toBeInTheDocument();
+    }
+    expect(screen.queryByText("24:00", { selector: "span" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Event person at 1:15:00 PM" })).toBeInTheDocument();
+
+    const x = ((13 * 3600 + 7 * 60) / 86400) * 1000;
+    fireEvent.pointerMove(track, { clientX: x, clientY: 30, pointerId: 1 });
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("1:05 PM – 1:10 PM");
+    expect(tip).toHaveTextContent("motion on cam0");
+
+    fireEvent.pointerDown(track, { clientX: x, clientY: 30, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(track, { clientX: x, clientY: 30, pointerId: 1, button: 0 });
+    expect(track).toHaveAttribute("aria-valuetext", "1:07 PM");
+    expect(track).toHaveAttribute("aria-valuenow", String(13 * 3600 + 7 * 60));
+    expect(screen.getByText("Cursor 1:07:00 PM")).toBeInTheDocument();
+    expect(screen.getByText("1:07:00 PM", { selector: "div" })).toBeInTheDocument();
+    expect(screen.getByText("1:05:00 PM – 1:10:00 PM · 5m 0s")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Timeline overview" })).toHaveAttribute(
+      "aria-valuetext",
+      expect.stringContaining("1:07:00 PM"),
+    );
+  });
+});
+
 describe("Timeline states", () => {
   it("shows loading and empty messages without removing the slider", () => {
     const { rerender } = render(

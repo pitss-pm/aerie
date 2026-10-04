@@ -33,20 +33,24 @@ is "none". Switches that are not implemented show as off.
 - **Supported and implemented:** rolling Last 24 Hours default and day
   selection, `/api/events` up to the 500 event store limit, `has_clip`-agnostic
   clip playback/download with honest 404/501 errors, 30 s visibility-aware
-  refresh with the New Items To Review banner, config-driven timezone/12-24h
-  clock, config zones and camera groups, `#/review?...` deep links and share
-  copy, hover/touch previews, multi-select with bulk delete via
-  `DELETE /api/events/{id}`, Motion mode with per-camera `/api/preview` tiles
-  and controls, mobile filter sheet and keyboard/ARIA support. Opening an
-  event builds a `#/playback?camera=&day=&at=` link for the Playback page to
-  consume.
+  refresh with the New Items To Review banner (keeping timeline zoom, playhead
+  and interaction state across rolling ticks), config-driven timezone/12-24h
+  clock across cards, headings, drawer and the shared timeline's ticks, status,
+  tooltips and ARIA, configured-timezone Today/Next day/calendar (including
+  recorded-day calendar marks), config zones and camera groups, `#/review?...`
+  deep links and share copy, hover/touch previews, multi-select with bulk
+  delete via `DELETE /api/events/{id}`, Motion mode with per-camera
+  `/api/preview` tiles and controls, mobile filter sheet and keyboard/ARIA
+  support (zoom-aware keyboard cursor, day-qualified rolling hour groups,
+  delete confirmation bound to its event). Opening an event builds a
+  `#/playback?camera=&day=&at=` link for the Playback page to consume.
 - **API-limited (shown honestly, never faked):** Alerts/Detections tabs and
   counts, reviewed state and mark-reviewed (`POST /api/reviews/viewed` 501),
   reviews delete (use events delete), exports (501), review segments
   (`/api/review` empty, `/api/review/{id}` 501), Explore/event ids, and
-  server-side paging beyond 500 events per 24 hours. The shared timeline's
-  tick labels currently stay in 24-hour browser time; Review's own cards,
-  headings and drawer follow the configured clock and timezone.
+  server-side paging beyond 500 events per 24 hours. The shared timeline keeps
+  24-hour browser-time defaults for pages that do not pass their configured
+  clock; Review passes its config clock and timezone to the timeline.
 
 ## Settings coverage
 
