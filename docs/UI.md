@@ -163,13 +163,24 @@ static routes stay available:
   Extensions (codecs negotiated with `isTypeSupported`, `ManagedMediaSource`
   preferred). Audio controls appear only when
   `GET /api/go2rtc/streams/<camera>` advertises an audio track; Aerie's
-  streams are video only. Cameras that are disabled, elsewhere or unassigned
-  show honest placeholders, and only cameras recording on this node can take
-  a snapshot. Clicking a tile opens `#/?camera=<name>` (deep-linkable, with
-  document title and Back/Forward), right-click or `⋯` opens the context menu
-  (stream stats, reload, snapshot, expand), and the expanded dialog adds
-  fullscreen/fullscreen lock, PiP, zoom/pan and a link to the camera's Events.
-  The empty pool links to the SPA Settings cameras tab.
+  streams are video only. Cameras that are disabled, elsewhere, unassigned
+  or only assigned to another node show honest placeholders: the status line
+  counts every `tileState` category (live, connecting, error, elsewhere,
+  disabled, unassigned), the filters are All / Here / Not here, and a camera
+  with only a pool or overview owner is labelled "Assigned to <node>" rather
+  than claimed active or recorded there. Only an `overview.active` recorder
+  is shown as "Recorded by"/"active on", and only cameras recording on this
+  node can take a snapshot. A failed still retries on each refresh tick (and
+  immediately when the tile becomes visible again). Clicking a tile opens
+  `#/?camera=<name>` (deep-linkable, with document title and Back/Forward),
+  right-click or `⋯` opens the context menu (stream stats, reload, snapshot,
+  expand), and the expanded dialog adds fullscreen/fullscreen lock, PiP,
+  zoom/pan and a link to the camera's Events. Menus and tooltips portal into
+  the fullscreen wall, expanding a camera leaves page fullscreen so the dialog
+  is painted, and the expanded stream pauses while the tab is hidden. An
+  unknown `?camera=` name shows a "Camera not found" notice and keeps the
+  wall shortcuts working. The empty pool links to the SPA Settings cameras
+  tab.
 - **Events** lists events from `GET /api/events` with server-side filtering
   (camera or camera group, label, zone, sub-label, min/max score, clip and
   snapshot flags, time range), sorting and paging (`offset`/`limit` with
