@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeAloneOverview, makeOverview, NOW } from "./fixtures";
@@ -327,6 +328,93 @@ describe("Mesh page loading state", () => {
     await screen.findByText("Wire map");
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(container.querySelector(".mesh-page")).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("shows the Refresh button spinner and aria-busy while a manual refresh is pending, then clears on success", async () => {
+    let resolveSecond!: (r: Response) => void;
+    let calls = 0;
+    stubFetch(() => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(makeOverview());
+      return new Promise<Response>((res) => {
+        resolveSecond = res;
+      });
+    });
+    const user = userEvent.setup();
+    const { container } = render(<Mesh />);
+    await screen.findByText("Wire map");
+    const page = container.querySelector(".mesh-page")!;
+    const button = screen.getByRole("button", { name: "Refresh now" });
+    expect(page).toHaveAttribute("aria-busy", "false");
+    expect(button.querySelector(".ant-btn-loading-icon")).toBeNull();
+
+    await user.click(button);
+    await waitFor(() => expect(calls).toBe(2));
+    expect(page).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveClass("ant-btn-loading");
+    expect(button.querySelector(".ant-btn-loading-icon")).not.toBeNull();
+
+    await act(async () => {
+      resolveSecond(jsonResponse(makeOverview()));
+    });
+    await waitFor(() => expect(page).toHaveAttribute("aria-busy", "false"));
+    expect(button).not.toHaveClass("ant-btn-loading");
+    expect(button.querySelector(".ant-btn-loading-icon")).toBeNull();
+  });
+
+  it("clears the Refresh loading state when a manual refresh fails", async () => {
+    let rejectSecond!: (e: Error) => void;
+    let calls = 0;
+    stubFetch(() => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(makeOverview());
+      return new Promise<Response>((_, rej) => {
+        rejectSecond = rej;
+      });
+    });
+    const user = userEvent.setup();
+    const { container } = render(<Mesh />);
+    await screen.findByText("Wire map");
+    const page = container.querySelector(".mesh-page")!;
+    const button = screen.getByRole("button", { name: "Refresh now" });
+
+    await user.click(button);
+    await waitFor(() => expect(calls).toBe(2));
+    expect(page).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveClass("ant-btn-loading");
+
+    await act(async () => {
+      rejectSecond(new Error("network down"));
+    });
+    await waitFor(() => expect(page).toHaveAttribute("aria-busy", "false"));
+    expect(button).not.toHaveClass("ant-btn-loading");
+    expect(screen.getByText(/Showing the last answer received\./)).toBeInTheDocument();
+  });
+});
+
+describe("Mesh document title", () => {
+  it("sets Mesh - Aerie while mounted and restores the previous title on unmount", async () => {
+    document.title = "Aerie";
+    stubFetch(() => jsonResponse(makeAloneOverview()));
+    const { unmount } = render(<Mesh />);
+    await screen.findByText("Wire map");
+    expect(document.title).toBe("Mesh - Aerie");
+    unmount();
+    expect(document.title).toBe("Aerie");
+  });
+
+  it("keeps Mesh - Aerie after a StrictMode remount", async () => {
+    document.title = "Aerie";
+    stubFetch(() => jsonResponse(makeAloneOverview()));
+    const { unmount } = render(
+      <StrictMode>
+        <Mesh />
+      </StrictMode>,
+    );
+    await screen.findByText("Wire map");
+    expect(document.title).toBe("Mesh - Aerie");
+    unmount();
+    expect(document.title).toBe("Aerie");
   });
 });
 
