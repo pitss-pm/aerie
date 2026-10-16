@@ -156,6 +156,65 @@ describe("MeshMap", () => {
     expect(screen.getByRole("tooltip")).not.toHaveTextContent("2.5 MB/s");
   });
 
+  it("keeps focus and tooltip on a wire when its kind changes on a later poll", () => {
+    const first = makeOverview();
+    const { rerender } = render(<MeshMap overview={first} lost={[]} now={NOW} />);
+    const wire = screen.getByRole("img", { name: "lab → S3 storage, 2.5 MB/s" });
+    wire.focus();
+    fireEvent.focus(wire);
+    expect(document.activeElement).toBe(wire);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("2.5 MB/s");
+
+    // Upload stops: the kind flips from out to idle; the same element stays mounted and focused.
+    const second = makeOverview();
+    second.nodes[0].load = { ...second.nodes[0].load!, upload: 0 };
+    rerender(<MeshMap overview={second} lost={[]} now={NOW + 2000} />);
+    const updated = screen.getByRole("img", { name: "lab → S3 storage, 0 KB/s" });
+    expect(updated).toBe(wire);
+    expect(updated.querySelector(".mesh-wire")?.getAttribute("class")).toContain("idle");
+    expect(document.activeElement).toBe(updated);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("lab → S3 storage");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("0 KB/s");
+    expect(screen.getByRole("tooltip")).not.toHaveTextContent("2.5 MB/s");
+  });
+
+  it("keeps focus on camera and peer wires through in↔idle and weak↔peer changes", () => {
+    const first = makeOverview();
+    const { rerender } = render(<MeshMap overview={first} lost={[]} now={NOW} />);
+    const camWire = screen.getByRole("img", { name: "cam0 → lab, 1.2 MB/s" });
+    camWire.focus();
+    fireEvent.focus(camWire);
+    expect(document.activeElement).toBe(camWire);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("1.2 MB/s");
+
+    const cameraOff = makeOverview();
+    cameraOff.cameras[0].active = "";
+    cameraOff.cameras[0].rate = 0;
+    rerender(<MeshMap overview={cameraOff} lost={[]} now={NOW + 2000} />);
+    const camIdle = screen.getByRole("img", { name: "cam0 → lab, not connected" });
+    expect(camIdle).toBe(camWire);
+    expect(camIdle.querySelector(".mesh-wire")?.getAttribute("class")).toContain("idle");
+    expect(document.activeElement).toBe(camIdle);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("not connected");
+
+    const peerWire = screen.getByRole("img", { name: /lab ↔ phone, Latency 13 ms/ });
+    peerWire.focus();
+    fireEvent.focus(peerWire);
+    expect(document.activeElement).toBe(peerWire);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("15% of heartbeats lost");
+
+    const healthy = makeOverview();
+    healthy.nodes[0].links = { phone: { rtt: 8.4, loss: 0.02, hops: 1 } };
+    healthy.nodes[1].links = { lab: { rtt: 9.6, loss: 0.05, hops: 1 } };
+    rerender(<MeshMap overview={healthy} lost={[]} now={NOW + 4000} />);
+    const peer = screen.getByRole("img", { name: /lab ↔ phone, Latency 9\.6 ms, 1 hop, 5% of heartbeats lost/ });
+    expect(peer).toBe(peerWire);
+    expect(peer.querySelector(".mesh-wire")?.getAttribute("class")).toContain("peer");
+    expect(peer.querySelector(".mesh-wire")?.getAttribute("class")).not.toContain("weak");
+    expect(document.activeElement).toBe(peer);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("5% of heartbeats lost");
+  });
+
   it("clamps the tooltip inside the map using its measured size", () => {
     const { container } = render(<MeshMap overview={makeOverview()} lost={[]} now={NOW} />);
     const svg = container.querySelector("svg")!;
