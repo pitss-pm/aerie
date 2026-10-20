@@ -416,6 +416,272 @@ test("dark theme keeps CPU/storage bars blue and memory bars teal", async ({ pag
   expect(colors.cpuSwatch).not.toBe(colors.memSwatch);
 });
 
+// WCAG AA contrast for state tags and secondary text, checked against the
+// actual computed colours in both themes.
+for (const theme of ["light", "dark"] as const) {
+  test(`state tags and secondary text meet WCAG AA contrast in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem("aerie-ui-theme", mode), theme);
+    await mockOverview(page, meshOverview());
+    await page.goto("/aerie/#/mesh");
+    await expect(page.getByText("✓ Recording").first()).toBeVisible();
+    await expect(page.getByText("leader", { exact: true })).toBeVisible();
+
+    const results = await page.evaluate(() => {
+      type RGB = { r: number; g: number; b: number; a: number };
+      const parse = (value: string): RGB | null => {
+        const m = value.match(/rgba?\(([^)]+)\)/);
+        if (!m) return null;
+        const parts = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+        if (parts.length < 3) return null;
+        return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+      };
+      const lum = (c: RGB) => {
+        const f = (v: number) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+      };
+      const contrast = (a: RGB, b: RGB) => {
+        const l1 = lum(a);
+        const l2 = lum(b);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      const blend = (fg: RGB, bg: RGB): RGB => ({
+        r: fg.r * fg.a + bg.r * (1 - fg.a),
+        g: fg.g * fg.a + bg.g * (1 - fg.a),
+        b: fg.b * fg.a + bg.b * (1 - fg.a),
+        a: 1,
+      });
+      const backgroundOf = (el: Element): RGB => {
+        const layers: RGB[] = [];
+        for (let n: Element | null = el; n; n = n.parentElement) {
+          const c = parse(getComputedStyle(n).backgroundColor);
+          if (c && c.a > 0) {
+            layers.push(c);
+            if (c.a >= 1) break;
+          }
+        }
+        let bg: RGB = { r: 255, g: 255, b: 255, a: 1 };
+        for (const layer of layers.reverse()) bg = blend(layer, bg);
+        return bg;
+      };
+      const check = (label: string, el: Element | null) => {
+        if (!el) return { label, error: "missing" };
+        const style = getComputedStyle(el);
+        let fg = parse(style.color);
+        if (!fg) return { label, error: "no color" };
+        const bg = backgroundOf(el);
+        if (fg.a < 1) fg = blend(fg, bg);
+        return {
+          label,
+          ratio: Math.round(contrast(fg, bg) * 100) / 100,
+          color: style.color,
+          background: `rgb(${Math.round(bg.r)}, ${Math.round(bg.g)}, ${Math.round(bg.b)})`,
+          text: (el.textContent || "").trim().slice(0, 32),
+        };
+      };
+      const leafByText = (text: string) =>
+        [...document.querySelectorAll(".mesh-page *")].find(
+          (el) => el.children.length === 0 && el.textContent?.trim() === text,
+        ) ?? null;
+      const secondary = (needle: string) =>
+        [...document.querySelectorAll(".mesh-page .ant-typography-secondary")].find((el) =>
+          el.textContent?.includes(needle),
+        ) ?? null;
+      const targets: Array<[string, Element | null]> = [
+        ["leader", leafByText("leader")],
+        ["handing over its cameras", leafByText("handing over its cameras")],
+        ["no motion detection", leafByText("no motion detection")],
+        ["this device", leafByText("this device")],
+        ["Now", leafByText("Now")],
+        ["✓ Recording", leafByText("✓ Recording")],
+        ["✕ connect refused", leafByText("✕ connect refused")],
+        ["⚠ 15%", leafByText("⚠ 15%")],
+        ["✓ Sent", leafByText("✓ Sent")],
+        ["✕ HTTP 500", leafByText("✕ HTTP 500")],
+        ["✓ None", leafByText("✓ None")],
+        ["⚠ Short of memory", leafByText("⚠ Short of memory")],
+        ["subtitle", secondary("Cameras, devices, storage and uploads")],
+        ["hint", secondary("Click a device to focus")],
+        ["device count", secondary("2 devices")],
+        ["links count", secondary("2 links")],
+      ];
+      return targets.map(([label, el]) => check(label, el));
+    });
+    for (const row of results) {
+      expect(row.error, `${theme} ${row.label}: ${JSON.stringify(row)}`).toBeUndefined();
+      expect(
+        row.ratio,
+        `${theme} ${row.label} ${row.color} on ${row.background} "${row.text}"`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+}
+
+test("the Mesh route sets Mesh - Aerie as the document title and restores it when leaving", async ({ page }) => {
+  await mockOverview(page, aloneOverview());
+  await page.goto("/aerie/#/mesh");
+  await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
+  await expect(page).toHaveTitle("Mesh - Aerie");
+
+  // Navigating inside the app restores the shell title, and returning sets it again.
+  await page.getByRole("link", { name: "Events", exact: true }).click();
+  await expect(page).toHaveURL(/#\/events$/);
+  await expect(page).toHaveTitle("Aerie");
+  await page.getByRole("link", { name: "Mesh", exact: true }).click();
+  await expect(page).toHaveURL(/#\/mesh$/);
+  await expect(page).toHaveTitle("Mesh - Aerie");
+});
+
+test("the overview poll is serial on a slow node: one request per poller stays in flight", async ({ page }) => {
+  let calls = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const gates: Array<() => void> = [];
+  await page.route("**/api/aerie/overview", async (route) => {
+    calls += 1;
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise<void>((resolve) => gates.push(resolve));
+    inFlight -= 1;
+    await route.fulfill({ json: meshOverview() });
+  });
+  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok" } }));
+  await page.goto("/aerie/#/mesh");
+  await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
+
+  // Let several 2-second intervals pass while the first answers are still held.
+  await page.waitForTimeout(5500);
+  // Mesh and the shell status bar each keep at most one overview request in
+  // flight; without serial polling Mesh alone would have stacked three by now.
+  expect(calls).toBeLessThanOrEqual(2);
+  expect(maxInFlight).toBeLessThanOrEqual(2);
+  expect(calls).toBeGreaterThanOrEqual(1);
+
+  gates.splice(0).forEach((release) => release());
+  await expect(page.getByRole("heading", { name: "Wire map", level: 2 })).toBeVisible();
+});
+
+test("a focused wire keeps focus and its live tooltip when its kind changes on a poll", async ({ page }) => {
+  let flipped = false;
+  await page.route("**/api/aerie/overview", (route) => {
+    const overview = meshOverview();
+    if (flipped) {
+      overview.nodes[0].load!.upload = 0; // lab → storage: out becomes idle
+      overview.cameras[0].active = ""; // cam0 → lab: in becomes idle
+      overview.cameras[0].rate = 0;
+      overview.nodes[0].links = { phone: { rtt: 8.4, loss: 0.02, hops: 1 } };
+      overview.nodes[1].links = { lab: { rtt: 9.6, loss: 0.05, hops: 1 } }; // weak becomes peer
+    }
+    return route.fulfill({ json: overview });
+  });
+  await page.goto("/aerie/#/mesh");
+  const storageWire = page.getByRole("img", { name: "lab → S3 storage, 2.5 MB/s" });
+  await expect(storageWire).toBeVisible();
+  await storageWire.focus();
+  await expect(storageWire).toBeFocused();
+  await expect(page.getByRole("tooltip")).toContainText("2.5 MB/s");
+
+  flipped = true;
+  const updated = page.getByRole("img", { name: "lab → S3 storage, 0 KB/s" });
+  await expect(updated).toBeVisible({ timeout: 6000 });
+  await expect(updated).toBeFocused();
+  await expect(updated.locator(".mesh-wire")).toHaveClass(/idle/);
+  await expect(page.getByRole("tooltip")).toContainText("0 KB/s");
+  await expect(page.getByRole("tooltip")).not.toContainText("2.5 MB/s");
+
+  // Camera and peer wires keep their identity too.
+  const camWire = page.getByRole("img", { name: "cam0 → lab, not connected" });
+  await camWire.focus();
+  await expect(camWire).toBeFocused();
+  const peerWire = page.getByRole("img", { name: /lab ↔ phone, Latency 9\.6 ms, 1 hop, 5% of heartbeats lost/ });
+  await expect(peerWire.locator(".mesh-wire")).toHaveClass(/peer/);
+});
+
+test("Refresh shows the button spinner and aria-busy until the manual refresh settles", async ({ page }) => {
+  let gate: Promise<void> | null = null;
+  let release!: () => void;
+  let failNext = false;
+  await page.route("**/api/aerie/overview", async (route) => {
+    if (gate) await gate;
+    if (failNext) {
+      await route.fulfill({ status: 500, json: { message: "overview unavailable" } });
+      return;
+    }
+    await route.fulfill({ json: meshOverview() });
+  });
+  await page.goto("/aerie/#/mesh");
+  await expect(page.getByRole("heading", { name: "Wire map", level: 2 })).toBeVisible();
+  const meshPage = page.locator(".mesh-page");
+  const refresh = page.getByRole("button", { name: "Refresh now" });
+  await expect(meshPage).toHaveAttribute("aria-busy", "false");
+  await expect(refresh.locator(".ant-btn-loading-icon")).toHaveCount(0);
+
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await refresh.click();
+  await expect(meshPage).toHaveAttribute("aria-busy", "true");
+  await expect(refresh).toHaveClass(/ant-btn-loading/);
+  await expect(refresh.locator(".ant-btn-loading-icon")).toBeVisible();
+
+  release();
+  await expect(meshPage).toHaveAttribute("aria-busy", "false", { timeout: 5000 });
+  await expect(refresh).not.toHaveClass(/ant-btn-loading/);
+  await expect(refresh.locator(".ant-btn-loading-icon")).toHaveCount(0);
+
+  // The spinner also clears when the manual refresh fails.
+  failNext = true;
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await refresh.click();
+  await expect(meshPage).toHaveAttribute("aria-busy", "true");
+  await expect(refresh.locator(".ant-btn-loading-icon")).toBeVisible();
+  release();
+  await expect(meshPage).toHaveAttribute("aria-busy", "false", { timeout: 5000 });
+  await expect(refresh.locator(".ant-btn-loading-icon")).toHaveCount(0);
+  await expect(page.getByText(/Showing the last answer received\./)).toBeVisible();
+});
+
+test("static /aerie/mesh status bar Storage and Memory links open working settings tabs", async ({ page }) => {
+  await mockOverview(page, meshOverview());
+  await page.goto("/aerie/mesh");
+  const links = page.locator("#aerie-bar a");
+  await expect(links.nth(0)).toHaveAttribute("href", "/aerie/#/settings?tab=storage");
+  await expect(links.nth(1)).toHaveAttribute("href", "/aerie/#/settings?tab=memory");
+
+  await links.nth(0).click();
+  await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=storage$/);
+  await expect(page.getByRole("tab", { name: "Storage" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "settings-panel-storage");
+
+  await page.goto("/aerie/mesh");
+  await page.locator("#aerie-bar a").nth(1).click();
+  await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=memory$/);
+  await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "settings-panel-memory");
+
+  // The static settings page also accepts the fragment form.
+  await page.goto("/aerie/settings#memory");
+  await expect(page.getByRole("link", { name: "Memory", exact: true })).toHaveAttribute("aria-current", "page");
+});
+
+test("on a static page the static status bar still links to /settings#storage and /settings#memory", async ({ page }) => {
+  await mockOverview(page, meshOverview());
+  await page.route("**/static-bar", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><html><body><div id="pageRoot"></div><script src="/aerie/menu.js" defer></script></body></html>',
+    }),
+  );
+  await page.goto("/static-bar");
+  const links = page.locator("#aerie-bar a");
+  await expect(links.nth(0)).toHaveAttribute("href", "/settings#storage");
+  await expect(links.nth(1)).toHaveAttribute("href", "/settings#memory");
+});
+
 test("shows an error when the overview cannot be read and Try again asks again", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/aerie/overview", (route) => {
@@ -474,5 +740,45 @@ test.describe("on a phone", () => {
     await lab.scrollIntoViewIfNeeded();
     await lab.click();
     await expect(page.getByText("Focused on")).toBeVisible();
+  });
+});
+
+test.describe("on a touch phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("sparkline charts allow vertical page scrolling", async ({ page }) => {
+    await mockOverview(page, meshOverview());
+    await page.goto("/aerie/#/mesh");
+    await expect(page.getByRole("heading", { name: "Wire map", level: 2 })).toBeVisible();
+
+    const touchActions = await page.evaluate(() =>
+      [...document.querySelectorAll<SVGElement>(".mesh-chart svg")].map((svg) => getComputedStyle(svg).touchAction),
+    );
+    expect(touchActions.length).toBeGreaterThanOrEqual(2);
+    expect(touchActions.every((value) => value === "pan-y")).toBe(true);
+
+    const content = page.locator(".app-content");
+    const chart = page.locator(".mesh-chart svg").first();
+    // Put the first chart in the middle of the scrolling pane.
+    await content.evaluate((el) => {
+      const map = el.querySelector(".mesh-chart svg")!.getBoundingClientRect();
+      el.scrollTop += map.top - el.getBoundingClientRect().top - 140;
+    });
+    const before = await content.evaluate((el) => el.scrollTop);
+    const box = await chart.boundingBox();
+    expect(box).not.toBeNull();
+    const x = box!.x + box!.width / 2;
+    const y = box!.y + box!.height / 2;
+
+    // A vertical swipe that starts on the chart scrolls the page instead of
+    // being swallowed by the chart.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, id: 0 }] });
+    for (let dy = 20; dy <= 160; dy += 20) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - dy, id: 0 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 30);
   });
 });
