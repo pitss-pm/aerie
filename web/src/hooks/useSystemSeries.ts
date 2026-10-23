@@ -24,13 +24,17 @@ export type SystemSample = {
 
 // loadFigures takes the overview's load snapshot for one sample. When the
 // platform does not measure network counters (net_in is -1) the network series
-// falls back to Aerie's own traffic: camera rates in and upload rate out.
+// falls back to this node's own traffic: its local camera rates in and its own
+// upload rate out. Pool-wide overview camera rates include cameras running on
+// other mesh nodes, so they are only a last resort when the self load snapshot
+// is missing altogether.
 function loadFigures(overview?: Overview) {
-  const load = overview?.nodes?.find((n) => n.self)?.load;
+  const self = overview?.nodes?.find((n) => n.self);
+  const load = self?.load ?? undefined;
   const wholeNet = known(load?.net_in);
-  const cameraSum = overview?.cameras?.length
-    ? sumKnown(overview.cameras.map((c) => c.rate))
-    : sumKnown(Object.values(load?.cameras ?? {}));
+  const cameraSum = load
+    ? sumKnown(Object.values(load.cameras ?? {}))
+    : sumKnown((overview?.cameras ?? []).map((c) => c.rate));
   return {
     cpu: metric(load?.cpu),
     own: metric(load?.own),
