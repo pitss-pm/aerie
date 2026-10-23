@@ -232,11 +232,21 @@ static routes stay available:
 - **System** shows the node's own status from `/api/health` and
   `/api/aerie/stats` plus the node overview from
   `/api/aerie/overview`: identity/health/version/uptime tags, a Live switch
-  (5 s polling, paused = once), Refresh now with a loading spinner and "Last
-  refreshed" timestamp, memory/upload/archive/buffer cards, resource history
-  sparklines (memory, CPU, upload, camera FPS, network, disk I/O, buffer,
-  pending upload) with hover/focus readouts and 5 min min/max summaries, and the
-  Cameras, Mesh, Storage and Activity & logs panels. Cameras show the active recorder (`active || owner`),
+  (5 s serial polling, next poll only after the previous settles; paused =
+  once), Refresh now with a loading spinner and "Last refreshed" timestamp,
+  memory/upload/archive/buffer cards, resource history sparklines (memory, CPU,
+  upload, camera FPS, network, disk I/O, buffer, pending upload) with
+  hover/focus readouts (dots are visual overlays and never steal the pointer)
+  and 5 min min/max summaries, and the Cameras, Mesh, Storage and Activity &
+  logs panels. The section nav sticks flush under the opaque shell header and
+  covers the full pane width; section jumps land 14 px below it, deep links,
+  reloads and Back/Forward wait for status, overview and details to settle
+  before scrolling, and on phones the active tab is scrolled into view with
+  fade cues when more tabs sit off-screen. Card bodies and trend summaries stay
+  inside their cards at every width. The Upload card warns only while the
+  overview reports a current storage error; cumulative `upload.failures` and
+  the last error stay as history/counts and do not raise an alarm after
+  recovery. Cameras show the active recorder (`active || owner`),
   Off/Moving/Recording/Not connected state, per-camera queue failures and
   `queue.last_error` without expanding, and expanded detail with buffer, queue,
   archive and per-camera FPS history from `/api/stats/history`. Storage computes
@@ -244,8 +254,13 @@ static routes stay available:
   recordings) and Unused rows; recording days are requested in the browser's
   local timezone. When the platform does not measure machine CPU or network
   counters (`-1`), the CPU and Network tiles fall back to Aerie's own CPU and
-  camera/upload traffic and say so. Optional extended endpoints are probed;
-  on a standalone node without `nvr.config` the page shows one honest
+  this node's local camera and upload traffic and say so; pool-wide camera
+  rates from other mesh members are not attributed to this node. Missing
+  overview counters read "overview unavailable" rather than a platform limit,
+  and Camera FPS explains when no camera streams locally. Optional extended
+  endpoints are probed and each has its own 6 s timeout and settlement, so one
+  hung endpoint cannot block version, history, days, storage or logs; on a
+  standalone node without `nvr.config` the page shows one honest
   "Not available – extended stats API is off" notice instead of raw 404s.
 - **Mesh** shows the mesh overview from `/api/aerie/overview` every 2s:
   summary, wire map, node cards and links/cameras/queues/uploads tables.
@@ -431,9 +446,16 @@ System API limitations:
   status shape. The page detects this and shows unified unavailable states
   rather than treating the status shape as extended stats.
 - On non-Linux platforms `net_in`, `net_out`, `disk_read` and `disk_write` are
-  `-1` (unknown). Network falls back to Aerie camera rates in and upload rate
-  out, labelled "Aerie traffic (camera + upload rates)"; whole-machine disk I/O
-  remains "not measured on this platform".
+  `-1` (unknown). Network falls back to this node's own camera rates in
+  (`load.cameras`) and upload rate out, labelled "Aerie traffic (camera +
+  upload rates)"; pool-wide camera rates from other mesh members are excluded
+  and overview camera rates are used only when the self load snapshot is
+  absent. Whole-machine disk I/O remains "not measured on this platform"; if
+  the overview itself is unavailable the CPU, Network, Disk I/O and Upload rate
+  tiles say "overview unavailable" instead.
+- System details requests abort individually after 6 s and publish as they
+  settle; a hung optional endpoint (for example `/api/logs/aerie`) shows its
+  own timeout error while the other details remain visible.
 
 ## Screenshots
 
@@ -443,4 +465,8 @@ They are captured with Playwright/Chromium against a local devlab instance
 (`cmd/aerie-devlab` + `bin/aerie` with the lab config) at 1440×900 desktop,
 1024×768, 768×1024 and 390×844 mobile, in light and dark themes. The status
 bar is fixed at the bottom, so it is visible in viewport captures; the shell
-does not use a `position: static` override for shell captures.
+does not use a `position: static` override for shell captures. The
+`system-*.png` captures and the Round 3 System gap evidence
+(`system-gap-SYSTEM-R3-*.png`) use the current shell and status bar on
+the same viewports/themes; fixture mocks are used where a live lab cannot
+produce the state.

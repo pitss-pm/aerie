@@ -385,7 +385,7 @@ const standaloneOverview = {
       labels: [],
       mem_budget: 1_000_000_000,
       pool_version: 7,
-      load: { cores: 10, cpu: -1, own: 0.4, upload: 150_000, net_in: -1, net_out: -1, disk_read: -1, disk_write: -1, mem_used: 0, received: 0, sent: 0, disk_total: 0, disk_free: 0, clients: 1, viewers: 0 },
+      load: { cores: 10, cpu: -1, own: 0.4, upload: 150_000, net_in: -1, net_out: -1, disk_read: -1, disk_write: -1, mem_used: 0, received: 0, sent: 0, disk_total: 0, disk_free: 0, clients: 1, viewers: 0, cameras: { cam0: 250_000 } },
     },
   ],
   cameras: [
@@ -546,7 +546,7 @@ test("System shows overview, charts, cameras, mesh, storage and logs from the AP
   await expect(page.getByRole("heading", { name: "Storage" })).toBeVisible();
   await expect(page.getByText("Storage target")).toBeVisible();
   await expect(page.getByText("3.0 GB of 4.0 GB").first()).toBeVisible();
-  await expect(page.getByText("bucket is read only")).toBeVisible();
+  await expect(page.getByText("bucket is read only").first()).toBeVisible();
   await expect(page.getByText("By camera")).toBeVisible();
   await expect(page.getByText("12.5 MB/h")).toBeVisible();
   await expect(page.getByText("62.5%").first()).toBeVisible();
@@ -584,6 +584,10 @@ test("System keeps the page usable and warns when the overview is unreadable", a
   // With the overview unreadable the active node is unknown, so the recorder
   // falls back to the camera's assigned owner edge-2.
   await expect(page.getByText("on edge-2")).toBeVisible();
+  // Missing overview counters say so instead of blaming the platform.
+  await expect(page.getByText("overview unavailable").first()).toBeVisible();
+  await expect(page.getByText("Overview unavailable").first()).toBeVisible();
+  await expect(page.getByText("not measured on this platform")).toHaveCount(0);
 });
 
 test("System reports an unreadable node status", async ({ page }) => {
@@ -625,6 +629,7 @@ test("System shows an honest empty standalone state when optional APIs are unsup
   await expect(page.getByText("Aerie traffic (camera + upload rates)")).toBeVisible();
   await expect(page.getByText("↓ 250 KB/s ↑ 150 KB/s")).toBeVisible();
   await expect(page.getByText("0.4% Aerie")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Camera FPS over time" })).toHaveText("No cameras in the pool");
   await expect(page.locator("#system-cameras .ant-empty-description")).toHaveText("No data");
   expect(optionalRequests).toEqual([]);
 });
@@ -708,6 +713,233 @@ test("System charts show a hover/focus readout and are keyboard focusable", asyn
   await expect(page.locator(".sys-spark-readout").first()).toContainText("20.0%");
   await page.keyboard.press("Escape");
   await expect(page.locator(".sys-spark-readout")).toHaveCount(0);
+
+  // The end dot and active dot are visual overlays only: hovering them (and the
+  // far right of the chart) keeps the readout instead of clearing it.
+  await memoryChart.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const spark = memoryChart.locator("xpath=..");
+  const endDot = spark.locator(".sys-spark-dot").first();
+  await expect(endDot).toHaveCSS("pointer-events", "none");
+  const dotBox = await endDot.boundingBox();
+  expect(dotBox).not.toBeNull();
+  await page.mouse.move(dotBox!.x + dotBox!.width / 2, dotBox!.y + dotBox!.height / 2);
+  const readout = page.locator(".sys-spark-readout").first();
+  await expect(readout).toBeVisible();
+  await expect(readout).toContainText("20.0%");
+  const activeDot = spark.locator(".sys-spark-active-dot").first();
+  await expect(activeDot).toHaveCSS("pointer-events", "none");
+  const activeBox = await activeDot.boundingBox();
+  await page.mouse.move(activeBox!.x + activeBox!.width / 2, activeBox!.y + activeBox!.height / 2);
+  await expect(readout).toBeVisible();
+  const chartBox = await memoryChart.boundingBox();
+  await page.mouse.move(chartBox!.x + chartBox!.width - 1, chartBox!.y + chartBox!.height / 2);
+  await expect(readout).toBeVisible();
+  await expect(readout).toContainText("20.0%");
+  await page.mouse.move(5, 5);
+  await expect(page.locator(".sys-spark-readout")).toHaveCount(0);
+});
+
+test("System does not keep warning that uploads are failing after a historical failure", async ({ page }) => {
+  const healthyOverview = {
+    ...overview,
+    storage: { ...overview.storage, error: undefined },
+    uploads: { ...overview.uploads, log: [overview.uploads.log[0]] },
+  };
+  const statusWithHistory = {
+    ...status,
+    upload: { ...status.upload, failures: 2, last_error: "s3 timeout" },
+  };
+  await mockSystem(page, { status: statusWithHistory, overview: healthyOverview });
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  await expect(page.getByText("Uploads are failing")).toHaveCount(0);
+  await expect(page.locator(".ant-card-head", { hasText: "Upload" }).getByText("failing", { exact: true })).toHaveCount(0);
+  const failures = page.locator(".sys-kv").filter({ has: page.locator(".sys-kv-label", { hasText: /^Failures$/ }) });
+  await expect(failures.first().locator(".sys-kv-value")).toHaveText("2");
+  await expect(page.getByText("System is healthy")).toBeVisible();
+});
+
+test("System reports a missing local camera runtime instead of waiting for samples", async ({ page }) => {
+  const remoteOnlyStatus = {
+    ...status,
+    mesh: undefined,
+    cameras: [{ name: "cam1", url: "rtsp://192.0.2.11/cam1", owner: "edge", running_here: false }],
+  };
+  await mockSystem(page, { status: remoteOnlyStatus });
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  const chart = page.getByRole("img", { name: "Camera FPS over time" });
+  await expect(chart).toHaveText("No cameras streaming here");
+});
+
+test("System shows answered details while one optional endpoint is hung, then times it out", async ({ page }) => {
+  await mockSystem(page);
+  // Never answer the node log: the client must abort it at its deadline.
+  await page.route("**/api/logs/aerie", () => {});
+  await page.goto("/aerie/#/system");
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  // Version, history and storage render before the hung endpoint settles.
+  await expect(page.getByText("v0.16.3-aerie", { exact: true })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByText("API 0.16.3-aerie")).toBeVisible();
+  await expect(page.getByText("2 samples", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("12.5 MB/h").first()).toBeVisible();
+  const refresh = page.getByRole("button", { name: "Refresh now" });
+  await expect(refresh).toBeDisabled();
+  await expect(page.getByText(/The node log is unavailable: Timed out after 6s/)).toBeVisible({ timeout: 8000 });
+  await expect(page.getByText("v0.16.3-aerie", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 samples", { exact: true }).first()).toBeVisible();
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toHaveAttribute("aria-busy", "false");
+});
+
+async function sectionGeometry(page: Page, view: string) {
+  return page.evaluate((view) => {
+    const pane = document.querySelector(".app-content")!;
+    const header = document.querySelector(".header")!;
+    const nav = document.querySelector(".sys-nav")!;
+    const scroller = document.querySelector(".sys-nav-scroll")!;
+    const section = document.querySelector(`#system-${view}`)!;
+    const active =
+      document.querySelector(".sys-nav .ant-segmented-item-selected input")?.closest(".ant-segmented-item") ??
+      document.querySelector(".sys-nav .ant-segmented-item-selected");
+    const hr = header.getBoundingClientRect();
+    const nr = nav.getBoundingClientRect();
+    const pr = pane.getBoundingClientRect();
+    const sr = scroller.getBoundingClientRect();
+    const sec = section.getBoundingClientRect();
+    const ir = active ? active.getBoundingClientRect() : new DOMRect();
+    return {
+      gap: Math.round(sec.top - nr.bottom),
+      navTop: Math.round(nr.top),
+      headerBottom: Math.round(hr.bottom),
+      navLeft: Math.round(nr.left),
+      paneLeft: Math.round(pr.left),
+      navRight: Math.round(nr.right),
+      paneRight: Math.round(pr.right),
+      targetTop: Math.round(sec.top),
+      targetVisible: sec.top >= nr.bottom && sec.top < window.innerHeight - 32,
+      activeInNav: ir.width > 0 && ir.left >= sr.left - 1 && ir.right <= sr.right + 1,
+      navScrollable: scroller.scrollWidth > scroller.clientWidth + 1,
+      navFades: nav.classList.contains("sys-nav-more-left") || nav.classList.contains("sys-nav-more-right"),
+    };
+  }, view);
+}
+
+async function expectSectionUnderNav(page: Page, view: string) {
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  // Acceptance waits 3s for the page to settle; then geometry must hold.
+  await page.waitForTimeout(3000);
+  const m = await sectionGeometry(page, view);
+  expect(m.headerBottom).toBe(48);
+  expect(m.navTop).toBe(m.headerBottom);
+  expect(m.navLeft).toBe(m.paneLeft);
+  expect(m.navRight).toBe(m.paneRight);
+  expect(m.gap).toBeGreaterThanOrEqual(12);
+  expect(m.gap).toBeLessThanOrEqual(16);
+  expect(m.targetVisible).toBe(true);
+  expect(m.activeInNav).toBe(true);
+  if (m.navScrollable) expect(m.navFades).toBe(true);
+  return m;
+}
+
+test.describe("deep links at 1440×900", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("System deep-linked sections align flush under the sticky nav and stay put", async ({ page }) => {
+    await mockSystem(page);
+    for (const view of ["storage", "logs", "cameras"]) {
+      await page.goto("about:blank");
+      await page.goto(`/aerie/#/system?view=${view}`);
+      const first = await expectSectionUnderNav(page, view);
+      await page.waitForTimeout(800);
+      const later = await sectionGeometry(page, view);
+      expect(later.gap).toBe(first.gap);
+      expect(later.targetTop).toBe(first.targetTop);
+      expect(later.navTop).toBe(48);
+    }
+  });
+
+  test("System browser Back to a deep-linked section re-aligns it under the nav", async ({ page }) => {
+    await mockSystem(page);
+    await page.goto("/aerie/#/system");
+    await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+    await page.locator(".sys-nav .ant-segmented-item").filter({ hasText: "Storage" }).click();
+    await expect(page).toHaveURL(/view=storage/);
+    await expect(page).toHaveTitle("Storage Stats - Aerie");
+    await page.getByRole("link", { name: "Mesh", exact: true }).click();
+    await expect(page).toHaveURL(/\/mesh$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/view=storage/);
+    await expect(page).toHaveTitle("Storage Stats - Aerie");
+    await expectSectionUnderNav(page, "storage");
+  });
+
+  test("System metric cards keep bodies, trend and summaries inside the card at every width", async ({ page }) => {
+    await mockSystem(page);
+    for (const width of [390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/aerie/#/system");
+      await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+      await expect(page.getByRole("img", { name: "Memory used over time" })).toBeVisible();
+      await page.waitForTimeout(400);
+      const report = await page.evaluate(() => {
+        const wanted = ["Memory", "Upload", "Archive", "Buffer"];
+        const cards = Array.from(document.querySelectorAll(".sys-col-stretch > .ant-card")).filter((card) =>
+          wanted.includes(card.querySelector(".ant-card-head-title")?.textContent?.trim() ?? ""),
+        );
+        return cards.map((card) => {
+          const cr = card.getBoundingClientRect();
+          const body = card.querySelector(".ant-card-body")!.getBoundingClientRect();
+          const summaries = Array.from(card.querySelectorAll(".sys-spark-summary")).map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              inside: r.top >= cr.top - 1 && r.bottom <= cr.bottom + 0.5 && r.left >= cr.left - 1 && r.right <= cr.right + 0.5,
+              visible: r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden",
+              text: el.textContent,
+            };
+          });
+          return {
+            title: card.querySelector(".ant-card-head-title")?.textContent?.trim(),
+            top: Math.round(cr.top),
+            height: Math.round(cr.height * 10) / 10,
+            bodyOverflow: Math.round((body.bottom - cr.bottom) * 10) / 10,
+            summaries,
+          };
+        });
+      });
+      expect(report.map((c) => c.title).sort()).toEqual(["Archive", "Buffer", "Memory", "Upload"]);
+      for (const card of report) {
+        expect(card.bodyOverflow, `${width}px ${card.title} body inside card`).toBeLessThanOrEqual(0.5);
+        for (const summary of card.summaries) {
+          expect(summary.inside, `${width}px ${card.title} summary inside card`).toBe(true);
+          expect(summary.visible, `${width}px ${card.title} summary visible`).toBe(true);
+          expect(summary.text).toMatch(/min .* · max .*/);
+        }
+      }
+      for (const title of ["Memory", "Upload", "Buffer"]) {
+        expect(report.find((c) => c.title === title)!.summaries.length, `${width}px ${title} summary`).toBeGreaterThanOrEqual(1);
+      }
+      // Cards sharing a row have equal height.
+      const rows = new Map<number, number[]>();
+      for (const card of report) rows.set(card.top, [...(rows.get(card.top) ?? []), card.height]);
+      for (const heights of rows.values()) {
+        expect(Math.max(...heights) - Math.min(...heights), `${width}px row heights`).toBeLessThanOrEqual(1.5);
+      }
+    }
+  });
+});
+
+test.describe("deep links at 768×1024", () => {
+  test.use({ viewport: { width: 768, height: 1024 } });
+
+  test("System deep-linked sections align under the sticky nav on a tablet", async ({ page }) => {
+    await mockSystem(page);
+    for (const view of ["logs", "storage", "cameras"]) {
+      await page.goto("about:blank");
+      await page.goto(`/aerie/#/system?view=${view}`);
+      await expectSectionUnderNav(page, view);
+    }
+  });
 });
 
 test("System ellipsizes long object keys and camera URLs with full titles", async ({ page }) => {
@@ -792,6 +1024,24 @@ test("System mesh marks weak links and lists all recent uploads", async ({ page 
 
 test.describe("mobile", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+
+  test("System deep links align sections under the nav and reveal the active tab on a phone", async ({ page }) => {
+    await mockSystem(page);
+    for (const view of ["logs", "storage", "cameras", "mesh"]) {
+      await page.goto("about:blank");
+      await page.goto(`/aerie/#/system?view=${view}`);
+      await expectSectionUnderNav(page, view);
+    }
+
+    // The section nav is wider than a phone: the right fade invites a swipe
+    // and the selected tab stays inside the visible strip.
+    await page.goto("about:blank");
+    await page.goto("/aerie/#/system");
+    await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+    const nav = page.locator(".sys-nav");
+    await expect(nav).toHaveClass(/sys-nav-more-right/);
+    expect(await nav.locator(".sys-nav-scroll").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  });
 
   test("System uses camera and mesh cards and expands details on a phone", async ({ page }) => {
     await mockSystem(page);
