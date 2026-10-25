@@ -6,14 +6,27 @@
   --m-link: #00a888;
   --m-accent: #14b8a6;
   --m-accent-bar: #257de0;
-  --m-ok: #16a34a;
+  --m-ok: #15803d;
   --m-bad: #dc2626;
   --m-warn: #d97706;
   --m-line: #e2e8f0;
   --m-card: #ffffff;
   --m-text: #0f172a;
-  --m-dim: #64748b;
+  --m-dim: #52607a;
   --m-panel: #f8fafc;
+  /* Mesh-scoped state tag colours: each pair clears WCAG AA 4.5:1. */
+  --m-tag-ok-fg: #15803d;
+  --m-tag-ok-bg: #f0fff3;
+  --m-tag-warn-fg: #b45309;
+  --m-tag-warn-bg: #fffae6;
+  --m-tag-bad-fg: #b91c1c;
+  --m-tag-bad-bg: #fff2f0;
+  --m-tag-gold-fg: #92610a;
+  --m-tag-gold-bg: #fffbe6;
+  --m-tag-blue-fg: #1d4ed8;
+  --m-tag-blue-bg: #eff6ff;
+  --m-tag-plain-fg: #334155;
+  --m-tag-plain-bg: #f1f5f9;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -33,6 +46,18 @@
   --m-text: #f1f5f9;
   --m-dim: #94a3b8;
   --m-panel: #0f172a;
+  --m-tag-ok-fg: #86efac;
+  --m-tag-ok-bg: #12261c;
+  --m-tag-warn-fg: #fcd34d;
+  --m-tag-warn-bg: #2a2110;
+  --m-tag-bad-fg: #fca5a5;
+  --m-tag-bad-bg: #2a1518;
+  --m-tag-gold-fg: #fcd34d;
+  --m-tag-gold-bg: #2a2312;
+  --m-tag-blue-fg: #93c5fd;
+  --m-tag-blue-bg: #13233a;
+  --m-tag-plain-fg: #e2e8f0;
+  --m-tag-plain-bg: #1e293b;
 }
 
 .mesh-head {
@@ -48,10 +73,10 @@
 .mesh-tile { height: 100%; }
 .mesh-tile-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mesh-tile-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; font-size: 18px; flex: none; }
-.mesh-tile-teal .mesh-tile-icon { background: #14b8a61f; color: #0d9488; }
-.mesh-tile-blue .mesh-tile-icon { background: #3b82f61f; color: #2563eb; }
-.mesh-tile-green .mesh-tile-icon { background: #22c55e1f; color: #16a34a; }
-.mesh-tile-amber .mesh-tile-icon { background: #f59e0b1f; color: #d97706; }
+.mesh-tile-teal .mesh-tile-icon { background: #14b8a61f; color: #0f766e; }
+.mesh-tile-blue .mesh-tile-icon { background: #3b82f61f; color: #1d4ed8; }
+.mesh-tile-green .mesh-tile-icon { background: #22c55e1f; color: #15803d; }
+.mesh-tile-amber .mesh-tile-icon { background: #f59e0b1f; color: #b45309; }
 :root[data-theme="dark"] .mesh-tile-teal .mesh-tile-icon { background: #14b8a626; color: #5eead4; }
 :root[data-theme="dark"] .mesh-tile-blue .mesh-tile-icon { background: #3b82f626; color: #93c5fd; }
 :root[data-theme="dark"] .mesh-tile-green .mesh-tile-icon { background: #22c55e26; color: #86efac; }
@@ -140,6 +165,34 @@
 .mesh-loading-label { margin: 0; color: var(--m-dim); font-size: 13px; }
 .mesh-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .mesh-badges .ant-tag { margin-inline-end: 0; }
+/* Mesh-scoped text and tag colours: Ant Design's defaults for tinted tags and
+   secondary text are too pale in the light theme. These selectors outrank the
+   generated Ant Design rules without changing other pages. */
+.mesh-page .ant-typography.ant-typography-secondary { color: var(--m-dim); }
+.mesh-page .ant-tag {
+  color: var(--m-tag-plain-fg);
+  background: var(--m-tag-plain-bg);
+}
+.mesh-page .ant-tag.ant-tag-success.ant-tag-filled:not(.ant-tag-disabled) {
+  color: var(--m-tag-ok-fg);
+  background: var(--m-tag-ok-bg);
+}
+.mesh-page .ant-tag.ant-tag-warning.ant-tag-filled:not(.ant-tag-disabled) {
+  color: var(--m-tag-warn-fg);
+  background: var(--m-tag-warn-bg);
+}
+.mesh-page .ant-tag.ant-tag-error.ant-tag-filled:not(.ant-tag-disabled) {
+  color: var(--m-tag-bad-fg);
+  background: var(--m-tag-bad-bg);
+}
+.mesh-page .ant-tag.ant-tag-gold.ant-tag-filled:not(.ant-tag-disabled) {
+  color: var(--m-tag-gold-fg);
+  background: var(--m-tag-gold-bg);
+}
+.mesh-page .ant-tag.ant-tag-blue.ant-tag-filled:not(.ant-tag-disabled) {
+  color: var(--m-tag-blue-fg);
+  background: var(--m-tag-blue-bg);
+}
 
 .mesh-dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 13.5px; margin: 0; }
 .mesh-dl dt { color: var(--m-dim); }
@@ -159,7 +212,7 @@
 .mesh-key i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; flex: none; }
 .mesh-key-text { white-space: nowrap; }
 .mesh-chart-note { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mesh-chart svg { display: block; width: 100%; height: 44px; touch-action: none; }
+.mesh-chart svg { display: block; width: 100%; height: 44px; touch-action: pan-y; }
 .mesh-chart-base { stroke: var(--m-line); stroke-width: 1; fill: none; vector-effect: non-scaling-stroke; }
 .mesh-chart-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
 

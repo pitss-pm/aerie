@@ -74,7 +74,17 @@ function ChartTile({
   );
 }
 
-function cpuHeadline(latest: SystemSample | undefined, machine: number | null, own: number | null, hasSamples: boolean): { value: string; sub: string } {
+// The spacing kept between the sticky section nav and the section it jumps to.
+// It must match the scroll-margin-top in system.css (nav height + 14px).
+const SECTION_GAP = 14;
+
+function cpuHeadline(
+  latest: SystemSample | undefined,
+  machine: number | null,
+  own: number | null,
+  hasSamples: boolean,
+  overviewGone: boolean,
+): { value: string; sub: string } {
   const cpu = latest ? latest.cpu : machine;
   const ownRate = latest ? latest.own : own;
   if (cpu !== null && cpu !== undefined) {
@@ -89,6 +99,7 @@ function cpuHeadline(latest: SystemSample | undefined, machine: number | null, o
       sub: hasSamples ? "Aerie's share · machine CPU not measured" : "Aerie's share",
     };
   }
+  if (overviewGone) return { value: "–", sub: "overview unavailable" };
   return { value: "–", sub: hasSamples ? "not measured on this platform" : "waiting for samples" };
 }
 
@@ -138,30 +149,160 @@ export default function System() {
   const meshOn = !!status?.mesh;
   const activeView: SystemView = view === "mesh" && !meshOn ? "overview" : view;
   const originalTitle = useRef<string | undefined>(undefined);
+  const pageRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const navScrollRef = useRef<HTMLDivElement | null>(null);
+  const alignedView = useRef<SystemView | null>(null);
+  const [navEdges, setNavEdges] = useState({ left: false, right: false });
 
-  const scrollToSection = (target: SystemView) => {
+  // Deep links and Back must wait for the data that sets the height above the
+  // target (status, overview and the optional details) before placing it.
+  const dataSettled = ready && !overviewLoading && !detailsLoading;
+
+  const reducedMotion = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const scrollToSection = (target: SystemView, behavior?: ScrollBehavior) => {
     const el = document.getElementById(`system-${target}`);
     if (!el?.scrollIntoView) return;
-    const reduced =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+    const mode = behavior ?? (reducedMotion() ? "auto" : "smooth");
+    el.scrollIntoView({ behavior: mode, block: "start" });
   };
 
   // The shared header is transparent at the top of a page; on this long page
   // give it a solid surface while System is mounted so scrolled content does
-  // not show through it.
+  // not show through it. The pane loses its own padding so the sticky section
+  // nav can sit flush under the header; the page carries the padding instead.
   useEffect(() => {
     const header = document.querySelector<HTMLElement>(".header");
+    const pane = document.querySelector<HTMLElement>(".app-content");
     header?.classList.add("sys-header-solid");
-    return () => header?.classList.remove("sys-header-solid");
+    pane?.classList.add("sys-pane");
+    return () => {
+      header?.classList.remove("sys-header-solid");
+      pane?.classList.remove("sys-pane");
+    };
   }, []);
+
+  const updateNavEdges = () => {
+    const scroller = navScrollRef.current;
+    if (!scroller) return;
+    const left = scroller.scrollLeft > 1;
+    const right = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
+    setNavEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  };
+
+  // Keep the selected section tab visible in the horizontal phone nav.
+  useEffect(() => {
+    if (!ready) return;
+    const scroller = navScrollRef.current;
+    if (!scroller) return;
+    const active = scroller.querySelector<HTMLElement>(".ant-segmented-item-selected");
+    if (active) {
+      const box = scroller.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (box.width > 0 && item.width > 0) {
+        const pad = 24;
+        if (item.left < box.left) scroller.scrollLeft -= box.left - item.left + pad;
+        else if (item.right > box.right) scroller.scrollLeft += item.right - box.right + pad;
+      }
+    }
+    updateNavEdges();
+  }, [activeView, ready]);
 
   useEffect(() => {
     if (!ready) return;
-    scrollToSection(activeView);
-  }, [activeView, ready]);
+    const scroller = navScrollRef.current;
+    if (!scroller) return;
+    updateNavEdges();
+    scroller.addEventListener("scroll", updateNavEdges, { passive: true });
+    window.addEventListener("resize", updateNavEdges);
+    return () => {
+      scroller.removeEventListener("scroll", updateNavEdges);
+      window.removeEventListener("resize", updateNavEdges);
+    };
+  }, [ready]);
+
+  // While an initial deep link settles, keep the target under the nav if the
+  // page height changes (for example a late answer changes a section's
+  // height). Stop as soon as the user scrolls on their own.
+  const watchAlignment = (target: SystemView) => {
+    if (typeof window === "undefined") return () => {};
+    const root = pageRef.current;
+    const pane = root?.closest<HTMLElement>(".app-content") ?? null;
+    let stopped = false;
+    let selfScroll = false;
+    let frame = 0;
+    let timer: number | undefined;
+    let settleTimer: number | undefined;
+    let observer: ResizeObserver | undefined;
+    let lastTop = pane?.scrollTop ?? 0;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      observer?.disconnect();
+      pane?.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", onKey);
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) stop();
+    };
+    // Any scroll we did not make ourselves means the user moved away: stop.
+    const onScroll = () => {
+      if (!pane || selfScroll) return;
+      if (Math.abs(pane.scrollTop - lastTop) > 2) stop();
+    };
+    const realign = () => {
+      if (stopped) return;
+      const el = document.getElementById(`system-${target}`);
+      const nav = navRef.current;
+      if (!el || !nav) return;
+      const gap = el.getBoundingClientRect().top - nav.getBoundingClientRect().bottom;
+      if (Math.abs(gap - SECTION_GAP) > 2) {
+        selfScroll = true;
+        scrollToSection(target, "auto");
+        lastTop = pane?.scrollTop ?? lastTop;
+        selfScroll = false;
+      }
+    };
+    if (root && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+        frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(realign) : 0;
+        if (!frame) realign();
+      });
+      observer.observe(root);
+    }
+    pane?.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", onKey);
+    // Re-check once the page-in animation (250ms) has finished, since its
+    // transform can skew the first scrollIntoView by a pixel or two.
+    settleTimer = window.setTimeout(realign, 350);
+    timer = window.setTimeout(stop, 3000);
+    return stop;
+  };
+
+  useEffect(() => {
+    if (!dataSettled) return;
+    if (alignedView.current === activeView) return;
+    const first = alignedView.current === null;
+    alignedView.current = activeView;
+    // Initial placement is instant; clicking a section animates (unless the
+    // user prefers reduced motion).
+    scrollToSection(activeView, first ? "auto" : undefined);
+    if (!first) return;
+    const stop = watchAlignment(activeView);
+    return stop;
+  }, [activeView, dataSettled]);
 
   // A standalone node has no Mesh view: canonicalise a deep link to it.
   useEffect(() => {
@@ -212,10 +353,26 @@ export default function System() {
   const uptimeSeconds = details.stats?.service?.uptime ?? self?.up;
   const busy = loading || overviewLoading || detailsLoading || statusRefreshing || overviewRefreshing || detailsRefreshing;
   const latest = samples.length ? samples[samples.length - 1] : undefined;
-  const lastUpload = overview?.storage?.last_upload || up.last_upload;
+  // A failed overview leaves the poller holding its last answer; never present
+  // that stale snapshot (or its load counters) as current.
+  const usableOverview = overviewError ? undefined : overview;
+  const overviewGone = !!overviewError || (!overview && samples.length > 0);
+  const uploadError = usableOverview?.storage?.error || undefined;
+  const lastUpload = usableOverview?.storage?.last_upload || up.last_upload;
   const fpsHistory = historyFps(details.history);
   const currentFps = latest?.fps ?? cameraFps(status.cameras);
   const streamingHere = status.cameras.filter((c) => c.running_here).length;
+  const localRuntimeCameras = status.cameras.filter((c) => c.runtime).length;
+  const cameraEmptyText =
+    samples.length === 0
+      ? status.cameras.length
+        ? "Waiting for samples"
+        : "No cameras in the pool"
+      : status.cameras.length === 0
+        ? "No cameras in the pool"
+        : localRuntimeCameras === 0
+          ? "No cameras streaming here"
+          : "Waiting for samples";
 
   const reloadAll = () => {
     reloadStatus();
@@ -275,18 +432,26 @@ export default function System() {
       ]
     : [];
 
-  const cpu = cpuHeadline(latest, known(selfLoad?.cpu) ? selfLoad!.cpu! : null, known(selfLoad?.own) ? selfLoad!.own! : null, samples.length > 0);
-  const netIn = latest?.netIn ?? null;
-  const netOut = latest?.netOut ?? null;
+  const cpu = cpuHeadline(
+    overviewGone ? undefined : latest,
+    overviewGone || !known(selfLoad?.cpu) ? null : selfLoad!.cpu!,
+    overviewGone || !known(selfLoad?.own) ? null : selfLoad!.own!,
+    samples.length > 0,
+    overviewGone,
+  );
+  const netIn = overviewGone ? null : latest?.netIn ?? null;
+  const netOut = overviewGone ? null : latest?.netOut ?? null;
   const netWhole = latest?.netWhole ?? true;
   const netKnown = netIn !== null || netOut !== null;
-  const diskRead = latest?.diskRead ?? null;
-  const diskWrite = latest?.diskWrite ?? null;
+  const diskRead = overviewGone ? null : latest?.diskRead ?? null;
+  const diskWrite = overviewGone ? null : latest?.diskWrite ?? null;
   const diskKnown = diskRead !== null || diskWrite !== null;
   const waitingText = samples.length ? "Not measured yet" : "Waiting for samples";
+  const counterEmptyText = overviewGone ? "Overview unavailable" : waitingText;
+  const counterSub = overviewGone ? "overview unavailable" : samples.length ? "not measured on this platform" : "waiting for samples";
 
   return (
-    <div className="sys-page" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div ref={pageRef} className="sys-page" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div id="system-overview" className="sys-section">
         <Card className="sys-hero-card" styles={{ body: { padding: "18px 20px" } }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -352,9 +517,9 @@ export default function System() {
       )}
 
       <nav
-        className="sys-nav"
+        ref={navRef}
+        className={`sys-nav${navEdges.left ? " sys-nav-more-left" : ""}${navEdges.right ? " sys-nav-more-right" : ""}`}
         aria-label="System sections"
-        style={{ background: token.colorBgLayout }}
         onClick={(e) => {
           // The radio input covers the item, so the label's own click handler
           // never fires; catch the bubbled click and scroll back when the
@@ -366,18 +531,20 @@ export default function System() {
           if (picked && picked.key === activeView) scrollToSection(picked.key);
         }}
       >
-        <Segmented
-          value={activeView}
-          onChange={(value) => setView(value as SystemView)}
-          options={views.map((v) => ({
-            value: v.key,
-            label: (
-              <span className="sys-seg-label">
-                {v.icon} {v.label}
-              </span>
-            ),
-          }))}
-        />
+        <div className="sys-nav-scroll" ref={navScrollRef}>
+          <Segmented
+            value={activeView}
+            onChange={(value) => setView(value as SystemView)}
+            options={views.map((v) => ({
+              value: v.key,
+              label: (
+                <span className="sys-seg-label">
+                  {v.icon} {v.label}
+                </span>
+              ),
+            }))}
+          />
+        </div>
       </nav>
 
       <Row gutter={[16, 16]}>
@@ -386,7 +553,7 @@ export default function System() {
             size="small"
             title="Memory"
             style={{ height: "100%" }}
-            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10 } }}
             extra={
               <Space size={4}>
                 {mem.pressure && <Tag color="warning">pressure</Tag>}
@@ -453,10 +620,10 @@ export default function System() {
             size="small"
             title="Upload"
             style={{ height: "100%" }}
-            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10 } }}
             extra={
-              up.failures > 0 ? (
-                <Tag color="error">{count(up.failures, "failure")}</Tag>
+              uploadError ? (
+                <Tag color="error">failing</Tag>
               ) : up.sink ? (
                 <Tag>{up.sink}</Tag>
               ) : undefined
@@ -481,13 +648,8 @@ export default function System() {
                 { label: "Last upload", value: formatWhen(up.last_upload), wide: true },
               ]}
             />
-            {(up.failures > 0 || up.last_error) && (
-              <Alert
-                type="warning"
-                showIcon
-                message="Uploads are failing"
-                description={up.last_error || `${count(up.failures, "upload")} failed`}
-              />
+            {uploadError && (
+              <Alert type="warning" showIcon message="Uploads are failing" description={uploadError} />
             )}
             <div className="sys-trend">
               <div className="sys-trend-label" style={{ color: token.colorTextSecondary }}>
@@ -498,7 +660,7 @@ export default function System() {
                 series={[{ name: "Upload", values: samples.map((s) => s.uploadRate) }]}
                 height={40}
                 ariaLabel="Upload rate trend"
-                emptyText="Waiting for samples"
+                emptyText={counterEmptyText}
                 times={times}
                 formatValue={rate}
                 spanLabel="last 5 min"
@@ -563,7 +725,7 @@ export default function System() {
             size="small"
             title="Buffer"
             style={{ height: "100%" }}
-            styles={{ body: { display: "flex", flexDirection: "column", gap: 10, height: "100%" } }}
+            styles={{ body: { display: "flex", flexDirection: "column", gap: 10 } }}
             extra={<Tag>{count(segments, "segment")}</Tag>}
           >
             <div>
@@ -623,12 +785,12 @@ export default function System() {
           <ChartTile
             label="CPU"
             value={cpu.value}
-            sub={`${cpu.sub}${selfLoad?.cores ? ` · ${selfLoad.cores} cores` : ""}`}
+            sub={`${cpu.sub}${!overviewGone && selfLoad?.cores ? ` · ${selfLoad.cores} cores` : ""}`}
             series={[
               { name: "Aerie", values: samples.map((s) => s.own) },
               { name: "Machine", values: samples.map((s) => s.cpu), color: token.colorInfo },
             ]}
-            emptyText={waitingText}
+            emptyText={counterEmptyText}
             times={times}
             formatValue={(n) => `${n.toFixed(1)}%`}
           />
@@ -637,7 +799,7 @@ export default function System() {
             value={rangeLine(latest?.uploadRate, known(selfLoad?.upload) ? selfLoad!.upload! : null, rate)}
             sub="to storage, average over 30 s"
             series={[{ name: "Upload", values: samples.map((s) => s.uploadRate) }]}
-            emptyText="Waiting for samples"
+            emptyText={counterEmptyText}
             times={times}
             formatValue={rate}
           />
@@ -646,7 +808,7 @@ export default function System() {
             value={currentFps !== null && currentFps !== undefined ? `${currentFps.toFixed(1)} fps` : "–"}
             sub={status.cameras.length ? `${count(status.cameras.length, "camera")} in the pool` : "no cameras in the pool"}
             series={[{ name: "FPS", values: samples.map((s) => s.fps), color: token.colorSuccess }]}
-            emptyText="Waiting for samples"
+            emptyText={cameraEmptyText}
             times={times}
             formatValue={(n) => `${n.toFixed(1)} fps`}
           />
@@ -658,27 +820,25 @@ export default function System() {
                 ? netWhole
                   ? "whole machine, in / out"
                   : "Aerie traffic (camera + upload rates)"
-                : samples.length
-                  ? "not measured on this platform"
-                  : "waiting for samples"
+                : counterSub
             }
             series={[
               { name: "In", values: samples.map((s) => s.netIn), color: token.colorInfo },
               { name: "Out", values: samples.map((s) => s.netOut), color: token.colorWarning },
             ]}
-            emptyText={waitingText}
+            emptyText={counterEmptyText}
             times={times}
             formatValue={rate}
           />
           <ChartTile
             label="Disk I/O"
             value={diskKnown ? `R ${diskRead !== null ? rate(diskRead) : "–"} · W ${diskWrite !== null ? rate(diskWrite) : "–"}` : "–"}
-            sub={diskKnown ? "whole machine, read / write" : samples.length ? "not measured on this platform" : "waiting for samples"}
+            sub={diskKnown ? "whole machine, read / write" : counterSub}
             series={[
               { name: "Read", values: samples.map((s) => s.diskRead), color: token.colorWarning },
               { name: "Write", values: samples.map((s) => s.diskWrite), color: token.colorInfo },
             ]}
-            emptyText={waitingText}
+            emptyText={counterEmptyText}
             times={times}
             formatValue={rate}
           />

@@ -168,7 +168,7 @@ export function useSystemStatus(every: number) {
       setPending((n) => n - 1);
     }
   }, []);
-  const { data, error, loading, reload } = usePolling(load, every);
+  const { data, error, loading, reload } = usePolling(load, every, { serial: true });
   const [updatedAt, setUpdatedAt] = useState<Date>();
   useEffect(() => {
     if (data) setUpdatedAt(new Date());
