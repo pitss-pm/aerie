@@ -24,7 +24,6 @@ import { useDocumentVisible, useInView } from "../hooks/useVisibility";
 import { rate as formatRate } from "../lib/format";
 import {
   downloadSnapshot,
-  elsewhereNode,
   liveCameraHref,
   parseStreamStatus,
   playableHere,
@@ -32,6 +31,8 @@ import {
   streamBadge,
   supportsAudio,
   tileState,
+  whereActive,
+  whereAssigned,
   type LiveCamera,
   type Notify,
   type StreamState,
@@ -60,6 +61,12 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
   const ov = c.overview;
   const runtimeState = c.runtime?.state;
   const pretty = prettyCameraName(c.name);
+  const activeNode = whereActive(c);
+  const assignedNode = whereAssigned(c);
+  // Only overview.active proves a recorder. The assignment (owner) is shown
+  // as an assignment instead of claiming the camera is active there.
+  const recorderLabel = activeNode ? `Recorded by ${activeNode}` : `Assigned to ${assignedNode}`;
+  const elsewhereChip = activeNode ? `active on ${activeNode}` : `assigned to ${assignedNode}`;
 
   const shellRef = useRef<HTMLDivElement>(null);
   const visible = useDocumentVisible();
@@ -176,7 +183,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
       : state === "unassigned"
         ? "Not assigned to a node"
         : state === "elsewhere"
-          ? `Recorded by ${elsewhereNode(c)}`
+          ? recorderLabel
           : playerMounted
             ? streamBadge[badge]
             : "Still image";
@@ -187,7 +194,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
     ) : state === "unassigned" ? (
       <Tag>unassigned</Tag>
     ) : state === "elsewhere" ? (
-      <Tag>on {elsewhereNode(c)}</Tag>
+      <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
       <Tag color="green">here</Tag>
     );
@@ -263,7 +270,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     {badge === "error" && (
                       <div className="cam-center cam-error">
                         <ExclamationCircleOutlined />
-                        <span>{errorText}</span>
+                        <span className="cam-error-text">{errorText}</span>
                         <Button
                           size="small"
                           icon={<ReloadOutlined />}
@@ -388,7 +395,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                       ? "Disabled in pool"
                       : state === "unassigned"
                         ? "Not assigned to a node"
-                        : `Recorded by ${elsewhereNode(c)}`}
+                        : recorderLabel}
                   </span>
                 </div>
                 <div className="cam-actions cam-actions-off" onClick={stop} onAuxClick={stop} onKeyDown={(e) => e.stopPropagation()}>
@@ -409,7 +416,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     <span className="cam-chip">unassigned</span>
                   ) : (
                     <>
-                      <span className="cam-chip">active on {elsewhereNode(c)}</span>
+                      <span className="cam-chip">{elsewhereChip}</span>
                       {ov && <span className="cam-chip">{formatRate(ov.rate)}</span>}
                       {ov?.motion && (
                         <span className="cam-chip cam-motion">
