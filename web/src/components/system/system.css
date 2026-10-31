@@ -1,18 +1,45 @@
 /* System page layout. Colours come from Ant Design tokens inline; this file
    only carries layout that is awkward inline (sticky nav, responsive grids). */
-.sys-section { scroll-margin-top: 118px; min-width: 0; }
+.sys-page { --sys-pad: clamp(12px, 2.5vw, 24px); --sys-nav-h: 54px; padding: var(--sys-pad); box-sizing: border-box; }
+/* The System page carries the pane padding itself so the sticky nav pins to
+   the scroll pane's top edge (directly under the 48px shell header). */
+.app-content.sys-pane { padding: 0; }
+.sys-section { scroll-margin-top: calc(var(--sys-nav-h) + 14px); min-width: 0; }
+/* The last section must be tall enough to be scrolled under the sticky nav
+   even on tall, narrow viewports where its content is shorter than the pane. */
+#system-logs { min-height: calc(100dvh - 148px - var(--sys-pad)); }
 .sys-hero-card { position: relative; overflow: hidden; }
 .sys-hero-card::before {
   content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; pointer-events: none;
   background: linear-gradient(90deg, #14b8a6, #38bdf8 55%, transparent);
 }
 .sys-nav {
-  position: sticky; top: 48px; z-index: 15;
-  padding: 10px 0; overflow-x: auto; scrollbar-width: none;
+  position: sticky; top: 0; z-index: 15;
+  box-sizing: border-box; min-height: var(--sys-nav-h);
+  margin: 0 calc(-1 * var(--sys-pad));
+  padding: 10px var(--sys-pad);
+  display: flex; align-items: center;
+  background: var(--header-bg);
+  box-shadow: 0 1px 0 var(--header-border);
 }
-.sys-nav::-webkit-scrollbar { display: none; }
-.sys-nav .ant-segmented { max-width: 100%; }
+.sys-nav::before, .sys-nav::after {
+  content: ""; position: absolute; top: 10px; bottom: 10px; width: 28px;
+  pointer-events: none; opacity: 0; transition: opacity .15s ease; z-index: 2;
+}
+.sys-nav::before { left: 0; background: linear-gradient(90deg, var(--header-bg), transparent); }
+.sys-nav::after { right: 0; background: linear-gradient(270deg, var(--header-bg), transparent); }
+.sys-nav.sys-nav-more-left::before, .sys-nav.sys-nav-more-right::after { opacity: 1; }
+.sys-nav-scroll {
+  flex: 1 1 auto; min-width: 0; display: flex;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none;
+}
+.sys-nav-scroll::-webkit-scrollbar { display: none; }
+.sys-nav .ant-segmented { width: max-content; max-width: none; }
 .sys-seg-label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+@media (max-width: 575px) {
+  .sys-seg-label { gap: 4px; font-size: 12px; }
+  .sys-nav .ant-segmented-item-label { padding-inline: 8px; }
+}
 .sys-updated { font-size: 12px; }
 .sys-label { font-size: 12px; }
 .sys-big {
@@ -38,7 +65,7 @@
 .sys-spark-wrap { min-width: 0; }
 .sys-spark { position: relative; width: 100%; }
 .sys-spark svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.sys-spark-dot { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; }
+.sys-spark-dot { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; pointer-events: none; }
 .sys-spark-empty {
   display: flex; align-items: center; justify-content: center; text-align: center;
   font-size: 12px; border-radius: 8px; padding: 0 8px;
@@ -59,7 +86,8 @@
 .sys-kv-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.035em; opacity: 0.65; line-height: 1.35; }
 .sys-kv-value { font-size: 12.5px; font-weight: 500; overflow-wrap: anywhere; margin-top: 1px; line-height: 1.4; }
 .sys-col-stretch { display: flex; min-width: 0; }
-.sys-col-stretch > .ant-card { flex: 1; min-width: 0; }
+.sys-col-stretch > .ant-card { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sys-col-stretch > .ant-card > .ant-card-body { flex: 1 1 auto; min-height: 0; }
 
 .sys-mobile-cards { display: flex; flex-direction: column; gap: 10px; }
 .sys-detail-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

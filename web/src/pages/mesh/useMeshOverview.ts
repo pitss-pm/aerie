@@ -18,14 +18,22 @@ export function useMeshOverview(every = OVERVIEW_POLL_MS) {
     };
   }, []);
 
+  const latest = useRef(0);
+
   // Tracking happens inside the loader so every completed poll adds exactly
   // one sample per node, even when the server repeats the same values.
   const load = useCallback(async () => {
+    const id = ++latest.current;
     const overview = await api<Overview>("/api/aerie/overview");
-    if (mounted.current) setTracking((prev) => track(prev, overview, Date.now()));
+    if (mounted.current && id === latest.current) setTracking((prev) => track(prev, overview, Date.now()));
     return overview;
   }, []);
-  const { data, error, loading, reload } = usePolling(load, every);
+  // Serial polling keeps at most one overview request in flight and schedules
+  // the next poll two seconds after it settles, like the static status bar.
+  const { data, error, loading, reloading, reload } = usePolling(load, every, {
+    pauseWhenHidden: true,
+    serial: true,
+  });
 
-  return { overview: data, tracking, error, loading, reload };
+  return { overview: data, tracking, error, loading, reloading, reload };
 }
