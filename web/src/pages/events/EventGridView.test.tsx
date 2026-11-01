@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import EventGridView, { gridSpan } from "./EventGridView";
+import EventGridView, { gridSpan, gridTemplateColumns } from "./EventGridView";
 import { emptyFilters } from "./filters";
 import type { EventRow } from "./useEvents";
 import { stubAntdEnvironment } from "../../test/helpers";
@@ -71,6 +71,8 @@ describe("EventGridView", () => {
     expect(gridSpan(3)).toBe(8);
     expect(gridSpan(4)).toBe(6);
     expect(gridSpan(8)).toBe(3);
+    expect(gridTemplateColumns(5)).toBe("repeat(5, minmax(0, 1fr))");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
 
     // Thumbnails carry the label and score overlays; cards carry details.
     expect(screen.getByText("person · adult")).toBeInTheDocument();
@@ -150,5 +152,59 @@ describe("EventGridView", () => {
       />,
     );
     expect(screen.getByText("Nothing here.")).toBeInTheDocument();
+  });
+
+  it("renders exactly N columns for every option including 5", () => {
+    for (const columns of [2, 3, 4, 5, 6, 7, 8]) {
+      const { unmount } = render(
+        <EventGridView
+          events={[person, car]}
+          total={2}
+          loading={false}
+          filters={{ ...emptyFilters(), columns }}
+          onOpen={() => {}}
+          onDelete={() => {}}
+        />,
+      );
+      const grid = screen.getByTestId("events-grid");
+      expect(grid).toHaveAttribute("data-columns", String(columns));
+      expect(grid.style.gridTemplateColumns).toBe(`repeat(${columns}, minmax(0, 1fr))`);
+      expect(document.querySelectorAll("[data-grid-column]")).toHaveLength(2);
+      expect(document.querySelector("[data-grid-column]")).toHaveAttribute("data-grid-column", String(columns));
+      unmount();
+    }
+  });
+
+  it("pages through the server result with a pager and total", async () => {
+    const user = userEvent.setup();
+    const onPageChange = vi.fn();
+    const { rerender } = render(
+      <EventGridView
+        events={[person, car]}
+        total={34}
+        loading={false}
+        filters={{ ...emptyFilters(), page: 1, size: 20 }}
+        onOpen={() => {}}
+        onDelete={() => {}}
+        onPageChange={onPageChange}
+      />,
+    );
+    expect(screen.getByText("1–20 of 34 events")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(onPageChange).toHaveBeenCalledWith(2, 20);
+
+    rerender(
+      <EventGridView
+        events={[person]}
+        total={34}
+        loading={false}
+        filters={{ ...emptyFilters(), page: 2, size: 20 }}
+        onOpen={() => {}}
+        onDelete={() => {}}
+        onPageChange={onPageChange}
+      />,
+    );
+    expect(screen.getByText("21–34 of 34 events")).toBeInTheDocument();
+    expect(screen.getByTestId("event-grid-card")).toBeInTheDocument();
   });
 });

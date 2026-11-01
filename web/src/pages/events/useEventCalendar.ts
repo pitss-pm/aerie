@@ -48,8 +48,10 @@ function queryParams(timezone: string, filters: Partial<Pick<EventFilters, "came
   if (withDateFilters) {
     if (filters.labels && filters.labels.length > 0) p.set("labels", filters.labels.join(","));
     if (filters.zones && filters.zones.length > 0) p.set("zones", filters.zones.join(","));
-    if (filters.groups && filters.groups.length > 0) p.set("groups", filters.groups.join(","));
   }
+  // Recording days follow the camera/group filter; label and zone filters only
+  // narrow event counts.
+  if (filters.groups && filters.groups.length > 0) p.set("groups", filters.groups.join(","));
   return p.toString();
 }
 
