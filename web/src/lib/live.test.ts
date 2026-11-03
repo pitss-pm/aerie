@@ -13,6 +13,8 @@ import {
   streamHasAudio,
   supportsAudio,
   tileState,
+  whereActive,
+  whereAssigned,
   type LiveCamera,
   type OverviewCamera,
 } from "./live";
@@ -71,6 +73,27 @@ describe("live helpers", () => {
     expect(elsewhereNode({ ...base, running_here: false, overview: { ...overview, active: "nvr-b" }, owner: "nvr-a" })).toBe("nvr-b");
     expect(elsewhereNode({ ...base, running_here: false, owner: "nvr-a" })).toBe("nvr-a");
     expect(elsewhereNode({ ...base, running_here: false })).toBe("another node");
+  });
+
+  it("separates the active recorder from the owner assignment", () => {
+    const base: LiveCamera = { name: "front", running_here: false };
+    const active = { ...base, owner: "nvr-b", overview: { ...overview, name: "front", owner: "nvr-a", active: "nvr-b" } };
+    expect(whereActive(active)).toBe("nvr-b");
+    expect(whereAssigned(active)).toBe("nvr-a");
+    expect(tileState(active)).toBe("elsewhere");
+
+    const ownerOnly = { ...base, owner: "nvr-b", overview: { ...overview, name: "front", owner: "nvr-b", active: "" } };
+    expect(whereActive(ownerOnly)).toBe("");
+    expect(whereAssigned(ownerOnly)).toBe("nvr-b");
+    expect(tileState(ownerOnly)).toBe("elsewhere");
+
+    const poolOwner = { ...base, owner: "lab" };
+    expect(whereActive(poolOwner)).toBe("");
+    expect(whereAssigned(poolOwner)).toBe("lab");
+
+    const disabled = { ...base, owner: "lab", overview: { ...overview, owner: "lab", active: "", on: false } };
+    expect(tileState(disabled)).toBe("disabled");
+    expect(whereActive(disabled)).toBe("");
   });
 
   it("builds deep links to the expanded camera", () => {

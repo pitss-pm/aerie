@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import EventDetailDrawer from "./EventDetailDrawer";
 import type { EventRow } from "./useEvents";
@@ -296,5 +296,39 @@ describe("EventDetailDrawer", () => {
   it("marks the delete button as loading while a delete runs", () => {
     renderDrawer({ deleting: true });
     expect(screen.getByRole("button", { name: /Delete event/ })).toHaveClass("ant-btn-loading");
+  });
+
+  it("stacks the clip fallback alert content and retry button on a narrow phone", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width: 767px"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    renderDrawer();
+    const warning = (await waitFor(() => {
+      const el = document.querySelector(".ant-alert-warning");
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    })) as HTMLElement;
+    // The retry action lives in the description stack, not a side column
+    // that squeezes the warning text into a narrow strip on phones.
+    expect(warning.querySelector(".ant-alert-action")).toBeNull();
+    const description = warning.querySelector(".ant-alert-description") as HTMLElement;
+    expect(description).not.toBeNull();
+    expect(within(description).getByRole("button", { name: /Try seekable playback/ })).toBeInTheDocument();
+    expect(description.querySelector(".ant-flex")).not.toBeNull();
+  });
+
+  it("stacks the unreadable-event alert action under the message", () => {
+    renderDrawer({ event: undefined, error: "Event not found." });
+    const alert = document.querySelector(".ant-alert-error") as HTMLElement;
+    expect(alert).not.toBeNull();
+    expect(alert.querySelector(".ant-alert-action")).toBeNull();
+    expect(within(alert).getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 });

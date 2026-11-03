@@ -410,12 +410,35 @@ describe("LiveCameraCard", () => {
     expect(screen.getAllByText("Garden").length).toBeGreaterThan(0);
     expect(screen.getByText("Disabled in pool")).toBeInTheDocument();
     expect(screen.getByText("disabled", { selector: ".cam-chip" })).toBeInTheDocument();
+    expect(screen.queryByText(/active on|Recorded by/)).toBeNull();
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /Snapshot/ })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("Garden: Disabled in pool");
 
     fireEvent.click(screen.getByRole("button", { name: "Open Garden" }));
     expect(onExpand).toHaveBeenCalledWith("garden");
+  });
+
+  it("labels an owner-only camera as assigned without claiming it is recorded there", () => {
+    stubCardFetch();
+    const ownerOnly: LiveCamera = { name: "garage", owner: "nvr-b", running_here: false };
+    render(<LiveCameraCard camera={ownerOnly} onExpand={() => {}} onNotify={() => {}} />);
+
+    expect(screen.getByText("Assigned to nvr-b")).toBeInTheDocument();
+    expect(screen.getAllByText("assigned to nvr-b").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Recorded by nvr-b/)).toBeNull();
+    expect(screen.queryByText(/active on nvr-b/)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Garage: Assigned to nvr-b");
+  });
+
+  it("shows a pool owner as assigned rather than active when the overview is unavailable", () => {
+    stubCardFetch();
+    const poolOwner: LiveCamera = { name: "garden", owner: "lab", running_here: false };
+    render(<LiveCameraCard camera={poolOwner} onExpand={() => {}} onNotify={() => {}} />);
+
+    expect(screen.getByText("Assigned to lab")).toBeInTheDocument();
+    expect(screen.queryByText(/active on lab/)).toBeNull();
+    expect(screen.queryByText(/Recorded by lab/)).toBeNull();
   });
 
   it("shows an unassigned camera as not assigned to a node", () => {

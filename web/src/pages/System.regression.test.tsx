@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import System from "./System";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
-import { richAnswer, richStatus, stubViewportWidth, textResponse } from "../test/systemFixtures";
+import { richAnswer, richOverview, richStatus, stubViewportWidth, textResponse } from "../test/systemFixtures";
 import type { SystemStatus } from "../hooks/useSystemStatus";
 import type { Overview } from "../hooks/useSystemOverview";
 
@@ -127,6 +127,8 @@ describe("System page regression", () => {
     expect(screen.getByText("Buffer")).toBeInTheDocument();
     expect(screen.getByText("200.0 MB")).toBeInTheDocument();
     expect(screen.getByText("Uploads are failing")).toBeInTheDocument();
+    expect(screen.getAllByText("bucket is read only").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("failing")).toBeInTheDocument();
     expect(screen.getAllByText("s3 timeout").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("The archive reports an error").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("index lagging").length).toBeGreaterThanOrEqual(1);
@@ -173,7 +175,7 @@ describe("System page regression", () => {
     expect(screen.getByText("late frames")).toBeInTheDocument();
     expect(screen.getByText("camera reconnecting")).toBeInTheDocument();
     // Queue failures and queue.last_error are visible in the row.
-    expect(screen.getAllByText("2 failures").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("2 failures").length).toBeGreaterThanOrEqual(1);
     // cam0 expands through the URL-backed camera selection.
     fireEvent.click(screen.getByRole("button", { name: "Show details for cam0" }));
     expect(await screen.findByText("Memory buffer", { exact: true }, { timeout: 3000 })).toBeInTheDocument();
@@ -204,7 +206,7 @@ describe("System page regression", () => {
     expect(screen.getByText("Storage target")).toBeInTheDocument();
     expect(screen.getByText("Recordings and retention")).toBeInTheDocument();
     expect(screen.getAllByText("3.0 GB of 4.0 GB").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("bucket is read only")).toBeInTheDocument();
+    expect(screen.getAllByText("bucket is read only").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("By camera")).toBeInTheDocument();
     expect(screen.getByText("2026-12-21")).toBeInTheDocument();
     expect(screen.getByText("12.5 MB/h")).toBeInTheDocument();
@@ -259,6 +261,7 @@ describe("System page regression", () => {
     expect(screen.queryByRole("heading", { name: "Mesh" })).not.toBeInTheDocument();
     expect(screen.getByText("Not supported")).toBeInTheDocument();
     expect(screen.getAllByText("not measured on this platform").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("img", { name: "Camera FPS over time" })).toHaveTextContent("No cameras in the pool");
     expect(screen.getAllByText("not reported").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("No data").length).toBeGreaterThanOrEqual(1);
     // One honest notice replaces raw 404s everywhere.
@@ -312,6 +315,7 @@ describe("System page regression", () => {
             cpu: -1,
             net_in: -1,
             net_out: -1,
+            cameras: { cam0: 250_000 },
           },
         },
       ],
@@ -326,7 +330,8 @@ describe("System page regression", () => {
     render(<System />);
     expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByText("Aerie traffic (camera + upload rates)")).toBeInTheDocument();
-    expect(screen.getByText("↓ 350 KB/s ↑ 150 KB/s")).toBeInTheDocument();
+    // Only this node's cam0 (250 KB/s) is counted; cam1 (100 KB/s) is remote.
+    expect(screen.getByText("↓ 250 KB/s ↑ 150 KB/s")).toBeInTheDocument();
     expect(screen.getByText("0.4% Aerie")).toBeInTheDocument();
     expect(screen.getByText(/Aerie's share · machine CPU not measured/)).toBeInTheDocument();
     const networkChart = screen.getByRole("img", { name: "Network over time" });
@@ -354,21 +359,112 @@ describe("System page regression", () => {
     expect(screen.getByRole("img", { name: "Camera FPS over time" }).tagName.toLowerCase()).toBe("svg");
     const cpu = screen.getByRole("img", { name: "CPU over time" });
     expect(cpu.tagName.toLowerCase()).toBe("div");
-    expect(cpu).toHaveTextContent("Not measured yet");
-    expect(screen.getByRole("img", { name: "Network over time" })).toHaveTextContent("Not measured yet");
-    expect(screen.getAllByText("not measured on this platform").length).toBeGreaterThanOrEqual(2);
+    expect(cpu).toHaveTextContent("Overview unavailable");
+    expect(screen.getByRole("img", { name: "Network over time" })).toHaveTextContent("Overview unavailable");
+    expect(screen.queryAllByText("not measured on this platform")).toHaveLength(0);
+    expect(screen.getAllByText("overview unavailable").length).toBeGreaterThanOrEqual(3);
   });
 
-  it("marks the shared header solid while mounted so scrolled content does not show through it", async () => {
+  it("reports overview unavailability instead of platform limits when the overview fails after a healthy load", async () => {
+    let broken = false;
+    stubFetch((url) => {
+      if (url === "/api/aerie/overview" && broken) {
+        return jsonResponse({ message: "overview broken later" }, 500, "Internal Server Error");
+      }
+      return richAnswer(url);
+    });
+    render(<System />);
+    expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
+    await screen.findByText("v0.16.3-aerie", { exact: true }, { timeout: 3000 });
+    expect(screen.getByText("12% machine")).toBeInTheDocument();
+    expect(screen.getByText("↓ 250 KB/s ↑ 120 KB/s")).toBeInTheDocument();
+
+    broken = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+    expect(await screen.findByText("The node overview cannot be read", { exact: true }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("overview broken later")).toBeInTheDocument();
+    expect(screen.getAllByText("overview unavailable").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryAllByText("not measured on this platform")).toHaveLength(0);
+    expect(screen.queryByText("12% machine")).not.toBeInTheDocument();
+    expect(screen.queryByText("↓ 250 KB/s ↑ 120 KB/s")).not.toBeInTheDocument();
+  });
+
+  it("explains a missing local camera runtime instead of waiting for samples forever", async () => {
+    const status: SystemStatus = {
+      ...richStatus,
+      mesh: undefined,
+      cameras: [{ name: "cam1", url: "rtsp://192.0.2.11/cam1", owner: "edge", running_here: false }],
+    };
+    stubFetch((url) =>
+      richAnswer(url, {
+        "/api/aerie/stats": () => jsonResponse(status),
+      }),
+    );
+    render(<System />);
+    expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: "Camera FPS over time" });
+    expect(chart.tagName.toLowerCase()).toBe("div");
+    expect(chart).toHaveTextContent("No cameras streaming here");
+    expect(chart).not.toHaveTextContent("Waiting for samples");
+  });
+
+  it("does not warn that uploads are failing for a historical failure once storage is healthy", async () => {
+    const overview: Overview = {
+      ...richOverview,
+      storage: { ...richOverview.storage, error: undefined },
+      uploads: {
+        ...richOverview.uploads,
+        log: [
+          {
+            time: "2026-12-22T08:20:30Z",
+            camera: "cam0",
+            key: "cam0/2026/12/22/ok_m64.ts",
+            size: 1_200_000,
+            sent: 1_200_000,
+            attempt: 1,
+            ok: true,
+            duration: 0.014,
+          },
+        ],
+      },
+    };
+    const status: SystemStatus = {
+      ...richStatus,
+      upload: { ...richStatus.upload, failures: 2, last_error: "s3 timeout" },
+    };
+    stubFetch((url) =>
+      richAnswer(url, {
+        "/api/aerie/stats": () => jsonResponse(status),
+        "/api/aerie/overview": () => jsonResponse(overview),
+      }),
+    );
+    render(<System />);
+    expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
+    await screen.findByText("v0.16.3-aerie", { exact: true }, { timeout: 3000 });
+    expect(screen.queryByText("Uploads are failing")).not.toBeInTheDocument();
+    expect(screen.queryByText("failing")).not.toBeInTheDocument();
+    // The cumulative failure count stays visible as history.
+    const failureCounts = screen.getAllByText("Failures").map((label) => label.nextElementSibling?.textContent);
+    expect(failureCounts).toContain("2");
+    expect(screen.getAllByText("s3 timeout").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("marks the shared header solid and moves pane padding to the page while mounted", async () => {
     const header = document.createElement("div");
     header.className = "header";
+    const pane = document.createElement("div");
+    pane.className = "content app-content";
     document.body.appendChild(header);
+    document.body.appendChild(pane);
     stubFetch((url) => richAnswer(url));
     const { unmount } = render(<System />);
     await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
     expect(header.classList.contains("sys-header-solid")).toBe(true);
+    expect(pane.classList.contains("sys-pane")).toBe(true);
     unmount();
     expect(header.classList.contains("sys-header-solid")).toBe(false);
+    expect(pane.classList.contains("sys-pane")).toBe(false);
     header.remove();
+    pane.remove();
   });
 });

@@ -168,6 +168,6 @@ export function useSystemOverview(every: number) {
       setPending((n) => n - 1);
     }
   }, []);
-  const { data, error, loading, reload } = usePolling(load, every);
+  const { data, error, loading, reload } = usePolling(load, every, { serial: true });
   return { overview: data, error, loading, refreshing: pending > 0, reload };
 }

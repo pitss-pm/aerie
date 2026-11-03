@@ -59,17 +59,25 @@ describe("useEventList", () => {
     rerender({ filters: { ...emptyFilters(), cameras: ["garage"], labels: ["car"], after: 10, sort: { field: "score", order: "desc" } } });
     expect(result.current.data).toBeUndefined();
     expect(result.current.loading).toBe(true);
-    expect(pending[1].url).toBe(
-      "/api/events?cameras=garage&labels=car&after=10&sort=score:desc&limit=20",
-    );
-
+    // A non-default sort first asks for the newest events of the same filters.
+    expect(pending[1].url).toBe("/api/events?cameras=garage&labels=car&after=10&limit=100");
     await act(async () => {
       pending[1].resolve(jsonResponse([car], 200, "OK", { "X-Total-Count": "1" }));
       await Promise.resolve();
     });
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[2].url).toBe(
+      "/api/events?cameras=garage&labels=car&after=10&sort=score:desc&limit=20",
+    );
+
+    await act(async () => {
+      pending[2].resolve(jsonResponse([car], 200, "OK", { "X-Total-Count": "1" }));
+      await Promise.resolve();
+    });
     await waitFor(() => expect(result.current.data).toEqual([car]));
     expect(result.current.total).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.newest).toEqual([car]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(result.current.loading).toBe(false);
   });
 

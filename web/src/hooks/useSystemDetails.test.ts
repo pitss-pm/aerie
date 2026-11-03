@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { useSystemDetails } from "./useSystemDetails";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { loadDetails, useSystemDetails } from "./useSystemDetails";
+import type { DetailsPatch } from "./useSystemDetails";
 import { jsonResponse, stubFetch } from "../test/helpers";
 import { richHistory, richStats, richStatus, richStorageByCamera, textResponse } from "../test/systemFixtures";
 
@@ -158,6 +159,80 @@ describe("useSystemDetails", () => {
     expect(result.current.details.history).toEqual([]);
     expect(result.current.details.recordingDays).toEqual([]);
     expect(result.current.loading).toBe(true);
+  });
+
+  it("publishes answered endpoints while one hangs, then aborts it at the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const patches: DetailsPatch[] = [];
+      let logSignal: AbortSignal | undefined;
+      stubFetch((url, init) => {
+        if (url === "/api/logs/aerie") {
+          logSignal = init?.signal ?? undefined;
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        if (url.startsWith("/api/recordings/summary")) return jsonResponse({ "2026-12-21": true });
+        return richAnswerForDetails(url);
+      });
+      const pending = loadDetails({ timeoutMs: 6000, onUpdate: (patch) => patches.push(patch) });
+      await vi.advanceTimersByTimeAsync(1);
+      const soFar = () => Object.assign({}, ...patches) as DetailsPatch;
+      // Everything except the hung log endpoint has already published.
+      expect(soFar().version).toBe("0.16.3-aerie");
+      expect(soFar().stats?.service?.uptime).toBe(3725);
+      expect(soFar().history).toHaveLength(2);
+      expect(soFar().recordingDays).toEqual(["2026-12-21"]);
+      expect(soFar().storageByCamera?.cam0.bandwidth).toBe(123.4);
+      expect(soFar().logs).toBeUndefined();
+      expect(soFar().logsError).toBeUndefined();
+      expect(logSignal?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(5998);
+      expect(soFar().logsError).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      const final = await pending;
+      expect(final.logs).toBeUndefined();
+      expect(final.logsError).toMatch(/timed out after 6s/i);
+      expect(final.version).toBe("0.16.3-aerie");
+      expect(final.history).toHaveLength(2);
+      expect(logSignal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows partial details while an optional endpoint hangs and returns to idle after its timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch((url) => {
+        if (url === "/api/logs/aerie") return new Promise<Response>(() => {});
+        if (url.startsWith("/api/recordings/summary")) return jsonResponse({ "2026-12-21": true });
+        return richAnswerForDetails(url);
+      });
+      const { result } = renderHook(() => useSystemDetails(0, 6000));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(result.current.details.version).toBe("0.16.3-aerie");
+      expect(result.current.details.history).toHaveLength(2);
+      expect(result.current.details.storageByCamera?.cam0.bandwidth).toBe(123.4);
+      expect(result.current.details.logs).toBeUndefined();
+      expect(result.current.loading).toBe(true);
+      expect(result.current.refreshing).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6000);
+      });
+      expect(result.current.details.version).toBe("0.16.3-aerie");
+      expect(result.current.details.history).toHaveLength(2);
+      expect(result.current.details.logsError).toMatch(/timed out after 6s/i);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.refreshing).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
