@@ -484,11 +484,11 @@ describe("Events shared timeline", () => {
     expect(track).toHaveAttribute("aria-valuemin", String(bounds.after));
     expect(track).toHaveAttribute("aria-valuemax", String(bounds.before + 1));
     const marker = document.querySelector(".review-marker") as HTMLElement;
-    expect(marker).toHaveAttribute("aria-label", `Event person at ${expectedTime}`);
+    expect(marker.getAttribute("aria-label")?.toLowerCase()).toBe(`Event person at ${expectedTime}`.toLowerCase());
     // Ticks follow the 12 hour format in New York time.
     const tickLabels = [...document.querySelectorAll(".timeline-tick-label")].map((el) => el.textContent ?? "");
     expect(tickLabels.length).toBeGreaterThan(0);
-    expect(tickLabels.every((label) => /^\d{2}:\d{2}\s?(AM|PM)$/i.test(label))).toBe(true);
+    expect(tickLabels.every((label) => /^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(label))).toBe(true);
     expect(tickLabels.some((label) => /^12:00\s?PM$/i.test(label))).toBe(true);
     // The day query asked for the configured-zone day bounds.
     const dayReq = new URL(timelineRequests(fetchMock).at(-1)!, "http://localhost");

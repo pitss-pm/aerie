@@ -4,7 +4,16 @@
 // timeline draws by can be tested on its own.
 
 import dayjs from "dayjs";
-import { labelColor } from "./review";
+import {
+  browserTimezone,
+  formatDayKey,
+  formatTime,
+  hourTicks,
+  labelColor,
+  zonedParts,
+  zonedUnix,
+  type TimeConfig,
+} from "./review";
 
 // Timeline events are structural: the full API event works, and so does the
 // shorter shape older timeline tests pass.
@@ -110,13 +119,16 @@ export function normalizeRange(
   return { start, end };
 }
 
-// binRange is the motion bin (5 minutes by default) containing a time, aligned
-// to the start of the day.
+// binRange is the motion bin (5 minutes by default) containing a time. The
+// motion API groups bins on epoch boundaries (start / scale * scale), so the
+// range uses the same grid and is clipped to [from, before].
 export function binRange(time: number, from: number, before: number, scale = MOTION_BIN_SECONDS): TimeRange {
   const limit = Math.max(from, before - 1);
   const t = clamp(time, from, limit);
-  const start = from + Math.floor((t - from) / scale) * scale;
-  return { start, end: Math.min(before, start + scale) };
+  const epochStart = Math.floor(t / scale) * scale;
+  const start = Math.max(from, epochStart);
+  const end = Math.max(start, Math.min(before, epochStart + scale));
+  return { start, end };
 }
 
 export function eventIsOngoing(event: TimelineEvent): boolean {
@@ -288,7 +300,9 @@ export function recordingsOverlap(recordings: RecordingLike[], from: number, to:
   return recordings.some((r) => recordingStop(r) > from && r.start_time < to);
 }
 
-// Motion bins aligned to the day, so zooming never slides the bars sideways.
+// Motion bins on the same epoch grid the API uses, so a rolling window that
+// starts mid-bin still draws each bin over its true time span. The grid is
+// clipped to [dayFrom, dayBefore] when drawn.
 export type MotionSlot = {
   index: number;
   at: number;
@@ -303,16 +317,26 @@ export function dayMotionSlots(
   dayBefore: number,
   scale = MOTION_BIN_SECONDS,
 ): MotionSlot[] {
-  const count = Math.max(1, Math.ceil((dayBefore - dayFrom) / scale));
-  const slots: MotionSlot[] = Array.from({ length: count }, (_, index) => ({
-    index,
-    at: dayFrom + index * scale,
-    end: Math.min(dayBefore, dayFrom + (index + 1) * scale),
-    motion: 0,
-    cameras: [],
-  }));
+  const origin = Math.floor(dayFrom / scale) * scale;
+  const count = Math.max(1, Math.ceil((dayBefore - origin) / scale));
+  const slots: MotionSlot[] = Array.from({ length: count }, (_, index) => {
+    const at = origin + index * scale;
+    return {
+      index,
+      at,
+      end: Math.min(dayBefore, at + scale),
+      motion: 0,
+      cameras: [],
+    };
+  });
   for (const bin of motion) {
-    const index = Math.max(0, Math.floor((bin.start_time - dayFrom) / scale));
+    let index = Math.floor((bin.start_time - origin) / scale);
+    if (index < 0) {
+      // A bin that only overlaps the window start belongs to the first slot;
+      // bins entirely before the window are dropped.
+      if (bin.start_time + scale <= dayFrom) continue;
+      index = 0;
+    }
     if (index >= count) continue;
     const slot = slots[index];
     slot.motion = Math.max(slot.motion, bin.motion);
@@ -444,7 +468,9 @@ export function canPanLater(view: ViewWindow, dayBefore: number): boolean {
 
 // Ticks adapt to how wide the visible window is: hours across the day, half
 // hour marks at six hours, and five minute marks with quarter hour labels in
-// the last hour.
+// the last hour. Marks sit on real wall-clock boundaries in the configured
+// timezone, so a rolling window that starts at an arbitrary second still
+// labels the real time under every mark.
 
 export type TimelineTick = {
   time: number;
@@ -459,150 +485,138 @@ export type TickOptions = {
   // How many hours between labels across a full day (2 on wide screens, 6 on
   // phones).
   density?: number;
-  // Optional configured clock and time zone. Without it labels follow the
-  // browser's local 24 hour clock, as Review and Playback expect.
-  clock?: TimelineClock;
+  // Clock and timezone for labels; defaults to 24-hour browser time.
+  timeConfig?: TimeConfig;
 };
+
+function defaultTimeConfig(): TimeConfig {
+  return { timezone: browserTimezone(), hour12: false };
+}
+
+function isLocalMidnight(time: number, timezone: string): boolean {
+  const p = zonedParts(time, timezone);
+  return p.hour === 0 && p.minute === 0 && p.second === 0;
+}
+
+// clockEndLabel formats the end of a window: true local midnight reads as
+// 24:00 on a 24-hour clock (12:00 AM on a 12-hour clock), every other instant
+// shows its real wall clock time.
+export function clockEndLabel(time: number, config?: TimeConfig): string {
+  const cfg = config ?? defaultTimeConfig();
+  if (isLocalMidnight(time, cfg.timezone) && !cfg.hour12) return "24:00";
+  return formatTime(time, cfg, false);
+}
+
+function tickLabel(time: number, before: number, config: TimeConfig): string {
+  if (Math.abs(time - before) < 0.5) return clockEndLabel(time, config);
+  return formatTime(time, config, false);
+}
+
+function hourBoundaries(from: number, before: number, config: TimeConfig): number[] {
+  // hourTicks includes the closing boundary too; ask just past it so a day
+  // ending at local midnight gets its 24:00 mark.
+  return hourTicks(from, before + 0.5, config).map((tick) => tick.time);
+}
 
 export function timelineTicks(from: number, before: number, options: TickOptions): TimelineTick[] {
   const span = before - from;
   if (span <= 0) return [];
-  const { dayFrom, dayBefore, clock } = options;
+  const config = options.timeConfig ?? defaultTimeConfig();
   const density = Math.max(1, Math.round(options.density ?? 6));
-  let step: number;
-  let labelEvery: number;
-  let minuteLabels = false;
-  if (span <= 3_600 + 0.5) {
-    step = 300;
-    labelEvery = 900;
-    minuteLabels = true;
-  } else if (span <= 6 * 3_600 + 0.5) {
-    step = 1_800;
-    labelEvery = 3_600;
-  } else {
-    step = 3_600;
-    labelEvery = 3_600 * density;
-  }
   const eps = 0.5;
-  const first = Math.max(0, Math.ceil((from - dayFrom - eps) / step));
-  const last = Math.floor((before - dayFrom + eps) / step);
   const out: TimelineTick[] = [];
-  for (let k = first; k <= last; k++) {
-    const time = dayFrom + k * step;
-    if (time < from - eps || time > before + eps) continue;
-    const offset = time - dayFrom;
-    const dayEnd = Math.abs(time - dayBefore) < eps;
-    const major =
-      dayEnd ||
-      Math.abs(offset % labelEvery) < eps ||
-      Math.abs((offset % labelEvery) - labelEvery) < eps;
-    let label = "";
-    if (major) {
-      if (clock) {
-        label = shortTimeLabel(time, clock);
-      } else if (dayEnd) {
-        label = "24:00";
-      } else {
-        label = dayjs.unix(time).format(minuteLabels ? "HH:mm" : "HH:00");
-        if (minuteLabels && dayEnd) label = "24:00";
+
+  if (span <= 3_600 + eps) {
+    // Five minute marks on local wall-clock boundaries, quarter hour labels.
+    const p = zonedParts(from, config.timezone);
+    let cursor = zonedUnix(p.year, p.month, p.day, p.hour, Math.floor(p.minute / 5) * 5, 0, config.timezone);
+    let guard = 0;
+    while (cursor < from - eps && guard++ < 4) cursor += 300;
+    guard = 0;
+    while (cursor <= before + eps && guard++ < 32) {
+      if (cursor >= from - eps) {
+        const local = zonedParts(cursor, config.timezone);
+        const major = local.minute % 15 === 0;
+        out.push({
+          time: cursor,
+          label: major ? tickLabel(cursor, before, config) : "",
+          major,
+          frac: fractionOf(cursor, from, before),
+        });
+      }
+      cursor += 300;
+    }
+    return out;
+  }
+
+  if (span <= 6 * 3_600 + eps) {
+    const hours = hourBoundaries(from, before, config);
+    for (const hour of hours) {
+      if (hour < from - eps || hour > before + eps) continue;
+      out.push({
+        time: hour,
+        label: tickLabel(hour, before, config),
+        major: true,
+        frac: fractionOf(hour, from, before),
+      });
+      const half = hour + 1_800;
+      if (half > hour + eps && half <= before + eps) {
+        out.push({
+          time: half,
+          label: "",
+          major: false,
+          frac: fractionOf(half, from, before),
+        });
       }
     }
-    out.push({ time, label, major, frac: fractionOf(time, from, before) });
+    return out;
+  }
+
+  const hours = hourBoundaries(from, before, config);
+  hours.forEach((hour, index) => {
+    if (hour < from - eps || hour > before + eps) return;
+    const closing = Math.abs(hour - before) < eps && isLocalMidnight(hour, config.timezone);
+    const major = closing || index % density === 0;
+    out.push({
+      time: hour,
+      label: major ? tickLabel(hour, before, config) : "",
+      major,
+      frac: fractionOf(hour, from, before),
+    });
+  });
+  const last = out.length > 0 ? out[out.length - 1].time : undefined;
+  // A rolling window ends at an arbitrary second: mark its real end time so
+  // the axis neither stops at the last full hour nor claims 24:00.
+  if (last === undefined || before - last > eps) {
+    out.push({
+      time: before,
+      label: tickLabel(before, before, config),
+      major: true,
+      frac: 1,
+    });
   }
   return out;
 }
 
 // Time and range labels shared by the timeline header, tooltips and pills.
-// Review and Playback keep the browser's local 24 hour clock by default;
-// Events passes a clock built from /api/config so every label follows the
-// configured time zone and 12/24 hour format.
+// They follow the configured clock and timezone, defaulting to 24-hour
+// browser time when a caller passes no config.
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
-export type TimelineClock = {
-  timezone?: string;
-  hour12?: boolean;
-  // Full clock label with seconds (for cursor pills, status and tooltips).
-  formatTime?: (time: number) => string;
-  // Short clock label without seconds (for ticks, ranges and error hints).
-  formatShort?: (time: number) => string;
-};
-
-const clockFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function clockParts(time: number, clock: TimelineClock): Record<string, string> {
-  const key = `${clock.hour12 === false ? "24" : "12"}|${clock.timezone ?? ""}`;
-  let formatter = clockFormatters.get(key);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone: clock.timezone,
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: clock.hour12 === false ? "h23" : "h12",
-    });
-    clockFormatters.set(key, formatter);
-  }
-  const out: Record<string, string> = {};
-  for (const part of formatter.formatToParts(new Date(time * 1000))) {
-    if (part.type !== "literal") out[part.type] = part.value;
-  }
-  return out;
+export function timeLabel(time: number, config?: TimeConfig): string {
+  return formatTime(time, config ?? defaultTimeConfig(), true);
 }
 
-function localClockText(time: number, seconds: boolean): string {
-  const d = new Date(time * 1000);
-  const base = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-  return seconds ? `${base}:${pad2(d.getSeconds())}` : base;
+export function shortTimeLabel(time: number, config?: TimeConfig): string {
+  return formatTime(time, config ?? defaultTimeConfig(), false);
 }
 
-function clockText(time: number, clock: TimelineClock | undefined, seconds: boolean): string {
-  if (!clock) return localClockText(time, seconds);
-  if (seconds && clock.formatTime) return clock.formatTime(time);
-  if (!seconds) {
-    if (clock.formatShort) return clock.formatShort(time);
-    if (clock.formatTime && !clock.timezone && clock.hour12 === undefined) return clock.formatTime(time);
-  }
-  if (!clock.timezone && clock.hour12 === undefined) {
-    return clock.formatTime ? clock.formatTime(time) : localClockText(time, seconds);
-  }
-  try {
-    const p = clockParts(time, clock);
-    const period = clock.hour12 !== false && p.dayPeriod ? ` ${p.dayPeriod}` : "";
-    return seconds ? `${p.hour}:${p.minute}:${p.second}${period}` : `${p.hour}:${p.minute}${period}`;
-  } catch {
-    return localClockText(time, seconds);
-  }
-}
-
-export function timeLabel(time: number, clock?: TimelineClock): string {
-  return clockText(time, clock, true);
-}
-
-export function shortTimeLabel(time: number, clock?: TimelineClock): string {
-  return clockText(time, clock, false);
-}
-
-function dayNumberInZone(time: number, timezone: string): number {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date(time * 1000));
-    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-    return Math.floor(Date.UTC(get("year"), get("month") - 1, get("day")) / 86_400_000);
-  } catch {
-    return dayjs.unix(time).startOf("day").valueOf() / 86_400_000;
-  }
-}
-
-export function rangeLabelText(from: number, to: number, clock?: TimelineClock): string {
-  const days = clock?.timezone
-    ? Math.max(0, dayNumberInZone(to, clock.timezone) - dayNumberInZone(from, clock.timezone))
-    : Math.max(0, dayjs.unix(to).startOf("day").diff(dayjs.unix(from).startOf("day"), "day"));
-  return `${timeLabel(from, clock)} – ${timeLabel(to, clock)}${days > 0 ? ` (+${days}d)` : ""}`;
+export function rangeLabelText(from: number, to: number, config?: TimeConfig): string {
+  const cfg = config ?? defaultTimeConfig();
+  const a = formatTime(from, cfg, true);
+  const b = formatTime(to, cfg, true);
+  const dayMs = (t: number) => Date.parse(formatDayKey(t, cfg.timezone) + "T00:00:00Z");
+  const days = Math.round((dayMs(to) - dayMs(from)) / 86_400_000);
+  return `${a} – ${b}${days > 0 ? ` (+${days}d)` : ""}`;
 }
 
 export function durationLabel(seconds: number): string {

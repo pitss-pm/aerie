@@ -22,9 +22,9 @@ import { Timeline } from "../components/timeline";
 import {
   binRange,
   type TimeRange,
-  type TimelineClock,
   type TimelineEvent,
 } from "../lib/timeline";
+import { resolveTimeConfig, type TimeConfig } from "../lib/review";
 import {
   MAX_COLUMNS,
   MIN_COLUMNS,
@@ -57,7 +57,6 @@ import {
   dayTitle,
   playbackLink,
   timeOf,
-  timeZoneFor,
   uiFromConfig,
   type UiConfig,
 } from "./events/format";
@@ -211,15 +210,10 @@ export default function Events() {
     !!timelineDayOverride || !!selectedCalendarDay(filters, ui) || list.data !== undefined || !!list.error;
   const timeline = useTimelineEvents(filters, timelineDay, ui, live, timelineDayReady);
   const { reload: reloadTimeline } = timeline;
-  const timelineClock = useMemo<TimelineClock | undefined>(() => {
-    if (!ui.time_format && !ui.timezone) return undefined;
-    return {
-      timezone: timeZoneFor(ui),
-      hour12: ui.time_format === "12hour" ? true : ui.time_format === "24hour" ? false : undefined,
-      formatTime: (t: number) => timeOf(t, ui),
-      formatShort: (t: number) => timeOf(t, { ...ui, time_style: "short" }),
-    };
-  }, [ui]);
+  const timelineTimeConfig = useMemo<TimeConfig | undefined>(
+    () => (ui.time_format || ui.timezone ? resolveTimeConfig(ui) : undefined),
+    [ui],
+  );
   const { options, loadExtras } = useEventOptions(list.data, {
     eager: hasActiveFilters(filters) || !!selectedId,
   });
@@ -839,7 +833,7 @@ export default function Events() {
           selection={windowSelection}
           variant="events"
           compact
-          clock={timelineClock}
+          timeConfig={timelineTimeConfig}
           ariaLabel="Events timeline"
           legendLabelMode="visual"
           activeEventId={selectedId}

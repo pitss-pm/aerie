@@ -8,6 +8,7 @@ import {
   canPanEarlier,
   canPanLater,
   clampViewCenter,
+  clockEndLabel,
   dayBounds,
   dayMotionSlots,
   durationLabel,
@@ -340,6 +341,133 @@ describe("timeline ticks and labels", () => {
     expect(durationLabel(125)).toBe("2m 5s");
     expect(durationLabel(3720)).toBe("1h 2m");
     expect(durationLabel(-10)).toBe("0s");
+  });
+
+  it("puts Last 24 Hours ticks on real local hours and labels the actual window end", () => {
+    const utc24 = { timezone: "UTC", hour12: false };
+    const from = Date.UTC(2026, 11, 21, 15, 30, 31) / 1000;
+    const before = from + 86400;
+    const ticks = timelineTicks(from, before, { dayFrom: from, dayBefore: before, density: 2, timeConfig: utc24 });
+    const labelled = ticks.filter((t) => t.major && t.label);
+    expect(labelled.map((t) => t.label)).toEqual([
+      "16:00",
+      "18:00",
+      "20:00",
+      "22:00",
+      "00:00",
+      "02:00",
+      "04:00",
+      "06:00",
+      "08:00",
+      "10:00",
+      "12:00",
+      "14:00",
+      "15:30",
+    ]);
+    expect(labelled.some((t) => t.label === "24:00")).toBe(false);
+    for (const tick of labelled.slice(0, -1)) {
+      expect(tick.time % 3600).toBe(0);
+      expect(new Date(tick.time * 1000).toISOString().slice(11, 16)).toBe(tick.label);
+      expect(tick.time).toBeGreaterThanOrEqual(from);
+      expect(tick.time).toBeLessThan(before);
+    }
+    const end = labelled[labelled.length - 1];
+    expect(end.time).toBe(before);
+    expect(end.frac).toBe(1);
+    // No mark sits at the arithmetic :30:31 offset of the rolling start.
+    expect(ticks.some((t) => t.time === from + 3600)).toBe(false);
+  });
+
+  it("labels day ticks in the configured timezone and 12/24 hour clock", () => {
+    const utc24 = { timezone: "UTC", hour12: false };
+    const utc12 = { timezone: "UTC", hour12: true };
+    const from = Date.UTC(2026, 11, 22, 0, 0, 0) / 1000;
+    const before = from + 86400;
+    const day = timelineTicks(from, before, { dayFrom: from, dayBefore: before, density: 2, timeConfig: utc24 });
+    expect(day.filter((t) => t.major && t.label).map((t) => t.label)).toEqual([
+      "00:00",
+      "02:00",
+      "04:00",
+      "06:00",
+      "08:00",
+      "10:00",
+      "12:00",
+      "14:00",
+      "16:00",
+      "18:00",
+      "20:00",
+      "22:00",
+      "24:00",
+    ]);
+    for (const tick of day) expect(tick.time % 3600).toBe(0);
+    const twelve = timelineTicks(from, before, { dayFrom: from, dayBefore: before, density: 6, timeConfig: utc12 });
+    const labels12 = twelve.filter((t) => t.major && t.label).map((t) => t.label);
+    expect(labels12).toEqual(["12:00 AM", "6:00 AM", "12:00 PM", "6:00 PM", "12:00 AM"]);
+    expect(labels12).not.toContain("24:00");
+
+    // An arbitrary 1 hour window starts at the local five minute marks.
+    const hourFrom = Date.UTC(2026, 11, 22, 15, 30, 31) / 1000;
+    const hour = timelineTicks(hourFrom, hourFrom + 3600, {
+      dayFrom: hourFrom,
+      dayBefore: hourFrom + 3600,
+      density: 2,
+      timeConfig: utc24,
+    });
+    expect(hour.filter((t) => t.major && t.label).map((t) => t.label)).toEqual(["15:45", "16:00", "16:15", "16:30"]);
+    for (const tick of hour) {
+      const d = new Date(tick.time * 1000);
+      expect(d.getUTCSeconds()).toBe(0);
+      expect(d.getUTCMinutes() % 5).toBe(0);
+    }
+  });
+
+  it("formats timeline labels with the configured clock and timezone", () => {
+    const utc24 = { timezone: "UTC", hour12: false };
+    const utc12 = { timezone: "UTC", hour12: true };
+    const t = Date.UTC(2026, 11, 22, 15, 30, 7) / 1000;
+    expect(timeLabel(t, utc24)).toBe("15:30:07");
+    expect(shortTimeLabel(t, utc24)).toBe("15:30");
+    expect(timeLabel(t, utc12)).toBe("3:30:07 PM");
+    expect(shortTimeLabel(t, utc12)).toBe("3:30 PM");
+    expect(rangeLabelText(Date.UTC(2026, 11, 22, 23, 50) / 1000, Date.UTC(2026, 11, 23, 0, 20) / 1000, utc24)).toBe(
+      "23:50:00 – 00:20:00 (+1d)",
+    );
+    expect(rangeLabelText(Date.UTC(2026, 11, 22, 13, 0) / 1000, Date.UTC(2026, 11, 22, 14, 0) / 1000, utc12)).toBe(
+      "1:00:00 PM – 2:00:00 PM",
+    );
+    expect(clockEndLabel(Date.UTC(2026, 11, 23) / 1000, utc24)).toBe("24:00");
+    expect(clockEndLabel(Date.UTC(2026, 11, 22, 15, 30) / 1000, utc24)).toBe("15:30");
+    expect(clockEndLabel(Date.UTC(2026, 11, 23) / 1000, utc12)).toBe("12:00 AM");
+  });
+
+  it("draws rolling-window motion bins at their true epoch-aligned span", () => {
+    const from = Date.UTC(2026, 11, 21, 15, 30, 31) / 1000;
+    const before = from + 86400;
+    const binStart = Date.UTC(2026, 11, 22, 15, 25, 0) / 1000;
+    const nextBin = binStart + 300;
+    const slots = dayMotionSlots(
+      [
+        { start_time: binStart, motion: 80, camera: "cam0" },
+        { start_time: nextBin, motion: 90, camera: "cam1" },
+      ],
+      from,
+      before,
+    );
+    // 289 grid cells cover the 24 h window from the epoch-aligned origin.
+    expect(slots).toHaveLength(289);
+    const slot = motionSlotAtTime(slots, binStart + 120);
+    expect(slot).toMatchObject({ at: binStart, end: nextBin, motion: 80, cameras: ["cam0"] });
+    const last = slots[slots.length - 1];
+    expect(last).toMatchObject({ at: nextBin, end: before, motion: 90, cameras: ["cam1"] });
+    const visible = visibleMotionSlots(slots, from, before);
+    const drawn = visible.find((s) => s.at === binStart)!;
+    expect(drawn.start).toBe(binStart);
+    expect(drawn.startFrac).toBeCloseTo((binStart - from) / 86400, 8);
+    expect(drawn.endFrac).toBeCloseTo((nextBin - from) / 86400, 8);
+    // The first cell is clipped to the rolling start.
+    expect(visible[0].start).toBe(from);
+    expect(visible[0].at).toBeLessThan(from);
+    expect(binRange(binStart + 60, from, before)).toEqual({ start: binStart, end: nextBin });
   });
 });
 
