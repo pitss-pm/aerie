@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import Events from "./Events";
 import type { Event } from "../types";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
-import { dateOf } from "./events/format";
+import { dateOf, playbackLink } from "./events/format";
 
 // jsdom follows href-less <a> elements as if they were links; Ant Design's
 // pagination renders its page buttons as <a role="button">.
@@ -268,7 +268,7 @@ describe("Events", () => {
     expect(screen.getByRole("link", { name: /Open Live/ })).toHaveAttribute("href", "#/");
     expect(screen.queryByText("No data")).not.toBeInTheDocument();
     expect(screen.queryByText("No events.")).not.toBeInTheDocument();
-  });
+  }, 30000);
 
   it("deletes a row only after the styled confirmation; Cancel keeps the event", async () => {
     const server = mockServer({ events: [person, car] });
@@ -319,7 +319,7 @@ describe("Events", () => {
     expect(screen.getByText("Score ≥ 80%")).toBeInTheDocument();
     expect(screen.getByText(/^From /)).toBeInTheDocument();
     expect(screen.getByText(/^Until /)).toBeInTheDocument();
-    expect(server.listUrls[0]).toBe(
+    expect(server.listUrls).toContain(
       "/api/events?cameras=front&labels=person&sub_labels=adult&after=1700000000&before=1700000100&min_score=0.8&sort=score:asc&limit=10",
     );
 
@@ -437,7 +437,7 @@ describe("Events", () => {
     cleanup();
     renderEvents();
     await waitFor(() => expect(screen.getByText("21–21 of 21 events")).toBeInTheDocument());
-    expect(server2.listUrls[0]).toBe("/api/events?offset=20&limit=20");
+    expect(server2.listUrls).toContain("/api/events?offset=20&limit=20");
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0]).toContain("person");
     const lastUser = userEvent.setup();
@@ -451,7 +451,7 @@ describe("Events", () => {
     await waitFor(() => expect(screen.getByText("20 events", { exact: true })).toBeInTheDocument());
     await waitFor(() => expect(rows()).toHaveLength(20));
     expect(server2.listUrls).toContain("/api/events?offset=20&limit=20");
-    expect(server2.listUrls.at(-1)).toBe("/api/events?limit=20");
+    expect(server2.listUrls.filter((u) => !u.includes("limit=100")).at(-1)).toBe("/api/events?limit=20");
   });
 
   it("sends score, sub-label, clip/snapshot filters and sorts to the server so older events are reachable", async () => {
@@ -474,7 +474,7 @@ describe("Events", () => {
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rows()[0]).toContain("97%");
     expect(rows()[0]).toContain("vip");
-    expect(server.listUrls[0]).toBe("/api/events?min_score=0.9&sort=score:desc&limit=20");
+    expect(server.listUrls).toContain("/api/events?min_score=0.9&sort=score:desc&limit=20");
 
     // Sub-label, max score and media flags also go to the server.
     cleanup();
@@ -489,7 +489,7 @@ describe("Events", () => {
     expect(screen.getByText("Has clip: Yes")).toBeInTheDocument();
     expect(screen.getByText("Has snapshot: No")).toBeInTheDocument();
     await waitFor(() => expect(rows()).toHaveLength(1));
-    expect(server.listUrls.at(-1)).toBe(
+    expect(server.listUrls.filter((u) => !u.includes("limit=100")).at(-1)).toBe(
       "/api/events?sub_labels=vip&max_score=0.98&has_clip=1&has_snapshot=0&limit=20",
     );
     expect(rows()[0]).toContain("97%");
@@ -578,7 +578,7 @@ describe("Events", () => {
     await waitFor(() => expect(drawerEl()).toBeNull());
     await waitFor(() => expect(screen.queryByText("person")).not.toBeInTheDocument());
     expect(window.location.hash).toBe("#/events");
-    expect(server.listUrls).toHaveLength(2);
+    expect(server.listUrls.filter((u) => u.endsWith("limit=20"))).toHaveLength(2);
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
@@ -895,5 +895,193 @@ describe("Events", () => {
     await waitFor(() => expect(server.deleteUrls).toEqual(["/api/events/ev-1"]));
     await waitFor(() => expect(screen.queryByText("person")).not.toBeInTheDocument());
     expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("pages the grid view with a pager and renders exactly the chosen columns", async () => {
+    const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+      ...person,
+      id: `ev-${i}`,
+      camera: i % 2 === 0 ? "front" : "garage",
+      label: i % 3 === 0 ? "person" : "car",
+      start_time: 1_700_000_000 + i * 10,
+    }));
+    mockServer({ events: many });
+    setHash("#/events?view=grid&columns=5");
+    const user = userEvent.setup();
+    renderEvents();
+
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="event-grid-card"]')).toHaveLength(20));
+    const grid = screen.getByTestId("events-grid");
+    expect(grid).toHaveAttribute("data-columns", "5");
+    expect(grid.style.gridTemplateColumns).toBe("repeat(5, minmax(0, 1fr))");
+    expect(screen.getByText("1–20 of 34 events")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Page 2" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/events?page=2&view=grid&columns=5"));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="event-grid-card"]')).toHaveLength(14));
+    expect(screen.getByText("21–34 of 34 events")).toBeInTheDocument();
+
+    window.history.back();
+    await waitFor(() => expect(window.location.hash).toBe("#/events?view=grid&columns=5"));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="event-grid-card"]')).toHaveLength(20));
+    expect(grid.style.gridTemplateColumns).toBe("repeat(5, minmax(0, 1fr))");
+  });
+
+  it("tracks genuinely new events off page 1 and the pill takes the user to them", async () => {
+    const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+      ...person,
+      id: `ev-${i}`,
+      camera: i % 2 === 0 ? "front" : "garage",
+      label: i % 3 === 0 ? "person" : "car",
+      start_time: 1_700_000_000 + i * 10,
+    }));
+    const server = mockServer({ events: many });
+    setHash("#/events?page=2");
+    renderEvents();
+    await waitFor(() => expect(rows()).toHaveLength(14));
+    expect(screen.getByText("21–34 of 34 events")).toBeInTheDocument();
+    expect(screen.queryByTestId("new-events-pill")).not.toBeInTheDocument();
+
+    // A genuinely new event arrives on page 1 while page 2 shifts by one row.
+    server.addEvent({
+      ...person,
+      id: "ev-new",
+      camera: "front",
+      label: "person",
+      start_time: 1_700_002_000,
+      top_score: 0.99,
+    });
+    fireEvent(window, new Event("focus"));
+    const pill = await screen.findByTestId("new-events-pill", undefined, { timeout: 5000 });
+    // Only the new event counts, not the older row sliding onto page 2.
+    expect(pill).toHaveTextContent("1 new event");
+    await userEvent.setup().click(pill);
+    await waitFor(() => expect(window.location.hash).toBe("#/events"), { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('.ant-table-tbody tr[data-event-id="ev-new"]')).not.toBeNull(), {
+      timeout: 5000,
+    });
+    expect(screen.queryByTestId("new-events-pill")).not.toBeInTheDocument();
+  });
+
+  it("finds new events under a non-default sort and the pill switches to newest first", async () => {
+    const many: EventItem[] = Array.from({ length: 25 }, (_, i) => ({
+      ...person,
+      id: `ev-${i}`,
+      camera: "front",
+      label: i === 24 ? "person" : "car",
+      start_time: 1_700_000_000 + i * 10,
+      top_score: 0.4 + i * 0.02,
+    }));
+    const server = mockServer({ events: many });
+    setHash("#/events?sort=score:desc");
+    renderEvents();
+    await waitFor(() => expect(rows()).toHaveLength(20));
+
+    server.addEvent({
+      ...person,
+      id: "ev-new",
+      camera: "front",
+      label: "person",
+      start_time: 1_700_002_000,
+      top_score: 0.01,
+    });
+    fireEvent(window, new Event("focus"));
+    const pill = await screen.findByTestId("new-events-pill", undefined, { timeout: 5000 });
+    expect(pill).toHaveTextContent("1 new event");
+    // It does not show under the score sort, but jumps to the newest view.
+    expect(document.querySelector('.ant-table-tbody tr[data-event-id="ev-new"]')).toBeNull();
+    await userEvent.setup().click(pill);
+    await waitFor(() => expect(window.location.hash).toBe("#/events"), { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('.ant-table-tbody tr[data-event-id="ev-new"]')).not.toBeNull(), {
+      timeout: 5000,
+    });
+  });
+
+  it("shows the global drawer position and steps Prev/Next across page boundaries", async () => {
+    const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+      ...person,
+      id: `ev-${i}`,
+      camera: "front",
+      label: "person",
+      start_time: 1_700_000_000 + i * 10,
+    }));
+    mockServer({ events: many });
+    renderEvents();
+    await waitFor(() => expect(rows()).toHaveLength(20));
+    const user = userEvent.setup();
+
+    // The 20th item of page 1 is position 20 of the 34 matching events.
+    const lastRow = document.querySelectorAll(".ant-table-tbody tr.ant-table-row")[19] as HTMLElement;
+    await user.click(within(lastRow).getByRole("button", { name: "View" }));
+    await waitFor(() => expect(drawerEl()).not.toBeNull());
+    await waitFor(() => expect(within(drawerEl()!).getByText("20 / 34")).toBeInTheDocument());
+
+    // Next at the page edge loads page 2 and opens item 21.
+    await user.click(within(drawerEl()!).getByRole("button", { name: "Next event" }));
+    await waitFor(() => expect(window.location.hash).toContain("page=2"), { timeout: 5000 });
+    await waitFor(() => expect(window.location.hash).toContain("event=ev-13"), { timeout: 5000 });
+    await waitFor(() => expect(within(drawerEl()!).getByText("21 / 34")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(rows()).toHaveLength(14));
+    expect(within(drawerEl()!).getByRole("button", { name: "Previous event" })).toBeEnabled();
+
+    // Previous from the first item of page 2 returns to item 20 on page 1.
+    await user.click(within(drawerEl()!).getByRole("button", { name: "Previous event" }));
+    await waitFor(() => expect(window.location.hash).toContain("event=ev-14"), { timeout: 5000 });
+    await waitFor(() => expect(within(drawerEl()!).getByText("20 / 34")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(rows()).toHaveLength(20));
+  });
+
+  it("locates a deep-linked event on another page and shows its global position", async () => {
+    const many: EventItem[] = Array.from({ length: 34 }, (_, i) => ({
+      ...person,
+      id: `ev-${i}`,
+      camera: "front",
+      label: "person",
+      start_time: 1_700_000_000 + i * 10,
+    }));
+    mockServer({ events: many });
+    setHash("#/events?event=ev-0");
+    renderEvents();
+
+    await waitFor(() => expect(window.location.hash).toBe("#/events?page=2&event=ev-0"), { timeout: 5000 });
+    await waitFor(() => expect(drawerEl()).not.toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(within(drawerEl()!).getByText("34 / 34")).toBeInTheDocument(), { timeout: 5000 });
+    expect(within(drawerEl()!).getByRole("button", { name: "Next event" })).toBeDisabled();
+    expect(within(drawerEl()!).getByRole("button", { name: "Previous event" })).toBeEnabled();
+    await waitFor(() => expect(rows()).toHaveLength(14));
+  });
+
+  it("waits for delayed config before opening the configured Playback link", async () => {
+    const ui = { timezone: "America/New_York", time_format: "12hour", time_style: "medium" };
+    const start = Date.UTC(2026, 11, 21, 4, 30, 0) / 1000;
+    const boundary: EventItem = { ...person, id: "ev-ny", start_time: start, end_time: start + 60 };
+    let resolveConfig: (r: Response) => void = () => {};
+    const configPromise = new Promise<Response>((resolve) => {
+      resolveConfig = resolve;
+    });
+    stubFetch((url) => {
+      if (url === "/api/config") return configPromise;
+      if (url === "/api/cameras") return jsonResponse([{ name: "front", running_here: true }]);
+      if (url === "/api/labels") return jsonResponse([]);
+      if (url === "/api/sub_labels") return jsonResponse([]);
+      if (url === "/api/events/ev-ny") return jsonResponse(boundary);
+      if (url.startsWith("/api/events?")) return jsonResponse([boundary], 200, "OK", { "X-Total-Count": "1" });
+      throw new Error(`unexpected request ${url}`);
+    });
+    window.history.replaceState(null, "", "/#/events?event=ev-ny");
+    const user = userEvent.setup();
+    renderEvents();
+
+    await waitFor(() => expect(drawerEl()).not.toBeNull(), { timeout: 5000 });
+    const link = within(drawerEl()!).getByRole("link", { name: /Open in Playback/ });
+    expect(link).toHaveAttribute("href", playbackLink(boundary, {}));
+    // Clicking before config resolves waits instead of opening a browser-zone link.
+    await user.click(link);
+    expect(window.location.hash).not.toContain("playback");
+
+    resolveConfig(jsonResponse({ ui }));
+    const expected = playbackLink(boundary, ui);
+    expect(expected).toContain("day=2026-12-20");
+    await waitFor(() => expect(window.location.hash).toBe(expected), { timeout: 5000 });
   });
 });

@@ -15,6 +15,7 @@ import (
 	"aerie/internal/node"
 	"aerie/internal/nvr"
 	"aerie/internal/track"
+	"aerie/internal/upload"
 )
 
 // eventsAPI seeds a node with four events and returns its handler.
@@ -220,4 +221,54 @@ func TestEventsSummaryFiltersAndSubLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameIDs(t, "sub_labels", subs, "adult", "child", "puppy")
+}
+
+func TestRecordingsSummaryFiltersByGroup(t *testing.T) {
+	n, h, _ := eventsAPI(t)
+	day1 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	n.Archive().Add(upload.Object{Camera: "yard", Start: day1, End: day1.Add(time.Minute), Size: 100, Ref: "yard-1"})
+	n.Archive().Add(upload.Object{Camera: "door", Start: day2, End: day2.Add(time.Minute), Size: 100, Ref: "door-1"})
+
+	get := func(path string) map[string]bool {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		var days map[string]bool
+		if err := json.Unmarshal(w.Body.Bytes(), &days); err != nil {
+			t.Fatalf("%s: %v: %s", path, err, w.Body.String())
+		}
+		return days
+	}
+
+	// Without filters every camera counts.
+	all := get("/api/recordings/summary?timezone=UTC")
+	if !all["2026-12-20"] || !all["2026-12-19"] || len(all) != 2 {
+		t.Fatalf("all recording days = %v", all)
+	}
+	// A camera filter keeps only that camera.
+	onlyDoor := get("/api/recordings/summary?timezone=UTC&cameras=door")
+	if onlyDoor["2026-12-20"] || !onlyDoor["2026-12-19"] || len(onlyDoor) != 1 {
+		t.Fatalf("door recording days = %v", onlyDoor)
+	}
+	// A group expands to its cameras.
+	group := get("/api/recordings/summary?timezone=UTC&groups=outside")
+	if !group["2026-12-20"] || !group["2026-12-19"] {
+		t.Fatalf("group recording days = %v", group)
+	}
+	// Cameras and groups together intersect.
+	both := get("/api/recordings/summary?timezone=UTC&groups=outside&cameras=door")
+	if both["2026-12-20"] || !both["2026-12-19"] || len(both) != 1 {
+		t.Fatalf("group+camera recording days = %v", both)
+	}
+	// An unknown group matches no recordings, alone or with cameras.
+	if got := get("/api/recordings/summary?timezone=UTC&groups=nope"); len(got) != 0 {
+		t.Fatalf("unknown group recording days = %v", got)
+	}
+	if got := get("/api/recordings/summary?timezone=UTC&groups=nope&cameras=door"); len(got) != 0 {
+		t.Fatalf("unknown group+camera recording days = %v", got)
+	}
 }

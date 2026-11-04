@@ -55,6 +55,7 @@ import {
   countActiveFilters,
   dayBounds,
   filterEvents,
+  formatDayKey,
   formatDayTitle,
   groupEventsByHour,
   hourMinute,
@@ -84,6 +85,17 @@ function mergeSorted(prev: string[], add: string[]): string[] {
 
 function uniqueSorted(values: string[]): string[] {
   return [...new Set(values)].filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+
+function dayOfHash(hash: string): boolean {
+  const i = hash.indexOf("?");
+  return i !== -1 && new URLSearchParams(hash.slice(i + 1)).has("day");
+}
+
+function previousDayKey(dayKey: string): string {
+  const [y, m, d] = dayKey.split("-").map(Number);
+  const prev = new Date(Date.UTC(y, m - 1, d - 1));
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, "0")}-${String(prev.getUTCDate()).padStart(2, "0")}`;
 }
 
 function loadView(): "cards" | "list" {
@@ -145,13 +157,29 @@ export default function Review() {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const eventsRef = useRef<HTMLDivElement>(null);
 
-  const today = dayjs().format(DAY);
-
   // Node config: clock format, timezone, configured zones/labels and camera
   // groups. A failure keeps the browser fallbacks.
   const configApi = useReviewConfig();
   const configOptions = useMemo(() => parseReviewConfig(configApi.doc), [configApi.doc]);
   const timeConfig = configOptions.time;
+
+  // "Today" is the calendar day of now in the configured timezone, the same
+  // zone the day bounds use, not the browser's calendar date.
+  const today = formatDayKey(Math.floor(Date.now() / 1000), timeConfig.timezone);
+  const yesterday = previousDayKey(today);
+  const dayExplicitRef = useRef(typeof window !== "undefined" && dayOfHash(window.location.hash));
+  const dayChangedRef = useRef(false);
+  const configSettledRef = useRef(false);
+
+  // A bare range=day link had no day parameter; once the config settles,
+  // resolve that default in the configured timezone like the Today button.
+  useEffect(() => {
+    if (!configApi.ready || configSettledRef.current) return;
+    configSettledRef.current = true;
+    if (mode === "day" && !dayExplicitRef.current && !dayChangedRef.current) {
+      setDay(today);
+    }
+  }, [configApi.ready, mode, today]);
 
   const loadCameras = useCallback(() => api<Camera[]>("/api/cameras"), []);
   const cameraList = usePolling(loadCameras, 15000);
@@ -269,7 +297,9 @@ export default function Review() {
   useEffect(() => {
     const onHash = () => {
       if (typeof window === "undefined" || !window.location.hash.startsWith("#/review")) return;
-      const s = reviewStateFromHash(window.location.hash);
+      const s = reviewStateFromHash(window.location.hash, timeConfig.timezone);
+      dayExplicitRef.current = dayOfHash(window.location.hash);
+      dayChangedRef.current = false;
       setMode(s.mode);
       setDay(s.day);
       setCameras(s.cameras);
@@ -291,7 +321,7 @@ export default function Review() {
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [timeConfig.timezone]);
 
   const filters: ReviewFilters = useMemo(() => ({ cameras, labels, zones, query }), [cameras, labels, zones, query]);
   const filterCount = countActiveFilters(filters);
@@ -320,11 +350,13 @@ export default function Review() {
   };
 
   const changeDay = (next: string) => {
+    dayChangedRef.current = true;
     setMode("day");
     setDay(next);
     clearTransient();
   };
   const resetLast24h = () => {
+    dayChangedRef.current = false;
     setMode("last24h");
     setAnchor(Math.floor(Date.now() / 1000));
     clearTransient();
@@ -412,7 +444,9 @@ export default function Review() {
       setLinked((prev) => (prev === undefined ? prev : undefined));
       return;
     }
-    if (events.data === undefined) return;
+    // Wait only while the list request is still loading; once it has settled
+    // (even with an error) the event's own endpoint can be asked directly.
+    if (events.data === undefined && !events.error) return;
     if (linkedReqRef.current === selectedId) return;
     linkedReqRef.current = selectedId;
     setLinked({ id: selectedId });
@@ -423,11 +457,23 @@ export default function Review() {
       .catch((e: Error) => {
         if (linkedReqRef.current === selectedId) setLinked({ id: selectedId, error: e.message });
       });
-  }, [selectedId, inList, events.data, linkedTurn]);
+  }, [selectedId, inList, events.data, events.error, linkedTurn]);
 
   const selected = inList ?? (linked && linked.id === selectedId ? linked.event : undefined);
   const loadError = selectedId && !selected && linked && linked.id === selectedId ? linked.error : undefined;
   const detailLoading = !!selectedId && !selected && !loadError;
+
+  // Hour groups can repeat the same clock hour on two calendar days in the
+  // rolling window; a day prefix keeps headings and aria labels distinct.
+  const groupMeta = useMemo(() => {
+    const dayKeys = groups.map((g) => formatDayKey(g.hour, timeConfig.timezone));
+    const showDay = mode === "last24h" || new Set(dayKeys).size > 1;
+    return groups.map((g, i) => {
+      const dayKey = dayKeys[i];
+      const dayTag = dayKey === today ? "Today" : dayKey === yesterday ? "Yesterday" : dayjs(dayKey).format("MMM D");
+      return { ...g, dayKey, dayTag, showDay };
+    });
+  }, [groups, mode, timeConfig.timezone, today, yesterday]);
 
   // Drop selection ids that are no longer in the loaded data (deleted or
   // expired by the node), keeping the remaining selection intact.
@@ -730,34 +776,46 @@ export default function Review() {
               aria-label="Pick a day"
               allowClear={mode === "day"}
               value={mode === "day" ? dayjs(day) : undefined}
+              defaultPickerValue={dayjs(today)}
               placeholder="Pick a day"
+              showToday={false}
+              classNames={{ popup: { root: "review-datepicker" } }}
               onChange={(d) => {
                 if (d) changeDay(d.format(DAY));
                 else resetLast24h();
               }}
-              disabledDate={(current) => !!current && current.startOf("day").valueOf() > dayjs().startOf("day").valueOf()}
+              disabledDate={(current) => !!current && current.format(DAY) > today}
               cellRender={(current, info) => {
                 if (info.type !== "date") return info.originNode;
                 const key = dayjs(current as dayjs.Dayjs).format(DAY);
-                if (!recorded.data?.[key]) return info.originNode;
+                const isToday = key === today;
+                const hasRecordings = !!recorded.data?.[key];
+                if (!isToday && !hasRecordings) return info.originNode;
                 return (
-                  <span style={{ position: "relative", display: "inline-block" }}>
+                  <span
+                    className={`review-calendar-day${isToday ? " review-calendar-day--today" : ""}`}
+                    data-today={isToday ? "true" : undefined}
+                    aria-current={isToday ? "date" : undefined}
+                    style={{ position: "relative", display: "inline-block" }}
+                  >
                     {info.originNode}
-                    <span
-                      role="img"
-                      aria-label={`Recordings available on ${key}`}
-                      title="Recordings available"
-                      style={{
-                        position: "absolute",
-                        left: "50%",
-                        bottom: -4,
-                        width: 4,
-                        height: 4,
-                        borderRadius: 2,
-                        background: token.colorPrimary,
-                        transform: "translateX(-50%)",
-                      }}
-                    />
+                    {hasRecordings && (
+                      <span
+                        role="img"
+                        aria-label={`Recordings available on ${key}`}
+                        title="Recordings available"
+                        style={{
+                          position: "absolute",
+                          left: "50%",
+                          bottom: -4,
+                          width: 4,
+                          height: 4,
+                          borderRadius: 2,
+                          background: token.colorPrimary,
+                          transform: "translateX(-50%)",
+                        }}
+                      />
+                    )}
                   </span>
                 );
               }}
@@ -906,6 +964,7 @@ export default function Review() {
             events={markerEvents}
             timeConfig={timeConfig}
             refreshMs={mode === "last24h" ? 0 : REVIEW_REFRESH_MS}
+            resetKey={rangeWindow.key}
             onOpenEvent={(e) => openEvent(e)}
             onOpenPlayback={openPlayback}
           />
@@ -959,6 +1018,8 @@ export default function Review() {
                 activeEventId={activeEventId}
                 onJumpToEvent={jumpToEvent}
                 compact={narrow}
+                timeConfig={timeConfig}
+                resetKey={rangeWindow.key}
               />
             ) : motion.loading || events.loading ? (
               <Skeleton active paragraph={{ rows: 2 }} />
@@ -1091,14 +1152,26 @@ export default function Review() {
                 </Empty>
               ) : (
                 <Flex vertical gap={narrow ? 12 : 16}>
-                  {groups.map(({ hour, events: list }) => (
-                    <div key={hour} role="group" aria-label={`Events from ${hourMinute(hour, timeConfig)}`}>
-                      <Flex align="baseline" gap={8} style={{ marginBottom: narrow ? 6 : 8 }}>
-                        <Typography.Title level={5} style={{ margin: 0, fontSize: narrow ? 14 : undefined }}>
-                          {hourMinute(hour, timeConfig)} – {hourMinute(hourRangeEnd(hour, timeConfig), timeConfig)}
-                        </Typography.Title>
-                        <Typography.Text type="secondary">{count(list.length, "event")}</Typography.Text>
-                      </Flex>
+                  {groupMeta.map(({ hour, events: list, dayKey, dayTag, showDay }) => {
+                    const headingPrefix = showDay ? `${dayTag} ` : "";
+                    return (
+                      <div
+                        key={hour}
+                        role="group"
+                        aria-label={`Events from ${headingPrefix}${hourMinute(hour, timeConfig)}`}
+                      >
+                        <Flex align="baseline" gap={8} style={{ marginBottom: narrow ? 6 : 8 }}>
+                          <Typography.Title level={5} style={{ margin: 0, fontSize: narrow ? 14 : undefined }}>
+                            {headingPrefix}
+                            {hourMinute(hour, timeConfig)} – {hourMinute(hourRangeEnd(hour, timeConfig), timeConfig)}
+                          </Typography.Title>
+                          <Typography.Text type="secondary">{count(list.length, "event")}</Typography.Text>
+                          {showDay && (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }} data-day={dayKey}>
+                              {dayKey}
+                            </Typography.Text>
+                          )}
+                        </Flex>
                       {view === "cards" ? (
                         <Row gutter={[12, 12]}>
                           {list.map((e) => (
@@ -1138,7 +1211,8 @@ export default function Review() {
                         </Flex>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </Flex>
               )
             ) : events.loading ? (

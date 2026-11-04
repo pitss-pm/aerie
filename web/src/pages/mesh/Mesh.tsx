@@ -1,5 +1,6 @@
 // The Mesh page: summary tiles, the interactive wire map, one card per node
 // and the Links, Cameras, Queues, Uploads and Upload log tables.
+import { useEffect } from "react";
 import { Alert, Button, Card, Col, Row, Skeleton, Typography } from "antd";
 import {
   CloudUploadOutlined,
@@ -20,11 +21,23 @@ import "./mesh.css";
 const POLL_LABEL = "Refreshes every 2 seconds.";
 
 export default function Mesh() {
-  const { overview, tracking, error, loading, reload } = useMeshOverview();
+  const { overview, tracking, error, loading, reloading, reload } = useMeshOverview();
   const now = Date.now();
 
+  // The tab title matches the static Mesh page, restoring the shell title on
+  // unmount. StrictMode remounts still end with the Mesh title because the
+  // effect runs again after its cleanup.
+  useEffect(() => {
+    const previous = document.title;
+    document.title = "Mesh - Aerie";
+    return () => {
+      document.title = previous;
+    };
+  }, []);
+  const busy = loading || reloading;
+
   return (
-    <div className="mesh-page" aria-busy={loading}>
+    <div className="mesh-page" aria-busy={busy}>
       <div className="mesh-head">
         <div>
           <Typography.Title level={1} className="mesh-page-title">
@@ -34,7 +47,7 @@ export default function Mesh() {
             Cameras, devices, storage and uploads at a glance. {POLL_LABEL}
           </Typography.Text>
         </div>
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={reload} aria-label="Refresh now">
+        <Button icon={<ReloadOutlined />} loading={busy} onClick={reload} aria-label="Refresh now">
           Refresh
         </Button>
       </div>

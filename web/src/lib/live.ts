@@ -46,10 +46,23 @@ export function prettyCameraName(name: string): string {
 
 export type TileState = "live" | "connecting" | "error" | "disabled" | "elsewhere" | "unassigned";
 
+// whereActive is the node that is actually recording the camera, as reported
+// by the overview ("who does"). It is empty until the overview says so.
+export function whereActive(c: LiveCamera): string {
+  return c.overview?.active?.trim() || "";
+}
+
+// whereAssigned is the node the camera is assigned to ("who should"), from
+// the overview when available and the pool otherwise. It says nothing about
+// whether that node is recording the camera right now.
+export function whereAssigned(c: LiveCamera): string {
+  return (c.overview?.owner || c.owner || "").trim();
+}
+
 // tileState says what kind of tile a camera needs. A camera turned off in the
 // pool is disabled even if its status still mentions a node; a camera that
-// runs here can be live, connecting or in error; one that runs elsewhere is
-// assigned to a node, and anything else is unassigned.
+// runs here can be live, connecting or in error; one that is assigned or
+// recorded elsewhere is elsewhere, and anything else is unassigned.
 export function tileState(c: LiveCamera): TileState {
   if (c.overview?.on === false) return "disabled";
   if (c.running_here) {
@@ -58,7 +71,7 @@ export function tileState(c: LiveCamera): TileState {
     if (state === "streaming") return "live";
     return "connecting";
   }
-  if (c.overview?.active || c.overview?.owner || c.owner) return "elsewhere";
+  if (whereActive(c) || whereAssigned(c)) return "elsewhere";
   return "unassigned";
 }
 
@@ -69,8 +82,9 @@ export function playableHere(c: LiveCamera): boolean {
 }
 
 // elsewhereNode is the node that records a camera which is not on this one.
+// Prefer whereActive(): the assignment (owner) is not proof of recording.
 export function elsewhereNode(c: LiveCamera): string {
-  return c.overview?.active || c.overview?.owner || c.owner || "another node";
+  return whereActive(c) || whereAssigned(c) || "another node";
 }
 
 // liveCameraHref is the address of the expanded view of a camera.

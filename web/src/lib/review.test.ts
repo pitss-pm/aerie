@@ -202,11 +202,34 @@ describe("review helpers", () => {
     expect(nearEnd.end).toBe(BEFORE);
     expect(nearEnd.start).toBe(BEFORE - 60);
 
-    expect(binWindow(FROM + 370, FROM, BEFORE)).toEqual({ start: FROM + 300, end: FROM + 600, source: "bin" });
-    expect(binWindow(FROM + 10, FROM, BEFORE)).toEqual({ start: FROM, end: FROM + 300, source: "bin" });
+    // Bins align to the epoch grid the motion API uses, like the day view
+    // does when the window starts on a bin boundary (FROM is not one here).
+    const epochStart = Math.floor((FROM + 370) / 300) * 300;
+    expect(binWindow(FROM + 370, FROM, BEFORE)).toEqual({
+      start: Math.max(FROM, epochStart),
+      end: epochStart + 300,
+      source: "bin",
+    });
+    const firstGrid = Math.floor((FROM + 10) / 300) * 300;
+    expect(binWindow(FROM + 10, FROM, BEFORE)).toEqual({ start: FROM, end: firstGrid + 300, source: "bin" });
     const last = binWindow(BEFORE - 1, FROM, BEFORE);
     expect(last.end).toBe(BEFORE);
     expect(last.start).toBeLessThan(BEFORE);
+
+    // A rolling window starting at :31 keeps the real bin boundaries.
+    const rollingFrom = Date.UTC(2026, 11, 21, 15, 30, 31) / 1000;
+    const rollingBefore = rollingFrom + 86400;
+    const binStart = Date.UTC(2026, 11, 22, 15, 25, 0) / 1000;
+    expect(binWindow(binStart + 30, rollingFrom, rollingBefore)).toEqual({
+      start: binStart,
+      end: binStart + 300,
+      source: "bin",
+    });
+    expect(binWindow(rollingFrom, rollingFrom, rollingBefore)).toEqual({
+      start: rollingFrom,
+      end: Date.UTC(2026, 11, 21, 15, 35, 0) / 1000,
+      source: "bin",
+    });
   });
 
   it("checks whether events overlap a time selection", () => {
@@ -337,6 +360,13 @@ describe("review helpers", () => {
     expect(defaults.day).toBe(dayjs().format("YYYY-MM-DD"));
     expect(defaults.pageMode).toBe("events");
     expect(reviewStateToHash(defaults)).toBe("#/review");
+    // A range=day link without a day takes today in the configured timezone.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-22T19:00:00Z")); // Dec 23 00:30 in Asia/Kolkata
+    expect(reviewStateFromHash("#/review?range=day", "UTC").day).toBe("2026-12-22");
+    expect(reviewStateFromHash("#/review?range=day", "America/Los_Angeles").day).toBe("2026-12-22");
+    expect(reviewStateFromHash("#/review?range=day").day).toBe("2026-12-23");
+    vi.useRealTimers();
     // A day parameter alone selects that day; id is accepted as an event alias
     // and single-value camera/label/zone synonyms are accepted too.
     const dayOnly = reviewStateFromHash("#/review?day=2026-12-20");

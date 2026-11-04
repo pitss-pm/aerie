@@ -328,12 +328,35 @@ describe("LiveCameraModal", () => {
     expect(modal.getAllByText("Garage").length).toBeGreaterThan(0);
     expect(modal.getByText("on nvr-b")).toBeInTheDocument();
     expect(modal.getByText("Recorded by nvr-b")).toBeInTheDocument();
+    expect(modal.getByText("Active on")).toBeInTheDocument();
     expect(modal.getByText("not running here")).toBeInTheDocument();
     expect(modal.queryByRole("button", { name: "Pause" })).toBeNull();
     expect(modal.queryByRole("button", { name: "Fullscreen" })).toBeNull();
     expect(modal.queryByRole("button", { name: "Snapshot" })).toBeNull();
     expect(modal.getByText(/Snapshots are only available on the node that records this camera/)).toBeInTheDocument();
     expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it("labels an owner-only camera as assigned, not active or recorded", () => {
+    stubModalFetch();
+    const ownerOnly: LiveCamera = { name: "garage", owner: "nvr-b", running_here: false };
+    const { modal } = renderModal(ownerOnly);
+
+    expect(modal.getByText("Assigned to nvr-b")).toBeInTheDocument();
+    expect(modal.getByText("assigned to nvr-b")).toBeInTheDocument();
+    expect(modal.getByText("Assigned to")).toBeInTheDocument();
+    expect(modal.queryByText("Active on")).toBeNull();
+    expect(modal.queryByText(/Recorded by nvr-b/)).toBeNull();
+    expect(modal.getByText(/Snapshots are only available on the node that records this camera/)).toBeInTheDocument();
+  });
+
+  it("does not claim a disabled camera with a pool owner is active when the overview is unavailable", () => {
+    stubModalFetch();
+    const poolOwner: LiveCamera = { name: "garden", owner: "lab", running_here: false };
+    const { modal } = renderModal(poolOwner);
+    expect(modal.getByText("Assigned to lab")).toBeInTheDocument();
+    expect(modal.queryByText(/active on lab|Recorded by lab/)).toBeNull();
+    expect(modal.queryByText("Active on")).toBeNull();
   });
 
   it("shows disabled and unassigned cameras honestly", () => {
@@ -348,6 +371,37 @@ describe("LiveCameraModal", () => {
     const unassigned = renderModal(unassignedCamera);
     expect(unassigned.modal.getByText("Not assigned to a node")).toBeInTheDocument();
     expect(unassigned.modal.queryByRole("button", { name: "Pause" })).toBeNull();
+  });
+
+  it("closes the stream while the tab is hidden and reconnects when it is shown again", async () => {
+    stubModalFetch();
+    let state: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    const { modal } = renderModal(hereCamera);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    state = "hidden";
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(FakeWebSocket.instances[0].closed).toBe(true));
+    expect(modal.getByText("Stream paused")).toBeInTheDocument();
+
+    state = "visible";
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    expect(FakeWebSocket.instances[1].closed).toBe(false);
+    delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+  });
+
+  it("keeps the fullscreen stage foreground light so the Events link is legible", async () => {
+    stubFullscreen();
+    stubModalFetch();
+    const { modal } = renderModal(hereCamera);
+
+    fireEvent.click(modal.getByRole("button", { name: "Fullscreen" }));
+    await waitFor(() => expect(document.querySelector(".live-expand-stage")).toHaveClass("is-fullscreen"));
+    const stage = document.querySelector<HTMLElement>(".live-expand-stage")!;
+    expect(stage.style.color).toBe("rgb(255, 255, 255)");
+    expect(modal.getByRole("link", { name: /Events/ })).toBeInTheDocument();
   });
 
   it("shows a runtime error and retries the stream", async () => {

@@ -164,6 +164,7 @@ export default function EventFiltersBar({
   const zones = withSelected(options.zones, filters.zones);
   const subLabels = withSelected(options.subLabels, filters.subLabels);
 
+  const today = dayOf(nowSec(), ui);
   const dayLabel = dayRangeLabel(filters, ui);
   const selectedDay = selectedCalendarDay(filters, ui);
   const baseDay =
@@ -172,9 +173,12 @@ export default function EventFiltersBar({
       ? dayOf(filters.after, ui)
       : filters.before !== undefined
         ? dayOf(filters.before, ui)
-        : dayOf(nowSec(), ui));
+        : today);
+  const nextDisabled = baseDay >= today;
   const shiftDay = (delta: number) => {
-    onPatch(dayBoundsFor(addDays(baseDay, delta), ui));
+    const target = addDays(baseDay, delta);
+    if (delta > 0 && target > today) return;
+    onPatch(dayBoundsFor(target, ui));
   };
 
   const calendarContent = (
@@ -183,6 +187,8 @@ export default function EventFiltersBar({
       selectedDay={selectedDay}
       loading={calendar.loading}
       error={calendar.error}
+      ui={ui}
+      today={today}
       onSelectDay={(day) => {
         onPatch(dayBoundsFor(day, ui));
         setCalendarOpen(false);
@@ -362,8 +368,16 @@ export default function EventFiltersBar({
               {dayLabel}
             </Button>
           </Popover>
-          <Tooltip title="Next day">
-            <Button icon={<RightOutlined />} aria-label="Next day" onClick={() => shiftDay(1)} />
+          <Tooltip title={nextDisabled ? "No future days" : "Next day"}>
+            <span>
+              <Button
+                icon={<RightOutlined />}
+                aria-label="Next day"
+                title={nextDisabled ? "No future days" : "Next day"}
+                disabled={nextDisabled}
+                onClick={() => shiftDay(1)}
+              />
+            </span>
           </Tooltip>
         </Space.Compact>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>

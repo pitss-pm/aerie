@@ -68,7 +68,7 @@ export default function EventTable({
       title: "Time",
       dataIndex: "start_time",
       key: "time",
-      width: 230,
+      width: 240,
       sorter: true,
       sortOrder: orderOf("time"),
       sortDirections: ["descend", "ascend"],
@@ -85,10 +85,16 @@ export default function EventTable({
       title: "Camera",
       dataIndex: "camera",
       key: "camera",
+      width: 150,
+      ellipsis: true,
       sorter: true,
       sortOrder: orderOf("camera"),
       sortDirections: ["ascend", "descend"],
-      render: (c: string) => <Typography.Text strong>{c}</Typography.Text>,
+      render: (c: string) => (
+        <Typography.Text strong title={c} style={{ whiteSpace: "nowrap" }}>
+          {c}
+        </Typography.Text>
+      ),
     },
     {
       title: "Label",
@@ -227,7 +233,7 @@ export default function EventTable({
       loading={loading}
       columns={columns}
       dataSource={events}
-      scroll={{ x: 1000 }}
+      scroll={{ x: 1180 }}
       locale={{ emptyText: empty }}
       onRow={(e) => ({
         tabIndex: 0,

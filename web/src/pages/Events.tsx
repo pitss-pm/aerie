@@ -16,17 +16,15 @@ import {
   ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
-import dayjs from "dayjs";
-import { api } from "../api";
+import { api, apiWithMeta } from "../api";
 import { count } from "../lib/format";
 import { Timeline } from "../components/timeline";
 import {
   binRange,
-  dayBounds,
-  eventOverlapsRange,
   type TimeRange,
   type TimelineEvent,
 } from "../lib/timeline";
+import { resolveTimeConfig, type TimeConfig } from "../lib/review";
 import {
   MAX_COLUMNS,
   MIN_COLUMNS,
@@ -35,6 +33,7 @@ import {
   eventIdFromHash,
   eventsHash,
   hasActiveFilters,
+  buildEventsQuery,
   initialFiltersFromHash,
   parseSortValue,
   patchFilters,
@@ -47,17 +46,27 @@ import {
   type EventView,
   type FilterChip,
 } from "./events/filters";
-import { useEventList, type EventRow } from "./events/useEvents";
+import { useEventList, useTimelineEvents, type EventRow } from "./events/useEvents";
 import { useEventsSocket } from "./events/useEventsSocket";
 import { useEventOptions } from "./events/useEventOptions";
 import { useMediaQuery } from "./events/useMediaQuery";
-import { timeOf, uiFromConfig, type UiConfig } from "./events/format";
+import {
+  addDays,
+  dayBoundsFor,
+  dayOf,
+  dayTitle,
+  playbackLink,
+  timeOf,
+  uiFromConfig,
+  type UiConfig,
+} from "./events/format";
 import EventFiltersBar from "./events/EventFiltersBar";
 import EventTable from "./events/EventTable";
 import EventCardList from "./events/EventCardList";
 import EventGridView from "./events/EventGridView";
 import SummaryView from "./events/SummaryView";
 import EventDetailDrawer from "./events/EventDetailDrawer";
+import { selectedCalendarDay } from "./events/EventActivityCalendar";
 import "./events/events.css";
 
 const readHash = () => (typeof window === "undefined" ? "" : window.location.hash);
@@ -107,10 +116,15 @@ export default function Events() {
   const [windowSelection, setWindowSelection] = useState<TimeRange | null>(null);
   const [timelineDayOverride, setTimelineDayOverride] = useState<string>();
   const [ui, setUi] = useState<UiConfig>({});
+  const [configReady, setConfigReady] = useState(false);
+  const [pendingPlayback, setPendingPlayback] = useState(false);
   const [newCount, setNewCount] = useState(0);
+  const [stepBusy, setStepBusy] = useState(false);
   const pushRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<string | undefined>(undefined);
+  const selectionBaseRef = useRef<{ after?: number; before?: number } | null>(null);
+  const locatingRef = useRef<string | undefined>(undefined);
   const baselineRef = useRef<{ query: string; top: number; seen: Set<string> } | null>(null);
   const wsReloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -121,7 +135,10 @@ export default function Events() {
       .then((config) => {
         if (alive) setUi(uiFromConfig(config));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setConfigReady(true);
+      });
     return () => {
       alive = false;
     };
@@ -153,6 +170,7 @@ export default function Events() {
       setFilters(initialFiltersFromHash(hash));
       setSelectedId(eventIdFromHash(hash));
       setWindowSelection(null);
+      selectionBaseRef.current = null;
     };
     window.addEventListener("hashchange", onHash);
     window.addEventListener("popstate", onHash);
@@ -164,6 +182,38 @@ export default function Events() {
 
   const list = useEventList(filters, live);
   const { reload } = list;
+
+  // The timeline shows the day of the newest loaded event (in the configured
+  // zone), or the selected single day, or today; its own stepper overrides it.
+  const todayDay = useMemo(() => dayOf(Date.now() / 1000, ui), [ui]);
+  const derivedTimelineDay = useMemo(() => {
+    const single = selectedCalendarDay(filters, ui);
+    if (single) return single;
+    const loaded = list.data;
+    if (loaded && loaded.length > 0) {
+      let newest = loaded[0].start_time;
+      for (const event of loaded) if (event.start_time > newest) newest = event.start_time;
+      return dayOf(newest, ui);
+    }
+    if (filters.after !== undefined) return dayOf(filters.after, ui);
+    if (filters.before !== undefined) return dayOf(filters.before, ui);
+    return todayDay;
+  }, [filters, list.data, ui, todayDay]);
+  const timelineDay = timelineDayOverride ?? derivedTimelineDay;
+  const [timelineFrom, timelineBefore] = useMemo(() => {
+    const bounds = dayBoundsFor(timelineDay, ui);
+    return [bounds.after, bounds.before + 1] as [number, number];
+  }, [timelineDay, ui]);
+  // Wait until the first list settles (or a single day filter names the day)
+  // so the timeline never fetches a placeholder day first.
+  const timelineDayReady =
+    !!timelineDayOverride || !!selectedCalendarDay(filters, ui) || list.data !== undefined || !!list.error;
+  const timeline = useTimelineEvents(filters, timelineDay, ui, live, timelineDayReady);
+  const { reload: reloadTimeline } = timeline;
+  const timelineTimeConfig = useMemo<TimeConfig | undefined>(
+    () => (ui.time_format || ui.timezone ? resolveTimeConfig(ui) : undefined),
+    [ui],
+  );
   const { options, loadExtras } = useEventOptions(list.data, {
     eager: hasActiveFilters(filters) || !!selectedId,
   });
@@ -173,8 +223,9 @@ export default function Events() {
     wsReloadTimer.current = setTimeout(() => {
       wsReloadTimer.current = undefined;
       reload();
+      reloadTimeline();
     }, 350);
-  }, [reload]);
+  }, [reload, reloadTimeline]);
 
   // Live updates arrive over the node's events socket; the 10 second poll and
   // focus refresh remain as fallbacks when the socket is down.
@@ -202,27 +253,39 @@ export default function Events() {
     }
   }, [serverTotal, pageCount, filters.page]);
 
-  // Spot events that appear at the top of the same query while live, so a
-  // "new events" pill can tell the user and take them to them.
+  // Spot genuinely new events for the current filters while live. On page 1
+  // with the default newest-first sort the page itself has them; on other
+  // pages or sorts list.newest carries the newest events of the whole match.
+  // Rows merely sliding between pages are older than the known newest event.
   useEffect(() => {
     if (!list.data || list.total === undefined) return;
     const ids = list.data.map((e) => e.id);
-    const top = Math.max(...list.data.map((e) => e.start_time), -Infinity);
+    const tracked = list.newest ?? list.data;
+    const trackedIds = tracked.map((e) => e.id);
+    const top = Math.max(
+      ...list.data.map((e) => e.start_time),
+      ...tracked.map((e) => e.start_time),
+      -Infinity,
+    );
     const prev = baselineRef.current;
     if (!prev || prev.query !== list.query) {
-      baselineRef.current = { query: list.query, top, seen: new Set(ids) };
+      baselineRef.current = { query: list.query, top, seen: new Set([...ids, ...trackedIds]) };
       setNewCount(0);
       return;
     }
     if (!live) {
-      baselineRef.current = { query: list.query, top, seen: new Set(ids) };
+      baselineRef.current = { query: list.query, top, seen: new Set([...ids, ...trackedIds]) };
       setNewCount(0);
       return;
     }
-    const fresh = list.data.filter((e) => !prev.seen.has(e.id) && e.start_time >= prev.top);
+    const fresh = tracked.filter((e) => !prev.seen.has(e.id) && e.start_time >= prev.top);
     for (const id of ids) prev.seen.add(id);
-    if (fresh.length > 0) setNewCount((n) => n + fresh.length);
-  }, [list.data, list.total, list.query, live]);
+    for (const id of trackedIds) prev.seen.add(id);
+    if (fresh.length > 0) {
+      prev.top = Math.max(prev.top, ...fresh.map((e) => e.start_time));
+      setNewCount((n) => n + fresh.length);
+    }
+  }, [list.data, list.total, list.newest, list.query, live]);
 
   // A linked event that is not in the loaded list (filtered out, or on another
   // page) is fetched on its own.
@@ -255,43 +318,16 @@ export default function Events() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, inList, settled]);
 
-  // The timeline shows the day of the newest loaded event (or today when the
-  // list is empty) with its own small day stepper in the card header.
-  const derivedTimelineDay = useMemo(() => {
-    const loaded = list.data;
-    if (!loaded || loaded.length === 0) return dayjs().format("YYYY-MM-DD");
-    let newest = loaded[0].start_time;
-    for (const event of loaded) if (event.start_time > newest) newest = event.start_time;
-    return dayjs.unix(newest).format("YYYY-MM-DD");
-  }, [list.data]);
-  const timelineDay = timelineDayOverride ?? derivedTimelineDay;
-  const [timelineFrom, timelineBefore] = useMemo(() => dayBounds(timelineDay), [timelineDay]);
-
   // Changing filters gives the timeline back its derived day.
   useEffect(() => {
     setTimelineDayOverride(undefined);
   }, [list.query]);
 
-  const timelineEvents = useMemo(() => {
-    const loaded = list.data;
-    if (!loaded) return [];
-    return loaded.filter(
-      (event) =>
-        event.start_time < timelineBefore && (event.end_time == null || event.end_time > timelineFrom),
-    );
-  }, [list.data, timelineFrom, timelineBefore]);
-
-  const windowed = useMemo(
-    () =>
-      windowSelection
-        ? (list.data ?? []).filter((event) => eventOverlapsRange(event, windowSelection))
-        : list.data,
-    [list.data, windowSelection],
-  );
+  const timelineEvents = timeline.data ?? [];
 
   // The server has already filtered and sorted the page; this keeps mocked or
-  // older answers honest and narrows the timeline selection.
-  const sorted = useMemo(() => visibleEvents(windowed ?? [], filters), [windowed, filters]);
+  // older answers honest.
+  const sorted = useMemo(() => visibleEvents(list.data ?? [], filters), [list.data, filters]);
   const pageEvents = sorted;
 
   const fromList = selectedId ? list.data?.find((e) => e.id === selectedId) : undefined;
@@ -300,8 +336,49 @@ export default function Events() {
   const detailError = selectedId && !activeEvent && linked?.id === selectedId ? linked.error : undefined;
   const detailLoading = !!selectedId && !activeEvent && !detailError;
 
+  // Page the list to a linked event that lives on another page so the drawer
+  // can show its place in the whole filtered result and walk across pages.
+  useEffect(() => {
+    if (!selectedId || inList) {
+      locatingRef.current = undefined;
+      return;
+    }
+    if (!settled || !linkedEvent || locatingRef.current === selectedId) return;
+    locatingRef.current = selectedId;
+    const total = list.total ?? 0;
+    const pages = Math.max(1, Math.ceil(total / filters.size));
+    if (pages <= 1) return;
+    let alive = true;
+    (async () => {
+      for (let p = 1; p <= pages; p++) {
+        if (p === filters.page) continue;
+        try {
+          const { data } = await apiWithMeta<EventRow[] | null>(buildEventsQuery({ ...filters, page: p }));
+          if (!alive) return;
+          const rows = Array.isArray(data) ? data : [];
+          if (rows.some((e) => e.id === selectedId)) {
+            setFilters((f) => (f.page === p ? f : { ...f, page: p }));
+            return;
+          }
+        } catch {
+          if (!alive) return;
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [selectedId, inList, settled, linkedEvent, list.total, filters]);
+
+  const currentPage = Math.min(filters.page, pageCount);
+  const pageStart = (currentPage - 1) * filters.size;
   const selectedIndex = selectedId ? sorted.findIndex((e) => e.id === selectedId) : -1;
-  const position = selectedIndex >= 0 ? { index: selectedIndex, total: sorted.length } : undefined;
+  const totalEvents = list.total ?? pageStart + sorted.length;
+  const globalIndex = selectedIndex >= 0 ? pageStart + selectedIndex : undefined;
+  const position =
+    globalIndex !== undefined && totalEvents > 0 ? { index: globalIndex, total: totalEvents } : undefined;
+  const hasPrev = globalIndex !== undefined && globalIndex > 0;
+  const hasNext = globalIndex !== undefined && globalIndex < totalEvents - 1;
 
   const focusRowById = useCallback((id: string) => {
     const root = listRef.current;
@@ -318,9 +395,41 @@ export default function Events() {
     pushRef.current = true;
     setFilters((f) => patchFilters(f, p));
   }, []);
-  const clearSelection = useCallback(() => setWindowSelection(null), []);
+  // Timeline window selection narrows the server query with after/before and
+  // remembers the earlier bounds so clearing the selection restores them.
+  const applySelection = useCallback(
+    (range: TimeRange) => {
+      if (!(range.end > range.start)) return;
+      if (!windowSelection) {
+        selectionBaseRef.current = { after: filters.after, before: filters.before };
+      }
+      pushRef.current = true;
+      setWindowSelection(range);
+      setFilters((f) => patchFilters(f, { after: range.start, before: range.end }));
+    },
+    [windowSelection, filters.after, filters.before],
+  );
+  const clearSelection = useCallback(() => {
+    const base = selectionBaseRef.current;
+    selectionBaseRef.current = null;
+    setWindowSelection(null);
+    if (base) {
+      pushRef.current = true;
+      setFilters((f) => ({ ...f, after: base.after, before: base.before, page: 1 }));
+    }
+  }, []);
+  // Any other change to the time bounds (chips, clear all, hash navigation)
+  // ends the timeline selection.
+  useEffect(() => {
+    if (!windowSelection) return;
+    if (filters.after !== windowSelection.start || filters.before !== windowSelection.end) {
+      selectionBaseRef.current = null;
+      setWindowSelection(null);
+    }
+  }, [filters.after, filters.before, windowSelection]);
   const clearAll = useCallback(() => {
     pushRef.current = true;
+    selectionBaseRef.current = null;
     setFilters((f) => clearFilters(f));
     setWindowSelection(null);
   }, []);
@@ -378,18 +487,27 @@ export default function Events() {
 
   const activateTimelineEvent = useCallback(
     (event: TimelineEvent) => {
-      const row = event.id ? list.data?.find((e) => e.id === event.id) : undefined;
-      if (row) openEvent(row);
+      if (!event.id) return;
+      const row =
+        list.data?.find((e) => e.id === event.id) ?? timeline.data?.find((e) => e.id === event.id);
+      if (!row) {
+        setSelectedId(event.id);
+        return;
+      }
+      if (!list.data?.some((e) => e.id === row.id)) setLinked({ id: row.id, event: row });
+      openEvent(row);
     },
-    [list.data, openEvent],
+    [list.data, timeline.data, openEvent],
   );
 
   const shiftTimelineDay = useCallback(
     (delta: number) => {
-      setTimelineDayOverride(dayjs(timelineDay).add(delta, "day").format("YYYY-MM-DD"));
-      setWindowSelection(null);
+      const target = addDays(timelineDay, delta);
+      if (delta > 0 && target > todayDay) return;
+      setTimelineDayOverride(target);
+      if (windowSelection) clearSelection();
     },
-    [timelineDay],
+    [timelineDay, todayDay, windowSelection, clearSelection],
   );
 
   const removeEvent = useCallback(
@@ -403,39 +521,92 @@ export default function Events() {
           setSelectedId(undefined);
         }
         reload();
+        reloadTimeline();
       } catch (x) {
         setActionError((x as Error).message);
       } finally {
         setDeletingId(undefined);
       }
     },
-    [reload, selectedId],
+    [reload, reloadTimeline, selectedId],
   );
 
-  const step = (delta: number) => {
-    if (selectedIndex < 0) return;
-    const next = sorted[selectedIndex + delta];
-    if (!next) return;
-    setActionError(undefined);
-    pushRef.current = true;
-    setSelectedId(next.id);
+  // Stepping past a page edge loads the adjacent page and opens its edge event
+  // so Prev/Next walks the whole filtered result, not just the visible page.
+  const step = async (delta: number) => {
+    if (selectedIndex < 0 || stepBusy) return;
+    const nextIndex = selectedIndex + delta;
+    if (nextIndex >= 0 && nextIndex < sorted.length) {
+      const next = sorted[nextIndex];
+      setActionError(undefined);
+      pushRef.current = true;
+      setSelectedId(next.id);
+      return;
+    }
+    const nextPage = currentPage + delta;
+    if (nextPage < 1 || nextPage > pageCount) return;
+    setStepBusy(true);
+    try {
+      const nextFilters = { ...filters, page: nextPage };
+      const { data } = await apiWithMeta<EventRow[] | null>(buildEventsQuery(nextFilters));
+      const rows = visibleEvents(Array.isArray(data) ? data : [], nextFilters);
+      const target = delta > 0 ? rows[0] : rows[rows.length - 1];
+      if (!target) {
+        reload();
+        return;
+      }
+      setActionError(undefined);
+      pushRef.current = true;
+      setLinked({ id: target.id, event: target });
+      setSelectedId(target.id);
+      setFilters((f) => (f.page === nextPage ? f : { ...f, page: nextPage }));
+    } catch (x) {
+      setActionError((x as Error).message);
+    } finally {
+      setStepBusy(false);
+    }
   };
 
+  // The pill takes the user to the genuinely new events: page 1, newest first.
   const acknowledgeNew = () => {
-    if (list.data) {
+    setNewCount(0);
+    const needSort = filters.sort.field !== "time" || filters.sort.order !== "desc";
+    const needPage = filters.page !== 1;
+    if (needSort || needPage) {
+      pushRef.current = true;
+      setFilters((f) => ({
+        ...f,
+        page: 1,
+        sort: needSort ? { field: "time", order: "desc" } : f.sort,
+      }));
+    } else if (list.data) {
+      const tracked = list.newest ?? list.data;
+      const seen = new Set(baselineRef.current?.seen ?? []);
+      for (const e of list.data) seen.add(e.id);
+      for (const e of tracked) seen.add(e.id);
       baselineRef.current = {
         query: list.query,
-        top: Math.max(...list.data.map((e) => e.start_time), -Infinity),
-        seen: new Set(list.data.map((e) => e.id)),
+        top: Math.max(baselineRef.current?.top ?? -Infinity, ...tracked.map((e) => e.start_time)),
+        seen,
       };
     }
-    setNewCount(0);
     listRef.current?.scrollIntoView?.({ block: "start" });
   };
 
   const manualReload = () => {
-    acknowledgeNew();
+    setNewCount(0);
+    const tracked = list.newest ?? list.data ?? [];
+    const seen = new Set(baselineRef.current?.seen ?? []);
+    for (const e of tracked) seen.add(e.id);
+    if (baselineRef.current) {
+      baselineRef.current.seen = seen;
+      baselineRef.current.top = Math.max(
+        baselineRef.current.top,
+        ...tracked.map((e) => e.start_time),
+      );
+    }
     reload();
+    reloadTimeline();
   };
 
   const onSelectLabel = useCallback((label: string) => {
@@ -505,17 +676,24 @@ export default function Events() {
 
   const active = hasActiveFilters(filters);
   const hasSelection = !!windowSelection && windowSelection.end > windowSelection.start;
+  const activeBeyondSelection = hasSelection
+    ? hasActiveFilters({ ...filters, after: undefined, before: undefined })
+    : active;
   const pageTotal = list.data?.length ?? 0;
   const summary = list.data
     ? sorted.length !== pageTotal
       ? `${sorted.length} of ${pageTotal} events`
-      : count(windowSelection ? sorted.length : serverTotal ?? pageTotal, "event")
+      : count(serverTotal ?? pageTotal, "event")
     : undefined;
 
   const emptyText = hasSelection ? (
     <Empty
       image={Empty.PRESENTED_IMAGE_SIMPLE}
-      description={active ? "No events match the filters in the selected time window." : "No events in the selected time window."}
+      description={
+        activeBeyondSelection
+          ? "No events match the filters in the selected time window."
+          : "No events in the selected time window."
+      }
     >
       <Button size="small" onClick={clearSelection}>
         Show all events
@@ -538,7 +716,7 @@ export default function Events() {
   ) : undefined;
 
   const showList = list.data !== undefined || !list.error;
-  const totalForPaging = windowSelection ? sorted.length : serverTotal ?? pageTotal;
+  const totalForPaging = serverTotal ?? pageTotal;
   const rangeText =
     filters.after !== undefined || filters.before !== undefined
       ? `${filters.after !== undefined ? timeOf(filters.after, ui) : "…"} – ${filters.before !== undefined ? timeOf(filters.before, ui) : "…"}`
@@ -556,6 +734,7 @@ export default function Events() {
         emptyText={emptyText}
         onOpen={openEvent}
         onDelete={removeEvent}
+        onPageChange={changePage}
       />
     ) : !narrow && filters.view === "summary" ? (
       <SummaryView
@@ -599,6 +778,14 @@ export default function Events() {
       />
     );
 
+  // A Playback jump requested before /api/config settles waits for the
+  // configured zone and format, then opens the resolved link.
+  useEffect(() => {
+    if (!configReady || !pendingPlayback) return;
+    setPendingPlayback(false);
+    if (activeEvent) window.location.hash = playbackLink(activeEvent, ui);
+  }, [configReady, pendingPlayback, activeEvent, ui]);
+
   return (
     <Flex vertical gap={16}>
       <EventFiltersBar
@@ -621,16 +808,19 @@ export default function Events() {
               type="text"
               icon={<LeftOutlined />}
               aria-label="Previous timeline day"
+              title="Previous timeline day"
               onClick={() => shiftTimelineDay(-1)}
             />
             <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-              {dayjs(timelineDay).format("ddd, MMM D, YYYY")}
+              {dayTitle(timelineDay, ui)}
             </Typography.Text>
             <Button
               size="small"
               type="text"
               icon={<RightOutlined />}
               aria-label="Next timeline day"
+              title={timelineDay >= todayDay ? "No future days" : "Next timeline day"}
+              disabled={timelineDay >= todayDay}
               onClick={() => shiftTimelineDay(1)}
             />
           </Space>
@@ -643,13 +833,20 @@ export default function Events() {
           selection={windowSelection}
           variant="events"
           compact
+          timeConfig={timelineTimeConfig}
           ariaLabel="Events timeline"
           legendLabelMode="visual"
           activeEventId={selectedId}
-          loading={!list.data && !list.error}
-          emptyMessage={list.data ? "No events on this day." : undefined}
-          onSelectRange={(range) => setWindowSelection(range)}
-          onSeek={(time) => setWindowSelection(binRange(time, timelineFrom, timelineBefore))}
+          loading={timeline.loading}
+          emptyMessage={
+            timeline.error
+              ? "The timeline events cannot be read."
+              : timeline.data && timeline.data.length === 0
+                ? "No events on this day."
+                : undefined
+          }
+          onSelectRange={(range) => applySelection(range)}
+          onSeek={(time) => applySelection(binRange(time, timelineFrom, timelineBefore))}
           onClearSelection={clearSelection}
           onEventActivate={activateTimelineEvent}
         />
@@ -742,11 +939,13 @@ export default function Events() {
             type="error"
             showIcon
             title="The events cannot be read"
-            description={list.error}
-            action={
-              <Button size="small" onClick={reload}>
-                Try again
-              </Button>
+            description={
+              <Flex vertical gap={8} align="flex-start" style={{ minWidth: 0 }}>
+                <span>{list.error}</span>
+                <Button size="small" onClick={() => { reload(); reloadTimeline(); }}>
+                  Try again
+                </Button>
+              </Flex>
             }
             style={{ marginBottom: 12 }}
           />
@@ -799,9 +998,11 @@ export default function Events() {
         loading={detailLoading}
         error={detailError}
         position={position}
-        hasPrev={selectedIndex > 0}
-        hasNext={selectedIndex >= 0 && selectedIndex < sorted.length - 1}
+        hasPrev={hasPrev}
+        hasNext={hasNext}
         ui={ui}
+        configLoading={!configReady}
+        onPendingPlayback={() => setPendingPlayback(true)}
         onPrev={() => step(-1)}
         onNext={() => step(1)}
         onClose={closeDrawer}

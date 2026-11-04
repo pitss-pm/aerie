@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Col,
+  ConfigProvider,
   Empty,
   Grid,
   Input,
@@ -31,11 +32,43 @@ import { useFullscreen } from "../hooks/useFullscreen";
 import LiveCameraCard from "../components/LiveCameraCard";
 import LiveCameraModal from "../components/LiveCameraModal";
 import { count } from "../lib/format";
-import { prettyCameraName, tileState, type Notify } from "../lib/live";
+import { playableHere, prettyCameraName, tileState, type Notify, type TileState } from "../lib/live";
 
 type Density = "compact" | "comfortable" | "large";
-type Filter = "all" | "here" | "elsewhere";
+type Filter = "all" | "here" | "nothere";
 type Layout = "list" | "grid";
+
+// topLayerContainer keeps Ant Design popups (menus, tooltips and toasts)
+// inside the browser's fullscreen element while the Live wall is fullscreen;
+// otherwise popups render in document.body as usual.
+function topLayerContainer(): HTMLElement {
+  const el = typeof document !== "undefined" ? document.fullscreenElement : null;
+  return el instanceof HTMLElement ? el : document.body;
+}
+
+// useTinyPhone is true on screens narrower than 360px, where a two-column
+// camera grid would be too cramped to read.
+function useTinyPhone(): boolean {
+  const query = "(max-width: 359px)";
+  const read = () =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : false;
+  const [tiny, setTiny] = useState(read);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(query);
+    const on = () => setTiny(m.matches);
+    on();
+    m.addEventListener?.("change", on);
+    window.addEventListener("resize", on);
+    return () => {
+      m.removeEventListener?.("change", on);
+      window.removeEventListener("resize", on);
+    };
+  }, []);
+  return tiny;
+}
 
 const DENSITY_KEY = "aerie-live-density";
 const LAYOUT_KEY = "aerie-live-layout";
@@ -90,12 +123,19 @@ export default function Live() {
   const [layout, setLayoutState] = useState<Layout | undefined>(readLayout);
   const [autoLive, setAutoLiveState] = useState<boolean>(readAutoLive);
   const screens = Grid.useBreakpoint();
+  const tiny = useTinyPhone();
   const narrow = !screens.sm;
-  const effectiveLayout: Layout = layout ?? (narrow ? "list" : "grid");
-  const [messageApi, contextHolder] = message.useMessage();
+  const effectiveLayout: Layout = tiny ? "list" : layout ?? (narrow ? "list" : "grid");
+  const [messageApi, contextHolder] = message.useMessage({ getContainer: topLayerContainer });
   const shellRef = useRef<HTMLDivElement>(null);
-  const { fullscreen, toggle: toggleFullscreen, supportsFullScreen, error: fsError } = useFullscreen(shellRef, {
-    f11: !expanded,
+  const liveCamera = useMemo(
+    () => (expanded && cameras ? cameras.find((c) => c.name === expanded) : undefined),
+    [cameras, expanded],
+  );
+  const liveName = liveCamera?.name;
+  const modalOpen = Boolean(liveCamera);
+  const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen, supportsFullScreen, error: fsError } = useFullscreen(shellRef, {
+    f11: !modalOpen,
   });
 
   const notify = useCallback<Notify>(
@@ -117,11 +157,12 @@ export default function Live() {
     [searchParams, setSearchParams],
   );
 
-  const liveCamera = useMemo(
-    () => (expanded && cameras ? cameras.find((c) => c.name === expanded) : undefined),
-    [cameras, expanded],
-  );
-  const liveName = liveCamera?.name;
+  // The expanded dialog, menus and tooltips are portaled overlays; a
+  // fullscreen wall cannot paint them, so leave page fullscreen when a camera
+  // opens (including through Back/Forward or a deep link).
+  useEffect(() => {
+    if (fullscreen && liveCamera) exitFullscreen();
+  }, [fullscreen, liveCamera, exitFullscreen]);
 
   useEffect(() => {
     const previous = document.title;
@@ -163,26 +204,28 @@ export default function Live() {
   };
 
   // "f" toggles fullscreen, like the static UI. It stays out of the way
-  // while the expanded camera dialog is open.
+  // while the expanded camera dialog is actually open; an unknown camera in
+  // the URL keeps the wall shortcuts working.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "f" || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (expanded) return;
+      if (modalOpen) return;
       e.preventDefault();
       toggleFullscreen();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [expanded, toggleFullscreen]);
+  }, [modalOpen, toggleFullscreen]);
 
   const shown = useMemo(() => {
     if (!cameras) return [];
     const q = query.trim().toLowerCase();
     return cameras.filter((c) => {
-      if (filter === "here" && !c.running_here) return false;
-      if (filter === "elsewhere" && c.running_here) return false;
+      const playable = playableHere(c);
+      if (filter === "here" && !playable) return false;
+      if (filter === "nothere" && playable) return false;
       if (!q) return true;
       return c.name.toLowerCase().includes(q) || prettyCameraName(c.name).toLowerCase().includes(q);
     });
@@ -247,160 +290,193 @@ export default function Live() {
     );
   }
 
-  const hereCount = cameras.filter((c) => c.running_here).length;
-  const elsewhereFilterCount = cameras.length - hereCount;
-  const liveHereCount = cameras.filter((c) => tileState(c) === "live").length;
-  const elsewhereCount = cameras.filter((c) => tileState(c) === "elsewhere").length;
-  const disabledCount = cameras.filter((c) => tileState(c) === "disabled").length;
+  const counts: Record<TileState, number> = {
+    live: 0,
+    connecting: 0,
+    error: 0,
+    elsewhere: 0,
+    disabled: 0,
+    unassigned: 0,
+  };
+  for (const c of cameras) counts[tileState(c)] += 1;
+  const hereCount = counts.live + counts.connecting + counts.error;
+  const notHereCount = counts.elsewhere + counts.disabled + counts.unassigned;
+  const summary = [
+    `${counts.live} live`,
+    ...(counts.connecting > 0 ? [`${counts.connecting} connecting`] : []),
+    ...(counts.error > 0 ? [`${counts.error} error`] : []),
+    `${counts.elsewhere} elsewhere`,
+    ...(counts.disabled > 0 ? [`${counts.disabled} disabled`] : []),
+    ...(counts.unassigned > 0 ? [`${counts.unassigned} unassigned`] : []),
+  ].join(" · ");
+  const unknownCamera = Boolean(expanded && !liveCamera);
   const cols = { ...columns[density], xs: effectiveLayout === "grid" ? 12 : 24 };
 
   return (
-    <div ref={shellRef} className="live-shell" style={shellStyle}>
-      {contextHolder}
-      <div className="live-toolbar">
-        <Space wrap size={8} align="center">
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            Live
-          </Typography.Title>
-          <Tag icon={<VideoCameraOutlined />}>{count(cameras.length, "camera")}</Tag>
-          <Typography.Text type="secondary" className="live-counts">
-            <WifiOutlined /> {liveHereCount} live · {elsewhereCount} elsewhere
-            {disabledCount > 0 ? ` · ${disabledCount} disabled` : ""}
-          </Typography.Text>
-        </Space>
+    <ConfigProvider getPopupContainer={topLayerContainer}>
+      <div ref={shellRef} className="live-shell" style={shellStyle}>
+        {contextHolder}
+        <div className="live-toolbar">
+          <Space wrap size={8} align="center">
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              Live
+            </Typography.Title>
+            <Tag icon={<VideoCameraOutlined />}>{count(cameras.length, "camera")}</Tag>
+            <Typography.Text type="secondary" className="live-counts">
+              <WifiOutlined /> {summary}
+            </Typography.Text>
+          </Space>
 
-        <Space wrap size={8} className="live-toolbar-controls">
-          <Input
-            allowClear
-            prefix={<SearchOutlined />}
-            placeholder="Search cameras"
-            aria-label="Search cameras"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            style={{ width: 180 }}
-          />
-          <Segmented
-            aria-label="Filter cameras"
-            value={filter}
-            onChange={(v) => setFilter(v as Filter)}
-            options={[
-              { value: "all", label: `All (${cameras.length})` },
-              { value: "here", label: `Here (${hereCount})` },
-              { value: "elsewhere", label: `Elsewhere (${elsewhereFilterCount})` },
-            ]}
-          />
-          <Segmented
-            aria-label="Grid density"
-            value={density}
-            onChange={(v) => setDensity(v as Density)}
-            options={[
-              { value: "compact", label: "Compact" },
-              { value: "comfortable", label: "Cozy" },
-              { value: "large", label: "Large" },
-            ]}
-          />
-          {narrow && (
+          <Space wrap size={8} className="live-toolbar-controls">
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="Search cameras"
+              aria-label="Search cameras"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              style={{ width: 180 }}
+            />
             <Segmented
-              aria-label="Camera layout"
-              value={effectiveLayout}
-              onChange={(v) => setLayout(v as Layout)}
+              aria-label="Filter cameras"
+              value={filter}
+              onChange={(v) => setFilter(v as Filter)}
               options={[
-                { value: "list", label: "List" },
-                { value: "grid", label: "Grid" },
+                { value: "all", label: `All (${cameras.length})` },
+                { value: "here", label: `Here (${hereCount})` },
+                { value: "nothere", label: `Not here (${notHereCount})` },
               ]}
             />
-          )}
-          <Tooltip title="Play live video on motion and show stills otherwise">
-            <Button
-              icon={<ThunderboltOutlined />}
-              type={autoLive ? "primary" : "default"}
-              aria-label="Auto live"
-              aria-pressed={autoLive}
-              onClick={() => setAutoLive(!autoLive)}
-            >
-              {!narrow && "Auto live"}
-            </Button>
-          </Tooltip>
-          <Tooltip title="Refresh cameras and status">
-            <Button
-              icon={<ReloadOutlined />}
-              loading={loading}
-              disabled={loading}
-              onClick={() => void refresh()}
-              aria-label="Refresh cameras"
+            <Segmented
+              aria-label="Grid density"
+              value={density}
+              onChange={(v) => setDensity(v as Density)}
+              options={[
+                { value: "compact", label: "Compact" },
+                { value: "comfortable", label: "Cozy" },
+                { value: "large", label: "Large" },
+              ]}
             />
-          </Tooltip>
-          {supportsFullScreen && (
-            <Tooltip title={fullscreen ? "Exit fullscreen" : "Fullscreen (F)"}>
+            {narrow && (
+              <Segmented
+                aria-label="Camera layout"
+                value={effectiveLayout}
+                disabled={tiny}
+                onChange={(v) => setLayout(v as Layout)}
+                options={[
+                  { value: "list", label: "List" },
+                  { value: "grid", label: "Grid" },
+                ]}
+              />
+            )}
+            <Tooltip title="Play live video on motion and show stills otherwise">
               <Button
-                icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-                onClick={toggleFullscreen}
-                aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                icon={<ThunderboltOutlined />}
+                type={autoLive ? "primary" : "default"}
+                aria-label="Auto live"
+                aria-pressed={autoLive}
+                onClick={() => setAutoLive(!autoLive)}
+              >
+                {!narrow && "Auto live"}
+              </Button>
+            </Tooltip>
+            <Tooltip title="Refresh cameras and status">
+              <Button
+                icon={<ReloadOutlined />}
+                loading={loading}
+                disabled={loading}
+                onClick={() => void refresh()}
+                aria-label="Refresh cameras"
               />
             </Tooltip>
-          )}
-        </Space>
+            {supportsFullScreen && (
+              <Tooltip title={fullscreen ? "Exit fullscreen" : "Fullscreen (F)"}>
+                <Button
+                  icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                  onClick={toggleFullscreen}
+                  aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                />
+              </Tooltip>
+            )}
+          </Space>
+        </div>
+
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            title="The last refresh failed"
+            description={error}
+            style={{ marginBottom: 16 }}
+            action={
+              <Button size="small" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            }
+          />
+        )}
+
+        {overviewError && (
+          <Alert
+            type="warning"
+            showIcon
+            title="Camera status is unavailable"
+            description={overviewError}
+            style={{ marginBottom: 16 }}
+            action={
+              <Button size="small" onClick={() => void refresh()}>
+                Try again
+              </Button>
+            }
+          />
+        )}
+
+        {unknownCamera && (
+          <Alert
+            type="warning"
+            showIcon
+            className="live-unknown-camera"
+            title="Camera not found"
+            description={`No camera named "${expanded}" is in the pool. The camera wall is shown instead.`}
+            style={{ marginBottom: 16 }}
+            action={
+              <Button size="small" onClick={() => openCamera(undefined)}>
+                Dismiss
+              </Button>
+            }
+          />
+        )}
+
+        {shown.length === 0 ? (
+          <Empty description="No cameras match the filters." style={{ padding: "48px 0" }}>
+            <Button
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+              }}
+            >
+              Clear filters
+            </Button>
+          </Empty>
+        ) : (
+          <Row gutter={[16, 16]}>
+            {shown.map((c) => (
+              <Col key={c.name} {...cols} className="live-card-col">
+                <LiveCameraCard
+                  camera={c}
+                  expanded={expanded === c.name}
+                  autoLive={autoLive}
+                  overviewReady={overviewReady}
+                  onExpand={openCamera}
+                  onNotify={notify}
+                />
+              </Col>
+            ))}
+          </Row>
+        )}
+
+        {liveCamera && <LiveCameraModal camera={liveCamera} onClose={() => openCamera(undefined)} />}
       </div>
-
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          title="The last refresh failed"
-          description={error}
-          style={{ marginBottom: 16 }}
-          action={
-            <Button size="small" onClick={() => void refresh()}>
-              Try again
-            </Button>
-          }
-        />
-      )}
-
-      {overviewError && (
-        <Alert
-          type="warning"
-          showIcon
-          title="Camera status is unavailable"
-          description={overviewError}
-          style={{ marginBottom: 16 }}
-          action={
-            <Button size="small" onClick={() => void refresh()}>
-              Try again
-            </Button>
-          }
-        />
-      )}
-
-      {shown.length === 0 ? (
-        <Empty description="No cameras match the filters." style={{ padding: "48px 0" }}>
-          <Button
-            onClick={() => {
-              setQuery("");
-              setFilter("all");
-            }}
-          >
-            Clear filters
-          </Button>
-        </Empty>
-      ) : (
-        <Row gutter={[16, 16]}>
-          {shown.map((c) => (
-            <Col key={c.name} {...cols}>
-              <LiveCameraCard
-                camera={c}
-                expanded={expanded === c.name}
-                autoLive={autoLive}
-                overviewReady={overviewReady}
-                onExpand={openCamera}
-                onNotify={notify}
-              />
-            </Col>
-          ))}
-        </Row>
-      )}
-
-      {liveCamera && <LiveCameraModal camera={liveCamera} onClose={() => openCamera(undefined)} />}
-    </div>
+    </ConfigProvider>
   );
 }

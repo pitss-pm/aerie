@@ -51,12 +51,23 @@ export default function EventClipPlayer({ event }: { event: EventRow }) {
           type="warning"
           showIcon
           title="Seekable playback is not available for this clip."
-          description={`Playing the download stream instead; seeking may not work.${player.error ? ` (${player.error})` : ""}`}
-          action={
-            <Button size="small" icon={<ReloadOutlined />} onClick={retryVod}>
-              Try seekable playback
-            </Button>
+          description={
+            <Flex vertical gap={8} align="flex-start" style={{ minWidth: 0, width: "100%" }}>
+              <span style={{ overflowWrap: "anywhere" }}>
+                Playing the download stream instead; seeking may not work.
+                {player.error ? ` (${player.error})` : ""}
+              </span>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                onClick={retryVod}
+                style={{ whiteSpace: "normal", height: "auto", maxWidth: "100%", textAlign: "left" }}
+              >
+                Try seekable playback
+              </Button>
+            </Flex>
           }
+          style={{ alignItems: "flex-start" }}
         />
         {fallbackError ? (
           <Alert type="error" showIcon title="The clip cannot be played" description={fallbackError} />
