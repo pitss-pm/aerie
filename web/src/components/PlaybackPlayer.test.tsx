@@ -126,6 +126,35 @@ describe("PlaybackPlayer", () => {
     expect(screen.getByRole("radio", { name: "8×" })).toBeChecked();
   });
 
+  it("clamps the Settings default to the browser's supported rates on Safari", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    );
+    localStorage.setItem("playbackRate", "8");
+    const { video } = renderPlayer();
+    expect(video.playbackRate).toBe(2);
+    expect(screen.getByRole("radio", { name: "2×" })).toBeChecked();
+    expect(screen.queryByRole("radio", { name: "8×" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "0.5×" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "1×" })).toBeInTheDocument();
+  });
+
+  it("falls through to the Settings default when the stored player rate is unsupported", () => {
+    localStorage.setItem("playbackRate", "8");
+    localStorage.setItem(PLAYBACK_RATE_KEY, "3");
+    const { video } = renderPlayer();
+    expect(video.playbackRate).toBe(8);
+    expect(screen.getByRole("radio", { name: "8×" })).toBeChecked();
+  });
+
+  it("keeps a valid stored player rate ahead of the Settings default", () => {
+    localStorage.setItem("playbackRate", "8");
+    localStorage.setItem(PLAYBACK_RATE_KEY, "2");
+    const { video } = renderPlayer();
+    expect(video.playbackRate).toBe(2);
+    expect(screen.getByRole("radio", { name: "2×" })).toBeChecked();
+  });
+
   it("skips back and forward ten seconds", () => {
     const { video } = renderPlayer();
 

@@ -15,7 +15,7 @@ import {
   ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
-import { Link, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useTheme, type Mode } from "./theme";
 import StatusBar from "./components/StatusBar";
 import NotFound from "./components/NotFound";
@@ -208,6 +208,13 @@ export default function App() {
                 <Route path="/playback" element={<Playback />} />
                 <Route path="/review" element={<Review />} />
                 <Route path="/settings" element={<Settings />} />
+                {/* Old bookmark forms: the Settings sections used to be plain
+                    fragments (#memory, #features…). Land on the canonical deep
+                    link in the Settings page. */}
+                <Route path="/cameras" element={<Navigate to="/settings?tab=cameras" replace />} />
+                <Route path="/storage" element={<Navigate to="/settings?tab=storage" replace />} />
+                <Route path="/memory" element={<Navigate to="/settings?tab=memory" replace />} />
+                <Route path="/features" element={<Navigate to="/settings?tab=features" replace />} />
                 <Route path="/system" element={<System />} />
                 <Route path="/mesh" element={<Mesh />} />
                 <Route path="*" element={<NotFound />} />

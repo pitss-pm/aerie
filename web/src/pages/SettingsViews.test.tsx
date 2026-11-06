@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Settings from "./Settings";
-import { makeConfig, makeSettings } from "./settings/testData";
+import { makeConfig, makeDiscovery, makeRetention, makeSettings } from "./settings/testData";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
 
 function textResponse(body: string, status = 200, statusText = "OK"): Response {
@@ -28,6 +28,8 @@ function stubViewsFetch(overrides: Record<string, () => Response> = {}) {
   return stubFetch((url, init) => {
     if (overrides[url]) return overrides[url]();
     if (url === "/api/aerie/settings" && (!init || init.method === "GET")) return jsonResponse(makeSettings());
+    if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
+    if (url === "/api/aerie/discovery") return jsonResponse(makeDiscovery());
     if (url === "/api/config") return jsonResponse(makeConfig());
     if (url === "/api/users") return jsonResponse([{ username: "admin", role: "admin" }]);
     if (url === "/api/profile") return jsonResponse({ username: "admin", role: "admin" });
@@ -124,7 +126,7 @@ describe("Settings navigation and read-only views", () => {
     // Camera-scoped views keep a camera in the URL and switch with the selector.
     await user.click(screen.getByRole("tab", { name: "Camera settings" }));
     expect(await screen.findByText("Streams")).toBeInTheDocument();
-    expect(window.location.hash).toBe("#/settings?page=camera-settings");
+    expect(window.location.hash).toBe("#/settings?page=camera-settings&camera=cam0");
     expect(screen.getByText("Aerie backend does not support editing this yet")).toBeInTheDocument();
     expect(screen.getByText("rtsp://127.0.0.1:8554/cam0")).toBeInTheDocument();
     expect(screen.getByText("1280 × 720")).toBeInTheDocument();
@@ -210,5 +212,119 @@ describe("Settings navigation and read-only views", () => {
     fail = false;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect((await screen.findAllByRole("cell", { name: "admin" })).length).toBeGreaterThan(0);
+  });
+
+  it("shows camera-scoped pages with an unknown ?camera= by naming the fallback camera and updating the URL", async () => {
+    window.history.replaceState(null, "", "/aerie/#/settings?page=camera-settings&camera=ghost");
+    stubViewsFetch();
+    render(<Settings />);
+
+    expect(await screen.findByText("Streams")).toBeInTheDocument();
+    expect(await screen.findByText("Camera ghost was not found")).toBeInTheDocument();
+    expect(screen.getByText("Showing cam0 instead.")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings?page=camera-settings&camera=cam0"));
+    expect(screen.getByText("rtsp://127.0.0.1:8554/cam0")).toBeInTheDocument();
+  });
+
+  it("adds the auto-selected camera to the URL when a camera-scoped page has no ?camera=", async () => {
+    window.history.replaceState(null, "", "/aerie/#/settings?page=masks-zones");
+    stubViewsFetch();
+    render(<Settings />);
+
+    expect(await screen.findByText("driveway")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toBe("#/settings?page=masks-zones&camera=cam0"));
+  });
+
+  it("explains a missing nvr.config without raw 404s, and Debug/Users still show node facts", async () => {
+    stubViewsFetch({
+      "/api/config": () =>
+        jsonResponse(
+          { message: "This node has no nvr.config, so there is no camera configuration to read." },
+          404,
+          "Not Found",
+        ),
+    });
+
+    window.history.replaceState(null, "", "/aerie/#/settings?page=enrichments");
+    const first = render(<Settings />);
+    expect(await screen.findByText("Configuration is not available on this node")).toBeInTheDocument();
+    expect(
+      screen.getByText("This node has no nvr.config, so there is no camera configuration to read. The other Settings tabs still work."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Not Found")).not.toBeInTheDocument();
+    expect(screen.queryByText("404 page not found")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    first.unmount();
+
+    window.history.replaceState(null, "", "/aerie/#/settings?page=debug");
+    const second = render(<Settings />);
+    expect(await screen.findByText("0.16.3-aerie")).toBeInTheDocument();
+    expect(await screen.findByText("ok · lab")).toBeInTheDocument();
+    expect(await screen.findByText("person")).toBeInTheDocument();
+    expect(await screen.findByText("Configuration is not available on this node")).toBeInTheDocument();
+    expect(screen.queryByText(/404 page not found|Not Found/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    second.unmount();
+
+    window.history.replaceState(null, "", "/aerie/#/settings?page=users");
+    render(<Settings />);
+    expect((await screen.findAllByRole("cell", { name: "admin" })).length).toBeGreaterThan(0);
+    expect(screen.getByText("User management")).toBeInTheDocument();
+  });
+
+  it("surfaces a config reload failure after values were loaded, keeps them marked stale, and clears on retry", async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    let version = "jinav1";
+    stubViewsFetch({
+      "/api/config": () => {
+        if (fail) return jsonResponse({ message: "config service is down" }, 500, "Internal Server Error");
+        return jsonResponse({ ...makeConfig(), semantic_search: { enabled: false, model: version, model_size: "small" } });
+      },
+    });
+    window.history.replaceState(null, "", "/aerie/#/settings?page=enrichments");
+    render(<Settings />);
+
+    expect(await screen.findByText("jinav1")).toBeInTheDocument();
+    expect(screen.queryByText("The configuration cannot be read")).not.toBeInTheDocument();
+
+    // Leave and re-enter: reload fails but the old config is still in memory.
+    fail = true;
+    await user.click(screen.getByRole("tab", { name: "Storage" }));
+    expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Enrichments" }));
+    expect(await screen.findByText("The configuration cannot be read")).toBeInTheDocument();
+    expect(screen.getByText(/config service is down\. Showing the last loaded values\./)).toBeInTheDocument();
+    expect(screen.getByText("jinav1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+
+    // Retrying succeeds: the alert clears and the new values are shown.
+    fail = false;
+    version = "jinav2";
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("The configuration cannot be read")).not.toBeInTheDocument());
+    expect(screen.getByText("jinav2")).toBeInTheDocument();
+  });
+
+  it("shows the reload failure in Debug after pressing Reload", async () => {
+    const user = userEvent.setup();
+    let fail = false;
+    stubViewsFetch({
+      "/api/config": () =>
+        fail
+          ? jsonResponse({ message: "config service is down" }, 500, "Internal Server Error")
+          : jsonResponse(makeConfig()),
+    });
+    window.history.replaceState(null, "", "/aerie/#/settings?page=debug&camera=cam0");
+    render(<Settings />);
+
+    expect(await screen.findByText("0.16.3-aerie")).toBeInTheDocument();
+    fail = true;
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    expect(await screen.findByText("The configuration cannot be read")).toBeInTheDocument();
+    expect(screen.getByText(/config service is down\. Showing the last loaded values\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    // Old values remain visible while the alert says they are stale.
+    expect(screen.getByText("cpu1")).toBeInTheDocument();
   });
 });

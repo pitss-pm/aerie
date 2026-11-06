@@ -33,7 +33,7 @@ export default function TogetherSummary({
   const lines = !rate
     ? ["Waiting for camera data to estimate."]
     : [
-        `${n} cameras send ${(rate / 1e6).toFixed(2)} MB a second, about ${sizeLabel(rate * 86400)} a day.`,
+        `${n} ${n === 1 ? "camera sends" : "cameras send"} ${(rate / 1e6).toFixed(2)} MB a second, about ${sizeLabel(rate * 86400)} a day.`,
         `Video reaches storage about ${ago(span)} after it was recorded, in files of about ${sizeLabel(
           each * span,
         )}: roughly ${Math.round((n * 86400) / span).toLocaleString()} files a day. A crash can lose up to ${ago(span)}.`,

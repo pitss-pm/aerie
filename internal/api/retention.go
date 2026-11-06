@@ -22,13 +22,27 @@ func retentionError(w http.ResponseWriter, err error) {
 	}
 }
 
+// retentionCameras lists the camera names retention can override. A node
+// without nvr.config has no conf().Cameras, so fall back to the cameras in the
+// pool, and never return a nil slice (JSON null) to the UI.
+func (a *nvrAPI) retentionCameras() []string {
+	cams := a.conf().Cameras
+	if len(cams) == 0 {
+		cams = a.s.n.Pool().CameraNames()
+	}
+	if cams == nil {
+		return []string{}
+	}
+	return cams
+}
+
 func (a *nvrAPI) getRetention(w http.ResponseWriter, _ *http.Request) {
 	s, err := a.s.n.Archive().Settings()
 	if err != nil {
 		retentionError(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"settings": s, "storage": a.s.n.Archive().Stats(), "cameras": a.conf().Cameras})
+	writeJSON(w, map[string]any{"settings": s, "storage": a.s.n.Archive().Stats(), "cameras": a.retentionCameras()})
 }
 
 func (a *nvrAPI) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {

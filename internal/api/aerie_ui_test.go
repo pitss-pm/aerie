@@ -181,8 +181,11 @@ func TestStandaloneLogin(t *testing.T) {
 	if r := do("GET", "/api/aerie/overview", "", c); r.StatusCode != http.StatusOK {
 		t.Fatalf("overview with a session: %d", r.StatusCode)
 	}
-	if r := do("GET", "/aerie/mesh", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login" {
+	if r := do("GET", "/aerie/mesh", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login?next=%2Faerie%2Fmesh" {
 		t.Fatalf("static page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := do("GET", "/aerie/settings?tab=memory", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login?next=%2Faerie%2Fsettings%3Ftab%3Dmemory" {
+		t.Fatalf("static settings page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
 	if r := do("GET", "/aerie/mesh", "", c); r.StatusCode != http.StatusOK {
 		t.Fatalf("static page with a session: %d", r.StatusCode)

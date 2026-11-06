@@ -8,6 +8,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type Dispatch,
   type ReactNode,
@@ -67,14 +68,22 @@ function LocalDraftsProvider({
     settings ? recDraftFrom(settings) : { segment: null, hot: null },
   );
 
-  // A full reload gives fresh settings objects and resets the drafts; a
-  // system-only refresh keeps these references, so typed values survive.
+  // Reset the files/recording drafts only when the saved values actually
+  // changed, not whenever a reload replaces the settings object identities.
+  const filesSnapshot = settings ? JSON.stringify(filesDraftFrom(settings)) : null;
+  const recSnapshot = settings ? JSON.stringify(recDraftFrom(settings)) : null;
+  const lastFiles = useRef(filesSnapshot);
+  const lastRec = useRef(recSnapshot);
   useEffect(() => {
-    if (settings) setFiles(filesDraftFrom(settings));
-  }, [settings?.files]);
+    if (!settings || filesSnapshot === lastFiles.current) return;
+    lastFiles.current = filesSnapshot;
+    setFiles(filesDraftFrom(settings));
+  }, [settings, filesSnapshot]);
   useEffect(() => {
-    if (settings) setRec(recDraftFrom(settings));
-  }, [settings?.recording]);
+    if (!settings || recSnapshot === lastRec.current) return;
+    lastRec.current = recSnapshot;
+    setRec(recDraftFrom(settings));
+  }, [settings, recSnapshot]);
 
   return <DraftsContext.Provider value={{ files, setFiles, rec, setRec }}>{children}</DraftsContext.Provider>;
 }
@@ -82,17 +91,25 @@ function LocalDraftsProvider({
 export function useFilesDraft(settings: SettingsData): [FilesDraft, Dispatch<SetStateAction<FilesDraft>>] {
   const ctx = useContext(DraftsContext);
   const [local, setLocal] = useState<FilesDraft>(() => filesDraftFrom(settings));
+  const savedSnapshot = JSON.stringify(filesDraftFrom(settings));
+  const lastSaved = useRef(savedSnapshot);
   useEffect(() => {
-    if (!ctx) setLocal(filesDraftFrom(settings));
-  }, [ctx, settings.files]);
+    if (ctx || savedSnapshot === lastSaved.current) return;
+    lastSaved.current = savedSnapshot;
+    setLocal(filesDraftFrom(settings));
+  }, [ctx, savedSnapshot, settings]);
   return ctx ? [ctx.files, ctx.setFiles] : [local, setLocal];
 }
 
 export function useRecDraft(settings: SettingsData): [RecDraft, Dispatch<SetStateAction<RecDraft>>] {
   const ctx = useContext(DraftsContext);
   const [local, setLocal] = useState<RecDraft>(() => recDraftFrom(settings));
+  const savedSnapshot = JSON.stringify(recDraftFrom(settings));
+  const lastSaved = useRef(savedSnapshot);
   useEffect(() => {
-    if (!ctx) setLocal(recDraftFrom(settings));
-  }, [ctx, settings.recording]);
+    if (ctx || savedSnapshot === lastSaved.current) return;
+    lastSaved.current = savedSnapshot;
+    setLocal(recDraftFrom(settings));
+  }, [ctx, savedSnapshot, settings]);
   return ctx ? [ctx.rec, ctx.setRec] : [local, setLocal];
 }
