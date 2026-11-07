@@ -7,6 +7,8 @@ import type { LostNode, MeshLink, Overview, OverviewNode } from "./types";
 export type WireKind = "in" | "out" | "peer" | "idle" | "weak";
 
 export type MapWire = {
+  // id names the wire's endpoints, not its kind or position, so React keeps the
+  // same element (and keyboard focus and tooltip) when a wire changes state.
   id: string;
   kind: WireKind;
   d: string;
@@ -163,6 +165,7 @@ export function buildMap(o: Overview, lost: LostNode[], width: number, now: numb
 
   const wires: MapWire[] = [];
   const pushWire = (
+    id: string,
     kind: WireKind,
     d: string,
     strokeWidth: number,
@@ -170,7 +173,7 @@ export function buildMap(o: Overview, lost: LostNode[], width: number, now: numb
     ids: string[],
     flow: number | null,
   ) => {
-    wires.push({ id: `${kind}-${wires.length}`, kind, d, strokeWidth, flow: flow && flow > 0 ? flow : null, label, ids });
+    wires.push({ id, kind, d, strokeWidth, flow: flow && flow > 0 ? flow : null, label, ids });
   };
 
   const cameras: MapCamera[] = [];
@@ -186,6 +189,7 @@ export function buildMap(o: Overview, lost: LostNode[], width: number, now: numb
       spread.set(id, k + 1);
       const ty = nodeY(n) + (k - (mates - 1) / 2) * Math.min(10, 64 / mates);
       pushWire(
+        `cam-${c.name}`,
         on ? "in" : "idle",
         curve(camW + 1, y, nodeX, ty),
         on ? thick(c.rate) : 1.5,
@@ -227,6 +231,7 @@ export function buildMap(o: Overview, lost: LostNode[], width: number, now: numb
       const sy = H / 2 + (i - (nodes.length - 1) / 2) * Math.min(16, 70 / Math.max(nodes.length, 1));
       const up = l.upload || 0;
       pushWire(
+        `out-${n.id}`,
         o.storage.error && n.self ? "weak" : up ? "out" : "idle",
         curve(nodeX + nodeW, y, stoX, sy),
         thick(up),
@@ -298,10 +303,10 @@ export function buildMap(o: Overview, lost: LostNode[], width: number, now: numb
         ? `M${x} ${y1}L${x} ${y2}`
         : `M${nodeX + nodeW} ${nodeY(i) + 24}C${side + 14} ${nodeY(i) + 24} ${side + 14} ${nodeY(j) - 24} ${nodeX + nodeW} ${nodeY(j) - 24}`;
       const label = `${n.id} ↔ ${m.id}\nLatency ${ms(rtt)}\n${hopText(hops)}\n${(loss * 100).toFixed(0)}% of heartbeats lost`;
-      pushWire(weak ? "weak" : "peer", d, 2.5, label, [n.id, m.id], 1);
+      pushWire(`peer-${n.id}-${m.id}`, weak ? "weak" : "peer", d, 2.5, label, [n.id, m.id], 1);
       if (near) {
         const text = ms(rtt) + (hops >= 0 ? " · " + hopText(hops) : "") + (weak ? " · weak" : "");
-        peerLabels.push({ id: `peer-label-${i}-${j}`, x: x + 10, y: (y1 + y2) / 2 + 4, text, label, ids: [n.id, m.id] });
+        peerLabels.push({ id: `peer-label-${n.id}-${m.id}`, x: x + 10, y: (y1 + y2) / 2 + 4, text, label, ids: [n.id, m.id] });
       }
     }
   }

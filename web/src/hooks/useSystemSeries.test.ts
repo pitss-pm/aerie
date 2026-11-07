@@ -3,6 +3,7 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { buildSample, useSystemSeries } from "./useSystemSeries";
 import { richOverview, richStatus } from "../test/systemFixtures";
 import type { SystemStatus } from "./useSystemStatus";
+import type { Overview } from "./useSystemOverview";
 
 afterEach(() => {
   cleanup();
@@ -59,9 +60,9 @@ describe("buildSample", () => {
     expect(sample.pendingBytes).toBeNull();
   });
 
-  it("falls back to Aerie camera and upload rates when machine network counters are unknown", () => {
+  it("falls back to this node's own camera and upload rates when machine network counters are unknown", () => {
     const status: SystemStatus = { ...richStatus, mesh: undefined };
-    const overview = {
+    const overview: Overview = {
       ...richOverview,
       mesh: false,
       nodes: [
@@ -77,6 +78,19 @@ describe("buildSample", () => {
             net_out: -1,
             disk_read: -1,
             disk_write: -1,
+            cameras: { cam0: 250_000 },
+          },
+        },
+        {
+          ...richOverview.nodes[1],
+          load: {
+            cores: 4,
+            cpu: 40,
+            own: 5,
+            upload: 80_000,
+            net_in: -1,
+            net_out: -1,
+            cameras: { cam1: 100_000 },
           },
         },
       ],
@@ -89,8 +103,43 @@ describe("buildSample", () => {
     expect(sample.cpu).toBeNull();
     expect(sample.own).toBe(0.4);
     expect(sample.netWhole).toBe(false);
-    expect(sample.netIn).toBe(350_000);
+    // Only cam0 streams on this node; cam1's 100 KB/s runs on another member.
+    expect(sample.netIn).toBe(250_000);
     expect(sample.netOut).toBe(150_000);
+  });
+
+  it("shows no fallback network input when this node streams no cameras", () => {
+    const overview = {
+      ...richOverview,
+      nodes: [
+        {
+          ...richOverview.nodes[0],
+          load: {
+            cores: 4,
+            cpu: -1,
+            own: 0.4,
+            upload: 150_000,
+            net_in: -1,
+            net_out: -1,
+          },
+        },
+      ],
+      cameras: [{ ...richOverview.cameras[1], rate: 100_000 }],
+    };
+    const sample = buildSample(richStatus, overview, 50);
+    expect(sample.netWhole).toBe(false);
+    expect(sample.netIn).toBeNull();
+    expect(sample.netOut).toBe(150_000);
+  });
+
+  it("uses overview camera rates only when the self load snapshot is absent", () => {
+    const overview = {
+      ...richOverview,
+      nodes: [{ ...richOverview.nodes[0], load: undefined }],
+    };
+    const sample = buildSample(richStatus, overview, 50);
+    expect(sample.netIn).toBe(350_000);
+    expect(sample.netOut).toBeNull();
   });
 
   it("has no load figures when the overview is missing", () => {

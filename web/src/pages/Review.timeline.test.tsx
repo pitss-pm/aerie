@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import dayjs from "dayjs";
 import Review from "./Review";
 import type { Camera, Event } from "../types";
@@ -223,5 +223,105 @@ describe("Review shared timeline", () => {
     // Clearing the chip restores every card.
     fireEvent.click(screen.getByLabelText("Clear time selection"));
     expect(cardIds()).toHaveLength(3);
+  });
+
+  it("keeps zoom, visible window and playhead across a rolling Last 24 Hours tick", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const base = Date.UTC(2026, 11, 22, 15, 30, 0) / 1000;
+    vi.setSystemTime(base * 1000);
+    const config = {
+      ui: { time_format: "24hour", timezone: "UTC" },
+      cameras: { cam0: { zones: { porch: {} } }, cam1: { zones: { drive: {} } } },
+      camera_groups: {},
+      zones: {},
+    };
+    const eventAt = (h: number, m: number) => Math.floor(Date.UTC(2026, 11, 22, h, m, 0) / 1000);
+    const ev: Event = { ...person, start_time: eventAt(3, 15), end_time: eventAt(3, 20) };
+    const binStart = Math.floor(eventAt(3, 10) / 300) * 300;
+    const calls: string[] = [];
+    stubFetch((url, init) => {
+      calls.push(url);
+      if (url === "/api/config") return jsonResponse(config);
+      if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url === "/api/labels") return jsonResponse(["person", "car", "motion"]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+      if (url.startsWith("/api/review/activity/motion?")) {
+        return jsonResponse([{ start_time: binStart, motion: 60, camera: "cam0" }]);
+      }
+      if (url.startsWith("/api/events?") && !init?.method) return jsonResponse([ev]);
+      throw new Error(`unexpected request ${init?.method ?? "GET"} ${url}`);
+    });
+    window.history.replaceState(null, "", "/#/review");
+    render(<Review />);
+    await screen.findByRole("button", { name: /person on cam0 at 03:15:00/ }, { timeout: 5000 });
+
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    mockRect(track);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("03:00 – 04:00");
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuetext", "03:05");
+
+    const callsBefore = calls.filter((u) => u.startsWith("/api/events?")).length;
+    await act(async () => {
+      vi.setSystemTime((base + 31) * 1000);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(calls.filter((u) => u.startsWith("/api/events?")).length).toBeGreaterThan(callsBefore),
+    );
+
+    // The rolling refresh slid the window by 31 s: zoom, visible window and
+    // the playhead stay where the user put them.
+    expect(screen.getByText("1h")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("03:00 – 04:00");
+    expect(track).toHaveAttribute("aria-valuetext", "03:05");
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+    const latestEvents = [...calls].reverse().find((u) => u.startsWith("/api/events?"))!;
+    expect(new URLSearchParams(latestEvents.split("?")[1]).get("after")).toBe(String(base + 31 - 86400));
+    expect(new URLSearchParams(latestEvents.split("?")[1]).get("before")).toBe(String(base + 31));
+
+    // A real range change still resets zoom and playhead.
+    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    await waitFor(() => expect(screen.getByText("24h")).toBeInTheDocument());
+    expect(document.querySelector(".timeline-view-range")).toBeNull();
+    expect(screen.queryByTestId("timeline-cursor")).toBeNull();
+  });
+
+  it("keeps the keyboard cursor and selection inside the zoomed window", async () => {
+    stubFetch((url, init) => {
+      if (url === "/api/config") return jsonResponse(CONFIG);
+      if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url === "/api/labels") return jsonResponse(["person", "motion"]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+      if (url.startsWith("/api/review/activity/motion?")) return jsonResponse(bins);
+      if (url.startsWith("/api/events?") && !init?.method) return jsonResponse([person, motion]);
+      throw new Error(`unexpected request ${init?.method ?? "GET"} ${url}`);
+    });
+    renderDay();
+    await screen.findByRole("button", { name: /person on cam0/ }, { timeout: 5000 });
+    const track = screen.getByRole("slider", { name: /Motion and events timeline/i });
+    mockRect(track);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
+
+    fireEvent.focus(track);
+    fireEvent.keyDown(track, { key: "ArrowRight" });
+    expect(track).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60));
+    expect(track).toHaveAttribute("aria-valuetext", "11:35");
+    expect(screen.getByText("Cursor 11:35:00")).toBeInTheDocument();
+    expect(screen.getByTestId("timeline-cursor")).toBeInTheDocument();
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("11:35");
+    expect(tip).toHaveTextContent("Enter selects 11:35 – 11:40");
+
+    fireEvent.keyDown(track, { key: "Enter" });
+    expect(screen.getAllByText("11:35 – 11:40").length).toBeGreaterThan(0);
+    expect(screen.getByText("No events in the selected time range.")).toBeInTheDocument();
+    expect(document.querySelector(".timeline-view-range")).toHaveTextContent("11:30 – 12:30");
   });
 });

@@ -12,6 +12,8 @@ export default function EventActivityCalendar({
   selectedDay,
   loading,
   error,
+  ui = {},
+  today,
   onSelectDay,
   onLast24Hours,
   onAllTime,
@@ -20,11 +22,15 @@ export default function EventActivityCalendar({
   selectedDay?: string;
   loading?: boolean;
   error?: string;
+  ui?: UiConfig;
+  // Configured-zone calendar day (YYYY-MM-DD); defaults to today in ui.timezone.
+  today?: string;
   onSelectDay: (day: string) => void;
   onLast24Hours: () => void;
   onAllTime: () => void;
 }) {
   const { token } = theme.useToken();
+  const todayDay = today ?? dayOf(Date.now() / 1000, ui);
   return (
     <div data-testid="event-activity-calendar" style={{ width: 300 }}>
       <Flex justify="space-between" align="center" gap={8} style={{ marginBottom: 8 }}>
@@ -45,8 +51,8 @@ export default function EventActivityCalendar({
       )}
       <Calendar
         fullscreen={false}
-        value={selectedDay ? dayjs(selectedDay) : dayjs()}
-        disabledDate={(d) => d.isAfter(dayjs(), "day")}
+        value={selectedDay ? dayjs(selectedDay) : dayjs(todayDay)}
+        disabledDate={(d) => d.format("YYYY-MM-DD") > todayDay}
         onSelect={(d, info) => {
           if (info.source === "date") onSelectDay(d.format("YYYY-MM-DD"));
         }}
@@ -56,10 +62,11 @@ export default function EventActivityCalendar({
           const data = days[day];
           const events = data?.events ?? 0;
           const recordings = !!data?.recordings;
+          const isToday = day === todayDay;
           return (
             <div
               className={`ant-picker-cell-inner ant-picker-calendar-date${
-                info.today ? " ant-picker-calendar-date-today" : ""
+                isToday ? " ant-picker-calendar-date-today" : ""
               }`}
               data-calendar-day={day}
               data-calendar-events={events}

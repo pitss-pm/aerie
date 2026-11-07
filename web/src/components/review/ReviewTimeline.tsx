@@ -3,9 +3,9 @@
 // click a motion bin or drag to select a range, click an event span to jump to
 // its card, and use the keyboard to move the cursor, select and clear.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Event } from "../../types";
-import { BIN_SECONDS, binWindow, type MotionBin, type TimeSelection } from "../../lib/review";
+import { BIN_SECONDS, binWindow, type MotionBin, type TimeConfig, type TimeSelection } from "../../lib/review";
 import type { TimeRange } from "../../lib/timeline";
 import Timeline from "../timeline/Timeline";
 
@@ -19,6 +19,10 @@ type Props = {
   activeEventId?: string;
   onJumpToEvent: (event: Event) => void;
   compact?: boolean;
+  timeConfig?: TimeConfig;
+  // A rolling refresh moves from/before while this stays the same, so the
+  // playhead and zoom survive; a day or range change resets them.
+  resetKey?: string;
 };
 
 export default function ReviewTimeline({
@@ -31,12 +35,30 @@ export default function ReviewTimeline({
   activeEventId,
   onJumpToEvent,
   compact = false,
+  timeConfig,
+  resetKey,
 }: Props) {
   const [cursor, setCursor] = useState<number | null>(null);
+  const reset = resetKey ?? `${from}|${before}`;
+  const prevResetRef = useRef(reset);
 
-  // A new range starts with no playhead.
+  // Only a real range change starts with no playhead; sliding bounds keep it.
   useEffect(() => {
+    if (prevResetRef.current === reset) return;
+    prevResetRef.current = reset;
     setCursor(null);
+  }, [reset]);
+
+  // Keep the playhead inside the window when a rolling refresh slides it.
+  const clampCursor = (time: number | null) => {
+    if (time == null) return time;
+    if (time < from) return from;
+    if (time > before) return before;
+    return time;
+  };
+  useEffect(() => {
+    setCursor((current) => clampCursor(current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, before]);
 
   const range: TimeRange | undefined = selection ? { start: selection.start, end: selection.end } : undefined;
@@ -80,6 +102,8 @@ export default function ReviewTimeline({
       onSeek={handleSeek}
       onClearSelection={clearSelection}
       onEventActivate={(event) => onJumpToEvent(event as Event)}
+      timeConfig={timeConfig}
+      resetKey={reset}
     />
   );
 }

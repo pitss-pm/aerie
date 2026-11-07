@@ -35,7 +35,7 @@ describe("event calendar helpers", () => {
       "/api/events/summary?timezone=America%2FNew_York&cameras=front%2Cgarage&labels=person&zones=porch&groups=outside",
     );
     expect(urls.recordings).toBe(
-      "/api/recordings/summary?timezone=America%2FNew_York&cameras=front%2Cgarage",
+      "/api/recordings/summary?timezone=America%2FNew_York&cameras=front%2Cgarage&groups=outside",
     );
   });
 });

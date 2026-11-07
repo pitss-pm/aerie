@@ -117,7 +117,7 @@ test("Live shows the camera wall, filters, density, stream controls and expanded
   await expect(page.getByText("motion")).toBeVisible();
   await expect(page.getByText("active on nvr-b")).toBeVisible();
   await expect(page.locator(".cam-overlay")).toHaveText("CONNECTING", { timeout: 10000 });
-  await expect(page.locator(".live-counts")).toContainText("1 live · 1 elsewhere");
+  await expect(page.locator(".live-counts")).toContainText("1 live · 1 elsewhere · 1 unassigned");
 
   // Video-only stream metadata: no audio controls.
   await expect(page.getByRole("button", { name: "Unmute Front" })).toHaveCount(0);
@@ -133,7 +133,7 @@ test("Live shows the camera wall, filters, density, stream controls and expanded
 
   // Filter where cameras run.
   const pick = (label: string) => page.locator(".ant-segmented-item-label", { hasText: label }).click();
-  await pick("Elsewhere (2)");
+  await pick("Not here (2)");
   await expect(page.locator(".camera-card")).toHaveCount(2);
   await expect(page.getByText("Front", { exact: true })).toHaveCount(0);
   await pick("Here (1)");
@@ -321,8 +321,9 @@ test("Live shows disabled, unassigned and error cameras honestly and retries err
   await expect(page.locator(".camera-card")).toHaveCount(4);
   await expect(page.getByText("connection refused")).toBeVisible();
   await expect(page.getByText("Disabled in pool", { exact: true })).toBeVisible();
-  await expect(page.getByText("Recorded by nvr-b", { exact: true })).toBeVisible();
-  await expect(page.locator(".live-counts")).toContainText("1 live · 1 elsewhere · 1 disabled", { timeout: 10000 });
+  await expect(page.getByText("Assigned to nvr-b", { exact: true })).toBeVisible();
+  await expect(page.getByText(/active on nvr-b|Recorded by nvr-b/)).toHaveCount(0);
+  await expect(page.locator(".live-counts")).toContainText("1 live · 1 error · 1 elsewhere · 1 disabled", { timeout: 10000 });
   await expect(page.getByRole("button", { name: "Snapshot Garden" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Snapshot Garage" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Snapshot Front" })).toBeVisible();
@@ -404,5 +405,305 @@ test.describe("Live on a phone", () => {
     await page.getByRole("button", { name: "Expand Front" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Snapshot" })).toBeVisible();
+  });
+});
+
+test("Live fullscreen wall keeps tooltips, menus and expansion usable", async ({ page }) => {
+  await stubLive(page);
+  await page.goto("/aerie/");
+  await expect(page.locator(".camera-card")).toHaveCount(3);
+
+  await page.getByRole("button", { name: "Fullscreen" }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("live-shell");
+
+  // Tooltips and menus render inside the fullscreen element.
+  await page.getByRole("button", { name: "Refresh cameras" }).hover();
+  const tip = page.locator(".ant-tooltip").last();
+  await expect(tip).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      const el = document.fullscreenElement;
+      const tipEl = document.querySelector(".ant-tooltip");
+      return !!el && !!tipEl && el.contains(tipEl);
+    }),
+  ).toBe(true);
+
+  await page.locator(".cam-media").first().click({ button: "right" });
+  const menu = page.locator(".ant-dropdown-menu").last();
+  await expect(menu).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      const el = document.fullscreenElement;
+      const menuEl = document.querySelector(".ant-dropdown");
+      return !!el && !!menuEl && el.contains(menuEl);
+    }),
+  ).toBe(true);
+  await menu.getByText("Expand").click();
+
+  // Expanding from fullscreen leaves page fullscreen so the dialog is painted.
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  // A tile click in fullscreen also opens the dialog, including offline cards.
+  await page.getByRole("button", { name: "Fullscreen" }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("live-shell");
+  await page.getByRole("button", { name: "Open Garage" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.getByRole("button", { name: "Fullscreen" }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("live-shell");
+  await page.getByRole("button", { name: "More actions for Front" }).click();
+  const more = page.locator(".ant-dropdown-menu").last();
+  await expect(more).toBeVisible();
+  await page.getByRole("button", { name: "Open Front" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+});
+
+test("Live fullscreen expanded view keeps the Events link legible in light theme", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("aerie-ui-theme", "light"));
+  await stubLive(page);
+  await page.goto("/aerie/#/?camera=front");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Fullscreen" }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("live-expand-stage");
+  const stage = page.locator(".live-expand-stage");
+  await expect(stage).toHaveClass(/is-fullscreen/);
+
+  const link = dialog.getByRole("link", { name: /Events/ });
+  await expect(link).toBeVisible();
+  await expect.poll(() => link.evaluate((el) => getComputedStyle(el).color)).toBe("rgb(255, 255, 255)");
+  const stageBackground = await stage.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(stageBackground).toBe("rgb(0, 0, 0)");
+});
+
+test("Live retries a failed still on the next refresh and recovers", async ({ page }) => {
+  await page.clock.install();
+  await stubWebSocket(page);
+  await page.route("**/api/cameras", (route) =>
+    route.fulfill({
+      json: [{ name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 1 } }],
+    }),
+  );
+  await page.route("**/api/aerie/overview", (route) =>
+    route.fulfill({ json: { cameras: [{ ...overview.cameras[0], motion: false }] } }),
+  );
+  await page.route("**/api/go2rtc/streams/*", (route) =>
+    route.fulfill({ json: { producers: [{ medias: ["video, recvonly"] }], consumers: [] } }),
+  );
+  let latestCalls = 0;
+  await page.route("**/api/cameras/*/latest.jpg*", (route) => {
+    latestCalls += 1;
+    if (latestCalls === 1) return route.fulfill({ status: 404, json: { message: "no still yet" } });
+    return route.fulfill({ status: 200, contentType: "image/png", body: snapshotBody });
+  });
+  await page.goto("/aerie/");
+
+  await expect(page.getByText("No still frame available")).toBeVisible();
+  await expect(page.locator(".cam-still-retry")).toHaveText("Retrying automatically");
+  await page.clock.fastForward(31000);
+  await expect(page.locator(".cam-still img")).toBeVisible();
+  await expect(page.getByText("No still frame available")).toHaveCount(0);
+  expect(latestCalls).toBe(2);
+});
+
+test("Live expanded modal closes its stream while the tab is hidden and reconnects on return", async ({ page }) => {
+  await page.addInitScript(() => {
+    const sockets: Array<{ url: string; closed: boolean }> = [];
+    (window as unknown as { __sockets: typeof sockets }).__sockets = sockets;
+    class RecordingWebSocket {
+      binaryType = "";
+      readyState = 0;
+      closed = false;
+      onopen: (() => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        sockets.push(this);
+      }
+      send() {}
+      close() {
+        this.closed = true;
+        this.readyState = 3;
+      }
+    }
+    Object.defineProperty(window, "WebSocket", { configurable: true, writable: true, value: RecordingWebSocket });
+  });
+  await page.route("**/api/cameras", (route) =>
+    route.fulfill({
+      json: [{ name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 1 } }],
+    }),
+  );
+  await page.route("**/api/aerie/overview", (route) => route.fulfill({ json: overview }));
+  await page.route("**/api/cameras/*/latest.jpg*", (route) =>
+    route.fulfill({ status: 200, contentType: "image/png", body: snapshotBody }),
+  );
+  await page.route("**/api/go2rtc/streams/*", (route) =>
+    route.fulfill({ json: { producers: [{ medias: ["video, recvonly"] }], consumers: [] } }),
+  );
+  await page.goto("/aerie/#/?camera=front");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const sockets = () =>
+    page.evaluate(() => (window as unknown as { __sockets: Array<{ closed: boolean }> }).__sockets);
+  await expect.poll(async () => (await sockets()).length).toBe(1);
+  expect((await sockets())[0].closed).toBe(false);
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await sockets())[0].closed).toBe(true);
+  await expect(dialog.getByText("Stream paused")).toBeVisible();
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await sockets()).length).toBe(2);
+  expect((await sockets())[1].closed).toBe(false);
+});
+
+test("Live counts unassigned cameras and aligns the Not here filter", async ({ page }) => {
+  await stubLive(
+    page,
+    [
+      { name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 1 } },
+      { name: "yard", running_here: true, runtime: { state: "error", source: "rtsp", fps: 0, restarts: 3, last_error: "connection refused" } },
+      { name: "garage", owner: "nvr-b", running_here: false },
+      { name: "garden", running_here: false },
+      { name: "patio", running_here: false },
+    ],
+    {
+      cameras: [
+        { ...overview.cameras[0], name: "front", motion: true },
+        { ...overview.cameras[1], name: "garage" },
+        { ...overview.cameras[1], name: "yard", owner: "lab", active: "lab", rate: 0, fps: 0, motion: false, on: true },
+        { ...overview.cameras[1], name: "garden", owner: "lab", active: "", rate: 0, fps: 0, motion: false, on: false },
+      ],
+    },
+  );
+  await page.goto("/aerie/");
+  await expect(page.locator(".camera-card")).toHaveCount(5);
+  await expect(page.locator(".live-counts")).toContainText("1 live · 1 error · 1 elsewhere · 1 disabled · 1 unassigned");
+  await expect(page.getByText("Not here (3)", { exact: true })).toBeVisible();
+  await page.locator(".ant-segmented-item-label", { hasText: "Not here (3)" }).click();
+  await expect(page.locator(".camera-card")).toHaveCount(3);
+  await expect(page.locator(".live-card-name", { hasText: "Garage" })).toBeVisible();
+  await expect(page.locator(".live-card-name", { hasText: "Patio" })).toBeVisible();
+  await expect(page.locator(".live-card-name", { hasText: "Front" })).toHaveCount(0);
+});
+
+test("Live labels a pool owner as assigned, not active, when overview is unavailable", async ({ page }) => {
+  await stubWebSocket(page);
+  await page.route("**/api/cameras", (route) =>
+    route.fulfill({
+      json: [
+        { name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 1 } },
+        { name: "garden", owner: "lab", running_here: false },
+      ],
+    }),
+  );
+  await page.route("**/api/aerie/overview", (route) => route.fulfill({ status: 500, json: { message: "overview down" } }));
+  await page.route("**/api/cameras/*/latest.jpg*", (route) => route.fulfill({ status: 200, contentType: "image/png", body: snapshotBody }));
+  await page.route("**/api/go2rtc/streams/*", (route) =>
+    route.fulfill({ json: { producers: [{ medias: ["video, recvonly"] }], consumers: [] } }),
+  );
+  await page.goto("/aerie/");
+
+  await expect(page.getByText("Camera status is unavailable")).toBeVisible();
+  await expect(page.getByText("Assigned to lab", { exact: true })).toBeVisible();
+  await expect(page.getByText(/active on lab|Recorded by lab/)).toHaveCount(0);
+});
+
+test("Live explains an unknown camera link and keeps the fullscreen shortcut", async ({ page }) => {
+  await stubLive(page);
+  await page.goto("/aerie/#/?camera=missing");
+
+  await expect(page.getByText("Camera not found")).toBeVisible();
+  await expect(page.getByText(/No camera named "missing" is in the pool/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".camera-card")).toHaveCount(3);
+
+  await page.keyboard.press("f");
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.className ?? "")).toContain("live-shell");
+  await page.evaluate(() => document.exitFullscreen?.());
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByText("Camera not found")).toHaveCount(0);
+  await expect(page).not.toHaveURL(/camera=/);
+});
+
+test.describe("Live on a 320px phone", () => {
+  test.use({ viewport: { width: 320, height: 700 } });
+
+  test("falls back to one readable column and keeps tile overlays from overlapping", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("aerie-live-layout", "grid"));
+    await stubLive(
+      page,
+      [
+        { name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 1 } },
+        {
+          name: "yard",
+          running_here: true,
+          runtime: { state: "error", source: "rtsp", fps: 0, restarts: 3, last_error: "connection refused by rtsp://10.0.0.9/yard" },
+        },
+        { name: "garden", running_here: false },
+      ],
+      {
+        cameras: [
+          { ...overview.cameras[0], name: "front", motion: true },
+          { ...overview.cameras[1], name: "yard", owner: "lab", active: "lab", rate: 0, fps: 0, motion: false, on: true },
+        ],
+      },
+    );
+    await page.goto("/aerie/");
+    await expect(page.locator(".camera-card")).toHaveCount(3);
+    await expect(page.locator(".live-card-col").first()).toHaveClass(/ant-col-xs-24/);
+    const widths = await page.locator(".live-card-col").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+    for (const w of widths) expect(w).toBeGreaterThan(260);
+    const tops = await page.locator(".camera-card").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
+    expect(tops[1]).toBeGreaterThan(tops[0]);
+    await expect(page.locator(".cam-overlay").first()).toHaveText("CONNECTING", { timeout: 10000 });
+
+    const report = await page.evaluate(() => {
+      const intersects = (a: DOMRect, b: DOMRect) =>
+        !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+      const overlaps: string[] = [];
+      for (const media of Array.from(document.querySelectorAll(".cam-media"))) {
+        const box = media.getBoundingClientRect();
+        const overlay = media.querySelector(".cam-overlay")?.getBoundingClientRect();
+        const actions = media.querySelector(".cam-actions")?.getBoundingClientRect();
+        const bottom = media.querySelector(".cam-bottom")?.getBoundingClientRect();
+        if (overlay && actions && intersects(overlay, actions)) overlaps.push("overlay/actions");
+        if (overlay && bottom && intersects(overlay, bottom)) overlaps.push("overlay/bottom");
+        if (actions && bottom && intersects(actions, bottom)) overlaps.push("actions/bottom");
+        const error = media.querySelector(".cam-error-text");
+        if (error) {
+          const text = error.getBoundingClientRect();
+          if (text.left < box.left - 1 || text.right > box.right + 1 || text.top < box.top - 1 || text.bottom > box.bottom + 1) {
+            overlaps.push("error-outside");
+          }
+          if (bottom && intersects(text, bottom)) overlaps.push("error/bottom");
+        }
+      }
+      return {
+        overlaps,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        errorText: document.querySelector(".cam-error-text")?.textContent ?? "",
+      };
+    });
+    expect(report.overlaps).toEqual([]);
+    expect(report.overflow).toBeLessThanOrEqual(0);
+    expect(report.errorText).toBe("connection refused by rtsp://10.0.0.9/yard");
   });
 });

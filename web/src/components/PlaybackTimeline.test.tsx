@@ -219,9 +219,9 @@ describe("PlaybackTimeline", () => {
     setup({ from: utcFrom, before: utcBefore, recordings: utcRec, motion: [], events: [], clock: { hour12: true, timezone: "UTC" } });
     expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
       "12:00 AM",
-      "06:00 AM",
+      "6:00 AM",
       "12:00 PM",
-      "06:00 PM",
+      "6:00 PM",
       "12:00 AM",
     ]);
   });

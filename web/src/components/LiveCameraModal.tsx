@@ -21,16 +21,18 @@ import MsePlayer from "./MsePlayer";
 import LiveStreamStats from "./LiveStreamStats";
 import LiveZoomPan from "./LiveZoomPan";
 import { useFullscreen } from "../hooks/useFullscreen";
+import { useDocumentVisible } from "../hooks/useVisibility";
 import { count, rate as formatRate, size } from "../lib/format";
 import {
   downloadSnapshot,
-  elsewhereNode,
   parseStreamStatus,
   playableHere,
   prettyCameraName,
   streamBadge,
   supportsAudio,
   tileState,
+  whereActive,
+  whereAssigned,
   type LiveCamera,
   type StreamState,
   type StreamStats,
@@ -52,16 +54,20 @@ function pipAvailable(): boolean {
 
 // LiveCameraModal is the expanded view of one camera: a larger player with
 // its controls, fullscreen, PiP, zoom, snapshot, stream stats and the camera's
-// runtime details. The stream in the modal stays live even when the wall is
-// showing stills.
+// runtime details. The stream in the modal stays live while the wall is
+// showing stills, and pauses with the rest of the page when the tab is hidden.
 export default function LiveCameraModal({ camera: c, onClose }: Props) {
   const state = tileState(c);
   const here = playableHere(c);
   const pretty = prettyCameraName(c.name);
   const ov = c.overview;
   const runtimeState = c.runtime?.state;
+  const activeNode = whereActive(c);
+  const assignedNode = whereAssigned(c);
 
   const [paused, setPaused] = useState(false);
+  const visible = useDocumentVisible();
+  const streamPaused = paused || !visible;
   const [reloadKey, setReloadKey] = useState(0);
   const [muted, setMuted] = useState(true);
   const [stream, setStream] = useState<StreamState>({ status: "connecting" });
@@ -220,7 +226,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
   };
 
   const failed = here && (stream.status === "error" || (runtimeState === "error" && stream.status !== "live"));
-  const badge = paused ? "paused" : failed ? "error" : stream.status;
+  const badge = streamPaused ? "paused" : failed ? "error" : stream.status;
   const busy = badge === "connecting" || badge === "reconnecting";
   const errorText = stream.detail || c.runtime?.last_error || "The stream is not available";
   const fps = c.runtime?.fps ?? ov?.fps;
@@ -237,7 +243,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
     ) : state === "unassigned" ? (
       <Tag>unassigned</Tag>
     ) : state === "elsewhere" ? (
-      <Tag>on {elsewhereNode(c)}</Tag>
+      <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
       <Tag color="green">here</Tag>
     );
@@ -247,7 +253,9 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
       ? "Disabled in pool"
       : state === "unassigned"
         ? "Not assigned to a node"
-        : `Recorded by ${elsewhereNode(c)}`;
+        : activeNode
+          ? `Recorded by ${activeNode}`
+          : `Assigned to ${assignedNode}`;
 
   return (
     <Modal
@@ -258,6 +266,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
       centered
       destroyOnHidden
       keyboard={!fullscreen}
+      getContainer={() => document.body}
       className="live-expand-modal"
       title={
         <Space wrap size={8}>
@@ -274,7 +283,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
     >
       <div
         ref={stageRef}
-        className="live-expand-stage"
+        className={`live-expand-stage${fullscreen ? " is-fullscreen" : ""}`}
         style={
           fullscreen
             ? {
@@ -286,6 +295,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
                 flexDirection: "column",
                 justifyContent: "center",
                 background: "#000",
+                color: "#fff",
                 overflow: "hidden",
               }
             : undefined
@@ -301,7 +311,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
                 <MsePlayer
                   camera={c.name}
                   videoRef={videoRef}
-                  paused={paused}
+                  paused={streamPaused}
                   reloadKey={reloadKey}
                   muted={mutedValue}
                   label={`${pretty} live stream`}
@@ -324,7 +334,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
               {badge === "error" && (
                 <div className="cam-center cam-error">
                   <ExclamationCircleOutlined />
-                  <span>{errorText}</span>
+                  <span className="cam-error-text">{errorText}</span>
                   <Button size="small" icon={<ReloadOutlined />} aria-label="Retry" onClick={retry}>
                     Retry
                   </Button>
@@ -455,8 +465,10 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
                 { key: "restarts", label: "Restarts", children: count(c.runtime.restarts, "restart") },
               ]
             : []),
-          ...(c.owner ? [{ key: "owner", label: "Recorded by", children: c.owner }] : []),
-          ...(ov?.active && ov.active !== c.owner ? [{ key: "active", label: "Active on", children: ov.active }] : []),
+          ...(assignedNode && assignedNode !== activeNode
+            ? [{ key: "assigned", label: "Assigned to", children: assignedNode }]
+            : []),
+          ...(activeNode ? [{ key: "active", label: "Active on", children: activeNode }] : []),
           { key: "enabled", label: "Enabled in pool", children: ov ? (ov.on ? "yes" : "no") : "–" },
           { key: "upload", label: "Upload recording", children: ov ? (ov.upload ? "on" : "off") : "–" },
           { key: "memory", label: "In memory", children: memory != null ? size(memory) : "–" },

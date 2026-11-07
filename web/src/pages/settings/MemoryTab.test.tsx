@@ -43,6 +43,15 @@ describe("TogetherSummary", () => {
     expect(screen.getByText("Waiting for camera data to estimate.")).toBeInTheDocument();
   });
 
+  it("uses singular copy for one camera and plural copy for several", () => {
+    const one = makeSettings({ cameras: [makeSettings().cameras[0]] });
+    const { unmount } = render(<TogetherSummary settings={one} segment={5} hot={120} />);
+    expect(screen.getByText("1 camera sends 2.00 MB a second, about 172.8 GB a day.")).toBeInTheDocument();
+    unmount();
+    render(<TogetherSummary settings={makeSettings()} segment={5} hot={120} />);
+    expect(screen.getByText("2 cameras send 2.00 MB a second, about 172.8 GB a day.")).toBeInTheDocument();
+  });
+
   it("describes the averages from rate, segment, hot window, file size and budget", () => {
     render(<TogetherSummary settings={makeSettings()} segment={5} hot={120} />);
     expect(screen.getByText("2 cameras send 2.00 MB a second, about 172.8 GB a day.")).toBeInTheDocument();
@@ -242,26 +251,67 @@ describe("MemoryTab", () => {
 
     const keep = screen.getByLabelText("Seconds to keep for front");
     await user.clear(keep);
-    await user.type(keep, "3");
+    await user.type(keep, "0");
     await user.click(within(cameras).getByRole("button", { name: /Save$/ }));
-    expect(await screen.findByText("Seconds to keep for front must be a whole number of at least 5.")).toBeInTheDocument();
+    expect(await screen.findByText("Seconds to keep for front must be a whole number between 1 and 604800 seconds.")).toBeInTheDocument();
 
+    // The backend accepts 1 second (its floor) even though the old UI demanded 5.
     await user.clear(keep);
-    await user.type(keep, "200");
+    await user.type(keep, "1");
     const limit = screen.getByLabelText("Limit in MB for front");
     await user.type(limit, "4");
     await user.click(within(cameras).getByRole("button", { name: /Save$/ }));
-    expect(await screen.findByText("Limit in MB for front must be a whole number of at least 8, or empty.")).toBeInTheDocument();
+    expect(await screen.findByText("Limit in MB for front must be a whole number of at least 16, or empty.")).toBeInTheDocument();
 
     await user.clear(limit);
     await user.type(limit, "32");
     await user.click(within(cameras).getByRole("button", { name: /Save$/ }));
     await waitFor(() =>
       expect(calls(fetchMock, "/api/aerie/settings/cameras", "PUT")).toEqual([
-        [{ name: "front", hot_window: 200, max_pending: 32 * MB }],
+        [{ name: "front", hot_window: 1, max_pending: 32 * MB }],
       ]),
     );
     expect(onSaved).toHaveBeenCalled();
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  });
+
+  it("validates the per-camera limit against at least 1 MB and twice the smallest file", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch((url, init) => {
+      if (url === "/api/aerie/settings/cameras" && init?.method === "PUT") return jsonResponse({ success: true });
+      throw new Error(`unexpected request ${url}`);
+    });
+    const onSaved = vi.fn(async () => {});
+    // Smallest file empty -> the lower bound is 1 MB, so a 2 MB limit is valid.
+    const empty = makeSettings({
+      files: { min_size: 0, max_wait: 60 },
+      cameras: [{ ...makeSettings().cameras[0], name: "solo", hot_window: 120, max_pending: 0 }],
+    });
+    const { unmount } = render(<MemoryTab settings={empty} onSaved={onSaved} />);
+    const cameras = card("Memory for each camera");
+    await expect(screen.findByText(/At least 1 MB and twice the smallest file \(1 MB now\)/)).resolves.toBeInTheDocument();
+    const limit = screen.getByLabelText("Limit in MB for solo");
+    await user.type(limit, "2");
+    await user.click(within(cameras).getByRole("button", { name: /Save$/ }));
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/settings/cameras", "PUT")).toEqual([
+        [{ name: "solo", hot_window: 120, max_pending: 2 * MB }],
+      ]),
+    );
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    unmount();
+
+    // Smallest file 8 MB -> the bound is 16 MB; 10 MB is caught client-side
+    // with the same number the backend's rule and the card copy use.
+    const withFile = makeSettings({
+      files: { min_size: 8 * MB, max_wait: 60 },
+      cameras: [{ ...makeSettings().cameras[0], name: "solo", hot_window: 120, max_pending: 0 }],
+    });
+    render(<MemoryTab settings={withFile} onSaved={onSaved} />);
+    const limit2 = screen.getByLabelText("Limit in MB for solo");
+    await user.type(limit2, "10");
+    await user.click(within(card("Memory for each camera")).getByRole("button", { name: /Save$/ }));
+    expect(await screen.findByText("Limit in MB for solo must be a whole number of at least 16, or empty.")).toBeInTheDocument();
+    expect(screen.getByText(/At least 1 MB and twice the smallest file \(16 MB now\)/)).toBeInTheDocument();
   });
 });

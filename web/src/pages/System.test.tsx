@@ -101,6 +101,7 @@ describe("System", () => {
   });
 
   it("uses instant scrolling when the user prefers reduced motion and scrolls when re-clicking the active tab", async () => {
+    // Initial placement is instant for reduced-motion users; re-clicks are too.
     window.history.replaceState(null, "", "/aerie/#/system");
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("prefers-reduced-motion"),
@@ -125,14 +126,57 @@ describe("System", () => {
     expect(scroll).toHaveBeenCalledWith({ behavior: "auto", block: "start" });
   });
 
-  it("smooth-scrolls section changes by default", async () => {
+  it("places the initial view instantly and smooth-scrolls later section changes", async () => {
     window.history.replaceState(null, "", "/aerie/#/system");
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     stubFetch((url) => richAnswer(url));
     render(<System />);
     await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: "auto", block: "start" }));
+    scroll.mockClear();
+
+    fireEvent.click(screen.getByText("Storage 12"));
     await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }));
+  });
+
+  it("waits for overview and details to settle before scrolling a deep link into place", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system?view=logs");
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    let releaseOverview: (() => void) | undefined;
+    let releaseDetails: (() => void) | undefined;
+    const gates = new Map<string, () => void>();
+    stubFetch(async (url) => {
+      if (url === "/api/aerie/overview") {
+        await new Promise<void>((resolve) => {
+          releaseOverview = resolve;
+          gates.set("overview", resolve);
+        });
+      }
+      if (url === "/api/stats/history") {
+        await new Promise<void>((resolve) => {
+          releaseDetails = resolve;
+          gates.set("details", resolve);
+        });
+      }
+      return richAnswer(url);
+    });
+    render(<System />);
+    await screen.findByRole("heading", { name: "System" }, { timeout: 3000 });
+    // Status is in, but overview and history are still pending: do not place yet.
+    await waitFor(() => expect(releaseOverview).toBeTypeOf("function"));
+    expect(scroll).not.toHaveBeenCalled();
+
+    releaseOverview?.();
+    await waitFor(() => expect(releaseDetails).toBeTypeOf("function"));
+    expect(scroll).not.toHaveBeenCalled();
+
+    releaseDetails?.();
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ behavior: "auto", block: "start" }));
+    const target = scroll.mock.contexts[scroll.mock.contexts.length - 1] as HTMLElement;
+    expect(target.id).toBe("system-logs");
+    expect(window.location.hash).toBe("#/system?view=logs");
   });
 
   it("sets a per-view document title and restores the shell title on unmount", async () => {

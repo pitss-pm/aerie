@@ -30,6 +30,7 @@ import {
   canPanLater,
   clamp,
   clampFraction,
+  clockEndLabel,
   dayMotionSlots,
   durationLabel,
   eventColor,
@@ -61,6 +62,7 @@ import {
   type TimelineTick,
   type VisibleMotionSlot,
 } from "../../lib/timeline";
+import type { TimeConfig } from "../../lib/review";
 import { useTimelineZoom } from "./useTimelineZoom";
 import TimelineOverview from "./TimelineOverview";
 import "./timeline.css";
@@ -96,6 +98,12 @@ export type TimelineProps = {
   legendLabelMode?: "text" | "visual";
   motionScale?: number;
   className?: string;
+  // Clock and timezone for every label, tooltip and aria string. Omitted
+  // callers keep the original 24-hour browser time.
+  timeConfig?: TimeConfig;
+  // Changing this resets zoom, playhead and interaction state. Bounds that
+  // slide while it stays the same (a rolling window refresh) keep them.
+  resetKey?: string;
 };
 
 type Geometry = {
@@ -171,8 +179,8 @@ function clampTransform(frac: number): string {
   return "translateX(-50%)";
 }
 
-function viewEndLabel(time: number, dayBefore: number): string {
-  return Math.abs(time - dayBefore) < 0.5 ? "24:00" : shortTimeLabel(time);
+function viewEndLabel(time: number, dayBefore: number, config?: TimeConfig): string {
+  return Math.abs(time - dayBefore) < 0.5 ? clockEndLabel(time, config) : shortTimeLabel(time, config);
 }
 
 // --- Memoised drawing layers -------------------------------------------------
@@ -336,6 +344,7 @@ type EventsProps = {
   selection?: TimeRange | null;
   fallbackColor: string;
   ringColor: string;
+  timeConfig?: TimeConfig;
   onActivate: (event: TimelineEvent) => void;
 };
 
@@ -346,6 +355,7 @@ const EventLayer = memo(function EventLayer({
   selection,
   fallbackColor,
   ringColor,
+  timeConfig,
   onActivate,
 }: EventsProps) {
   const hasSelection = !!selection && selection.end > selection.start;
@@ -372,7 +382,7 @@ const EventLayer = memo(function EventLayer({
             data-active={active ? "true" : "false"}
             data-ongoing={span.ongoing ? "true" : "false"}
             data-selected={overlaps ? "true" : "false"}
-            aria-label={`Event ${event.label} at ${timeLabel(event.start_time)}`}
+            aria-label={`Event ${event.label} at ${timeLabel(event.start_time, timeConfig)}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
@@ -411,7 +421,12 @@ const EventLayer = memo(function EventLayer({
 
 // --- Tooltip content helpers ------------------------------------------------
 
-function eventTooltip(event: TimelineEvent, variant: TimelineVariant, keyboard = false): ReactNode {
+function eventTooltip(
+  event: TimelineEvent,
+  variant: TimelineVariant,
+  keyboard = false,
+  timeConfig?: TimeConfig,
+): ReactNode {
   const zones = eventZones(event);
   const score = event.top_score ?? event.score;
   const hint = keyboard
@@ -422,8 +437,8 @@ function eventTooltip(event: TimelineEvent, variant: TimelineVariant, keyboard =
       ? "Click to play this event"
       : "Click to jump to the event";
   const title = `${event.label}${event.sub_label ? ` · ${event.sub_label}` : ""}${event.camera ? ` · ${event.camera}` : ""}`;
-  const when = `${shortTimeLabel(event.start_time)} – ${
-    event.end_time != null ? shortTimeLabel(event.end_time) : "ongoing"
+  const when = `${shortTimeLabel(event.start_time, timeConfig)} – ${
+    event.end_time != null ? shortTimeLabel(event.end_time, timeConfig) : "ongoing"
   } · ${event.end_time != null ? durationLabel(event.end_time - event.start_time) : "ongoing"}`;
   return (
     <>
@@ -501,6 +516,8 @@ export default function Timeline({
   legendLabelMode = "text",
   motionScale = 300,
   className,
+  timeConfig,
+  resetKey,
   tickLabel,
 }: TimelineProps) {
   const { token } = theme.useToken();
@@ -523,7 +540,7 @@ export default function Timeline({
     panBy,
     panToCenter,
     anchorForZoom,
-  } = useTimelineZoom(dayFrom, dayBefore);
+  } = useTimelineZoom(dayFrom, dayBefore, resetKey);
 
   // Cursor can be controlled by the page (Playback follows its player) or
   // left uncontrolled (Events keeps its own).
@@ -554,11 +571,14 @@ export default function Timeline({
     [cursorControlled, onCursorChange],
   );
 
-  const boundsKey = `${dayFrom}|${dayBefore}`;
-  const prevBoundsRef = useRef(boundsKey);
+  // Only a real range change (a new resetKey or a new day when none is given)
+  // clears zoom, drag, hover and keyboard state. Bounds that slide on a
+  // rolling refresh keep every bit of interaction state.
+  const resetSignal = resetKey ?? `${dayFrom}|${dayBefore}`;
+  const prevResetRef = useRef(resetSignal);
   useEffect(() => {
-    if (prevBoundsRef.current === boundsKey) return;
-    prevBoundsRef.current = boundsKey;
+    if (prevResetRef.current === resetSignal) return;
+    prevResetRef.current = resetSignal;
     dragRef.current = null;
     setDragState(null);
     setScrub(null);
@@ -566,7 +586,19 @@ export default function Timeline({
     setFocused(false);
     setKeyboardMode(false);
     if (!cursorControlled) setInnerCursor(null);
-  }, [boundsKey, cursorControlled]);
+  }, [resetSignal, cursorControlled]);
+
+  // An uncontrolled cursor is clamped into the new bounds when they slide.
+  const boundsRef = useRef(`${dayFrom}|${dayBefore}`);
+  useEffect(() => {
+    const bounds = `${dayFrom}|${dayBefore}`;
+    if (boundsRef.current === bounds) return;
+    boundsRef.current = bounds;
+    if (cursorControlled) return;
+    setInnerCursor((current) =>
+      current == null ? current : clamp(current, dayFrom, dayBefore),
+    );
+  }, [dayFrom, dayBefore, cursorControlled]);
 
   const recorded = recordings !== undefined;
   const motionColor = recorded ? token.colorWarning : token.colorPrimary;
@@ -590,8 +622,8 @@ export default function Timeline({
 
   const density = screens.xl ? 2 : screens.lg ? 3 : screens.md ? 4 : 6;
   const ticks = useMemo(
-    () => timelineTicks(view.from, view.before, { dayFrom, dayBefore, density, label: tickLabel }),
-    [view.from, view.before, dayFrom, dayBefore, density, tickLabel],
+    () => timelineTicks(view.from, view.before, { dayFrom, dayBefore, density, timeConfig, label: tickLabel }),
+    [view.from, view.before, dayFrom, dayBefore, density, timeConfig, tickLabel],
   );
 
   const legendLabels = useMemo(() => {
@@ -829,16 +861,19 @@ export default function Timeline({
     const current = effectiveCursor;
     const isPlayback = variant === "playback";
     const back = e.key === "ArrowLeft" || e.key === "PageUp";
-    const base =
-      current != null
-        ? current
-        : isPlayback
-          ? back
-            ? dayBefore
-            : dayFrom
-          : hover?.kind === "point"
-            ? hover.time
-            : dayFrom;
+    const eps = 0.5;
+    const currentInView =
+      current != null && current >= view.from - eps && current <= view.before + eps;
+    const hoverInView =
+      !isPlayback &&
+      hover?.kind === "point" &&
+      hover.time >= view.from - eps &&
+      hover.time <= view.before + eps;
+    const hoverTime = !isPlayback && hover?.kind === "point" && hoverInView ? hover.time : undefined;
+    // Keyboard navigation always starts inside the visible window: an
+    // off-screen cursor or a fresh zoomed view never jumps back to the day
+    // edges, and moving past the window pans it so the cursor stays visible.
+    const base = currentInView ? current! : (hoverTime ?? (back ? view.before : view.from));
     let next: number | undefined;
     let handled = true;
 
@@ -867,7 +902,7 @@ export default function Timeline({
       case " ":
       case "Spacebar": {
         setKeyboardMode(true);
-        const at = current ?? base;
+        const at = currentInView ? current! : base;
         if (isPlayback) {
           onSeek?.(at);
           break;
@@ -898,6 +933,7 @@ export default function Timeline({
     if (next !== undefined) {
       setKeyboardMode(true);
       setCursorTime(next);
+      if (next < view.from - eps || next > view.before + eps) panToCenter(next);
     }
   };
 
@@ -981,14 +1017,14 @@ export default function Timeline({
     tooltip = (
       <>
         <strong>
-          {shortTimeLabel(dragRange.start)} – {shortTimeLabel(dragRange.end)}
+          {shortTimeLabel(dragRange.start, timeConfig)} – {shortTimeLabel(dragRange.end, timeConfig)}
         </strong>
         <div style={{ opacity: 0.75 }}>{durationLabel(dragRange.end - dragRange.start)} selected · release to select</div>
       </>
     );
   } else if (!drag && hover?.kind === "event") {
     tooltipTime = hover.time;
-    tooltip = eventTooltip(hover.event, variant);
+    tooltip = eventTooltip(hover.event, variant, false, timeConfig);
   } else if (!drag && hover?.kind === "point") {
     tooltipTime = hover.time;
     const time = hover.time;
@@ -996,23 +1032,24 @@ export default function Timeline({
       const rec = recordingAtTime(recordings ?? [], time);
       const slot = daySlots ? motionSlotAtTime(daySlots, time, motionScale) : undefined;
       const text = rec
-        ? `${timeLabel(time)} · Recording · ${durationLabel(recordingStop(rec) - rec.start_time)}${
+        ? `${timeLabel(time, timeConfig)} · Recording · ${durationLabel(recordingStop(rec) - rec.start_time)}${
             (rec.motion ?? 0) > 0 ? ` · motion ${rec.motion}` : ""
           }`
         : slot && slot.motion > 0
-          ? `${timeLabel(time)} · Motion ${Math.round(slot.motion)}%`
-          : `${timeLabel(time)} · No recording`;
+          ? `${timeLabel(time, timeConfig)} · Motion ${Math.round(slot.motion)}%`
+          : `${timeLabel(time, timeConfig)} · No recording`;
       tooltip = text;
     } else {
       const slot = daySlots ? motionSlotAtTime(daySlots, time, motionScale) : undefined;
-      const binStart = slot?.at ?? dayFrom + Math.floor((time - dayFrom) / motionScale) * motionScale;
-      const binEnd = slot?.end ?? Math.min(dayBefore, binStart + motionScale);
+      const epochStart = Math.floor(time / motionScale) * motionScale;
+      const binStart = slot?.at ?? Math.max(dayFrom, epochStart);
+      const binEnd = slot?.end ?? Math.max(binStart, Math.min(before, epochStart + motionScale));
       const cameras = slot?.cameras ?? [];
       const binEvents = events.filter((ev) => ev.start_time >= binStart && ev.start_time < binEnd);
       tooltip = (
         <>
           <strong>
-            {shortTimeLabel(binStart)} – {shortTimeLabel(binEnd)}
+            {shortTimeLabel(binStart, timeConfig)} – {shortTimeLabel(binEnd, timeConfig)}
           </strong>
           <div>{cameras.length > 0 ? `motion on ${cameras.join(", ")}` : "no motion"}</div>
           <div style={{ opacity: 0.7 }}>
@@ -1027,12 +1064,12 @@ export default function Timeline({
     tooltipTime = shownCursor;
     const atSpan = spanAtTime(spans, shownCursor, 0);
     if (atSpan) {
-      tooltip = eventTooltip(atSpan.event, variant, true);
+      tooltip = eventTooltip(atSpan.event, variant, true, timeConfig);
     } else if (variant === "playback") {
       const nearRec = recordingAtTime(recordings ?? [], shownCursor);
       tooltip = (
         <>
-          <strong>{timeLabel(shownCursor)}</strong>
+          <strong>{timeLabel(shownCursor, timeConfig)}</strong>
           <div style={{ opacity: 0.8 }}>
             {nearRec ? `Recording · ${durationLabel(recordingStop(nearRec) - nearRec.start_time)}` : "No recording"} · Enter to seek
           </div>
@@ -1043,11 +1080,11 @@ export default function Timeline({
       const range = binRange(shownCursor, dayFrom, dayBefore, motionScale);
       tooltip = (
         <>
-          <strong>{shortTimeLabel(shownCursor)}</strong>
+          <strong>{shortTimeLabel(shownCursor, timeConfig)}</strong>
           <div style={{ opacity: 0.75 }}>
             {near
               ? `Enter jumps to ${near.label} on ${near.camera ?? "camera"}`
-              : `Enter selects ${shortTimeLabel(range.start)} – ${shortTimeLabel(range.end)}`}
+              : `Enter selects ${shortTimeLabel(range.start, timeConfig)} – ${shortTimeLabel(range.end, timeConfig)}`}
           </div>
         </>
       );
@@ -1060,8 +1097,8 @@ export default function Timeline({
     (recordings?.length ?? 0) > 0;
   const showEmpty = !loading && !!emptyMessage && !hasData;
 
-  const rangeText = selection ? `${rangeLabelText(selection.start, selection.end)} · ${durationLabel(selection.end - selection.start)}` : "";
-  const cursorText = shownCursor != null ? `Cursor ${timeLabel(shownCursor)}` : "";
+  const rangeText = selection ? `${rangeLabelText(selection.start, selection.end, timeConfig)} · ${durationLabel(selection.end - selection.start)}` : "";
+  const cursorText = shownCursor != null ? `Cursor ${timeLabel(shownCursor, timeConfig)}` : "";
   const defaultHint =
     variant === "playback"
       ? "Drag to select a range · click to seek"
@@ -1082,20 +1119,20 @@ export default function Timeline({
   const ariaMax = variant === "review" ? Math.round(dayBefore - dayFrom) : Math.round(dayBefore);
   let ariaNow: number | undefined;
   if (variant === "review") {
-    ariaNow = shownCursor != null ? Math.round(shownCursor - dayFrom) : focused ? 0 : undefined;
+    ariaNow = shownCursor != null ? Math.round(shownCursor - dayFrom) : focused ? Math.round(view.from - dayFrom) : undefined;
   } else {
-    ariaNow = shownCursor != null ? Math.round(shownCursor) : Math.round(dayFrom);
+    ariaNow = shownCursor != null ? Math.round(shownCursor) : Math.round(view.from);
   }
   let ariaText: string | undefined;
   if (variant === "review") {
-    ariaText = shownCursor != null ? shortTimeLabel(shownCursor) : focused ? shortTimeLabel(dayFrom) : undefined;
+    ariaText = shownCursor != null ? shortTimeLabel(shownCursor, timeConfig) : focused ? shortTimeLabel(view.from, timeConfig) : undefined;
   } else if (variant === "playback") {
     ariaText =
       shownCursor != null
-        ? `${timeLabel(shownCursor)}, ${recordingAtTime(recordings ?? [], shownCursor) ? "recorded" : "no recording"}`
+        ? `${timeLabel(shownCursor, timeConfig)}, ${recordingAtTime(recordings ?? [], shownCursor) ? "recorded" : "no recording"}`
         : "No time selected";
   } else {
-    ariaText = shownCursor != null ? timeLabel(shownCursor) : "No time selected";
+    ariaText = shownCursor != null ? timeLabel(shownCursor, timeConfig) : "No time selected";
   }
 
   const canEarlier = canPanEarlier(view, dayFrom);
@@ -1189,7 +1226,7 @@ export default function Timeline({
               className="timeline-view-range"
               style={{ fontSize: 11, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
             >
-              {viewEndLabel(view.from, dayBefore)} – {viewEndLabel(view.before, dayBefore)}
+              {viewEndLabel(view.from, dayBefore, timeConfig)} – {viewEndLabel(view.before, dayBefore, timeConfig)}
             </Typography.Text>
           )}
         </Space>
@@ -1295,6 +1332,7 @@ export default function Timeline({
             selection={selection}
             fallbackColor={token.colorPrimary}
             ringColor={token.colorBgContainer}
+            timeConfig={timeConfig}
             onActivate={activateEvent}
           />
 
@@ -1425,7 +1463,7 @@ export default function Timeline({
                   cursor: "ew-resize",
                 }}
               >
-                {timeLabel(shownCursor)}
+                {timeLabel(shownCursor, timeConfig)}
               </div>
             </>
           )}
@@ -1453,7 +1491,7 @@ export default function Timeline({
                 pointerEvents: "none",
               }}
             >
-              {`${timeLabel(liveRange.start)} – ${timeLabel(liveRange.end)}`}
+              {`${timeLabel(liveRange.start, timeConfig)} – ${timeLabel(liveRange.end, timeConfig)}`}
             </div>
           )}
 
@@ -1510,6 +1548,7 @@ export default function Timeline({
         selection={selection}
         cursor={shownCursor}
         compact={compact}
+        timeConfig={timeConfig}
         onRecenter={panToCenter}
         onSeek={(time) => {
           setCursorTime(time);

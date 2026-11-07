@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import UiTab from "./UiTab";
 import { UI_PREFERENCE_KEYS } from "../../lib/uiPreferences";
@@ -84,6 +84,31 @@ describe("UiTab", () => {
     expect(screen.getByLabelText("Default Playback Rate")).toBeInTheDocument();
     expect(screen.getByText("2x")).toBeInTheDocument();
     expect(screen.getByText("Monday")).toBeInTheDocument();
+  });
+
+  it("offers only browser-supported default playback rates (Safari clamp)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    );
+    localStorage.setItem("playbackRate", "8");
+    render(<UiTab />);
+
+    // A stored 8x default is shown as the clamped 2x on Safari.
+    expect(screen.getByText("2x")).toBeInTheDocument();
+    expect(screen.queryByText("8x")).not.toBeInTheDocument();
+    const combo = screen.getByLabelText("Default Playback Rate");
+    await user.click(combo);
+    await waitFor(() => expect(document.querySelectorAll(".ant-select-item-option").length).toBe(3));
+    const options = Array.from(document.querySelectorAll(".ant-select-item-option")).map((el) => el.textContent);
+    expect(options).toEqual(["0.5x", "1x", "2x"]);
+    const matches = await screen.findAllByText("0.5x");
+    const item = matches.find((el) => el.closest(".ant-select-item-option"));
+    await user.click(item as HTMLElement);
+    expect(localStorage.getItem(UI_PREFERENCE_KEYS.playbackRate)).toBe("0.5");
+    expect(screen.queryByText("4x")).not.toBeInTheDocument();
+    expect(screen.queryByText("8x")).not.toBeInTheDocument();
+    expect(screen.queryByText("16x")).not.toBeInTheDocument();
   });
 
   it("clears stored layouts and streaming settings from localStorage", async () => {

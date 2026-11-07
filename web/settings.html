@@ -254,7 +254,8 @@ function fill({ settings: s, storage, cameras }) {
   effect();
 }
 
-const tab = ["cameras", "memory", "features"].find(t => t === new URLSearchParams(location.search).get("tab")) || "storage";
+const tabs = ["cameras", "memory", "features"];
+const tab = tabs.find(t => t === new URLSearchParams(location.search).get("tab")) || tabs.find(t => t === location.hash.slice(1)) || "storage";
 if (top !== self) document.body.classList.add("embedded");
 document.querySelector(`nav a[href$="${tab}"]`).setAttribute("aria-current", "page");
 for (const a of document.querySelectorAll("nav a")) if (top !== self) a.target = "_self";

@@ -71,12 +71,40 @@ func (a *nvrAPI) recordings(w http.ResponseWriter, r *http.Request, cam string) 
 	writeJSON(w, out)
 }
 
-// recordingDays tells which days have recordings, for the calendar.
+// recordingDays tells which days have recordings, for the calendar. Camera
+// groups expand to their cameras; an unknown group matches none, and when both
+// cameras and groups are given only cameras in both are kept.
 func (a *nvrAPI) recordingDays(w http.ResponseWriter, r *http.Request) {
 	zone := queryZone(r)
+	q := r.URL.Query()
+	explicit := q.Get("cameras") != "" && q.Get("cameras") != "all"
 	cams := a.conf().Cameras
-	if q := r.URL.Query().Get("cameras"); q != "" && q != "all" {
-		cams = strings.Split(q, ",")
+	if explicit {
+		cams = strings.Split(q.Get("cameras"), ",")
+	}
+	if names := append(splitList(q.Get("groups")), splitList(q.Get("group"))...); len(names) > 0 {
+		groups := a.conf().CameraGroups()
+		var resolved []string
+		for _, name := range names {
+			resolved = append(resolved, groups[name]...)
+		}
+		if len(resolved) == 0 {
+			cams = nil
+		} else if explicit {
+			inGroup := map[string]bool{}
+			for _, cam := range resolved {
+				inGroup[cam] = true
+			}
+			var both []string
+			for _, cam := range cams {
+				if inGroup[cam] {
+					both = append(both, cam)
+				}
+			}
+			cams = both
+		} else {
+			cams = resolved
+		}
 	}
 	days := map[string]bool{}
 	for _, cam := range cams {

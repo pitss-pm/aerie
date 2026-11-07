@@ -102,6 +102,34 @@ describe("buildMap wires", () => {
     expect(peer.label).toContain("direct");
   });
 
+  it("keeps wire ids stable when a wire changes kind or earlier items shift", () => {
+    const m = map();
+    expect(m.wires.map((w) => w.id)).toEqual([
+      "cam-cam0",
+      "cam-garage",
+      "cam-cam1",
+      "out-lab",
+      "out-phone",
+      "peer-lab-phone",
+    ]);
+    expect(m.peerLabels[0].id).toBe("peer-label-lab-phone");
+
+    const changed = makeOverview();
+    changed.nodes[0].load = { ...changed.nodes[0].load!, upload: 0 };
+    changed.storage.error = "quota exceeded";
+    changed.cameras[0].active = "";
+    changed.cameras[0].rate = 0;
+    changed.cameras.find((c) => c.name === "garage")!.active = "lab";
+    changed.nodes[0].links = { phone: { rtt: 8.4, loss: 0.02, hops: 1 } };
+    changed.nodes[1].links = { lab: { rtt: 9.6, loss: 0.05, hops: 1 } };
+    // Drop cam1 entirely so every wire after it shifts index too.
+    changed.cameras = changed.cameras.filter((c) => c.name !== "cam1");
+    const next = buildMap(changed, [], 1000, NOW);
+    expect(next.wires.map((w) => w.id)).toEqual(["cam-cam0", "cam-garage", "out-lab", "out-phone", "peer-lab-phone"]);
+    expect(next.wires.map((w) => w.kind)).toEqual(["idle", "in", "weak", "idle", "peer"]);
+    expect(next.peerLabels[0].id).toBe("peer-label-lab-phone");
+  });
+
   it("only draws a peer link when at least one side hears the other", () => {
     const o = makeOverview();
     o.nodes[0].links = null;

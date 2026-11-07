@@ -105,7 +105,8 @@
       p.title = title; p.setAttribute("aria-label", title); p.hidden = !value; p.style.display = value ? "flex" : "none"; p.style.color = bad ? "#eb6263" : "inherit";
     };
   };
-  const set = { storage: part("storage", "/settings#storage"), mem: part("cpu", "/settings#memory"), space: part("disk", "/aerie/mesh"), total: part("net", "/aerie/mesh"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
+  const ownSettings = own ? "/aerie/#/settings?tab=" : "/settings#";
+  const set = { storage: part("storage", ownSettings + "storage"), mem: part("cpu", ownSettings + "memory"), space: part("disk", "/aerie/mesh"), total: part("net", "/aerie/mesh"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
   bar.firstChild.addEventListener("click", e => { if (location.pathname === "/settings") { e.preventDefault(); show("storage"); } });
 
   function place() {

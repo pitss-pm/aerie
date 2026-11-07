@@ -2,6 +2,7 @@
 // Times and dates follow /api/config ui settings (time format, time zone,
 // date and time style); without a config they follow the browser locale.
 
+import dayjs from "dayjs";
 import type { Event } from "../../types";
 
 export type UiConfig = {
@@ -92,6 +93,15 @@ export const dateOf = (t: number, ui: UiConfig = {}): string =>
 
 // dateTimeOf is the date and time together, for detail rows and tooltips.
 export const dateTimeOf = (t: number, ui: UiConfig = {}): string => `${dateOf(t, ui)} ${timeOf(t, ui)}`;
+
+// dayTitle is the weekday-led label of a calendar day string, following
+// ui.date_style for the timeline's day stepper.
+export function dayTitle(day: string, ui: UiConfig = {}): string {
+  const d = dayjs(day);
+  if (ui.date_style === "short") return d.format("ddd, MM/DD/YYYY");
+  if (ui.date_style === "long") return d.format("dddd, MMMM D, YYYY");
+  return d.format("ddd, MMM D, YYYY");
+}
 
 // timeAgo is a short relative age such as "5m ago", for card overlays.
 export function timeAgo(t: number, now = Date.now() / 1000, ui: UiConfig = {}): string {
@@ -204,8 +214,11 @@ export function playbackLink(
   event: Pick<Event, "camera" | "start_time">,
   ui: UiConfig = {},
 ): string {
-  const at = Math.max(0, Math.floor(event.start_time - REVIEW_PADDING));
-  const day = dayOf(at, ui);
+  const day = dayOf(event.start_time, ui);
+  // Keep the jump inside the configured day so Playback's day guard accepts
+  // it even for events in the first seconds after midnight.
+  const dayStart = dayBoundsFor(day, ui).after;
+  const at = Math.max(0, dayStart, Math.floor(event.start_time - REVIEW_PADDING));
   const q = new URLSearchParams({ camera: event.camera, day, at: String(at) });
   return `#/playback?${q.toString()}`;
 }

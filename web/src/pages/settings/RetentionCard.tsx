@@ -1,7 +1,7 @@
 // Retention card: how long video is kept, per-camera day overrides, a live
 // preview of what would be deleted, and the permanent-deletion confirmation.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Modal, Switch, Typography } from "antd";
 import { ApiError, request } from "./api";
 import { GB, dayLabel, sizeLabel, whole } from "./format";
@@ -65,11 +65,14 @@ function sameDraft(a: Draft, b: Draft): boolean {
 export function describePreview(p: RetentionPreview) {
   if (!p.recordings) return "";
   const until = p.until ? `, up to ${dayLabel(p.until)},` : "";
-  return `${p.recordings.toLocaleString()} recordings (${sizeLabel(p.bytes)})${until}`;
+  return `${p.recordings.toLocaleString()} ${p.recordings === 1 ? "recording" : "recordings"} (${sizeLabel(p.bytes)})${until}`;
 }
 
 export default function RetentionCard({ data }: { data: RetentionData }) {
-  const { cameras, storage } = data;
+  // A standalone node returns [] (older backends returned null); tolerate a
+  // missing list defensively instead of iterating it.
+  const cameras = useMemo(() => (Array.isArray(data.cameras) ? data.cameras : []), [data.cameras]);
+  const { storage } = data;
   const [draft, setDraft] = useState<Draft>(() => draftFrom(data.settings, cameras));
   const [saved, setSaved] = useState<RetentionSettings>(data.settings);
   const [feedback, setFeedback] = useState<Feedback>();
@@ -83,12 +86,17 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
 
   useUnsavedChanges("retention", !sameDraft(draft, draftFrom(saved, cameras)));
 
-  // Reset the form when the server data arrives or is reloaded.
+  // Reset the form only when the saved settings really changed (a reload
+  // with the same values, e.g. after saving another card, keeps the draft).
+  const savedSnapshot = JSON.stringify({ settings: data.settings, cameras });
+  const lastSaved = useRef(savedSnapshot);
   useEffect(() => {
-    setDraft(draftFrom(data.settings, data.cameras));
+    if (savedSnapshot === lastSaved.current) return;
+    lastSaved.current = savedSnapshot;
+    setDraft(draftFrom(data.settings, cameras));
     setSaved(data.settings);
     setFeedback(undefined);
-  }, [data]);
+  }, [savedSnapshot, data.settings, cameras]);
 
   // Live preview, debounced like the static page, always evaluated as if
   // deletion were enabled.

@@ -1,7 +1,7 @@
 // Storage backend card: usage summary, backend select, the fields the chosen
 // backend needs, Test and save, and the switch-storage confirmation.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Alert, Button, Card, Input, Modal, Progress, Select, Switch } from "antd";
 import { request } from "./api";
 import { dayLabel, sizeLabel } from "./format";
@@ -33,7 +33,7 @@ function UsageBlock({ retention, storageType }: { retention: RetentionData; stor
         />
       )}
       <p className="usage-line">
-        {storage.recordings.toLocaleString()} recordings, {sizeLabel(storage.bytes)}
+        {storage.recordings.toLocaleString()} {storage.recordings === 1 ? "recording" : "recordings"}, {sizeLabel(storage.bytes)}
         {total ? ` · ${sizeLabel(used)} of ${sizeLabel(total)} used ${storageType === "disk" ? "on the disk" : "in the account"}` : ""}
       </p>
       {oldest && <p className="usage-sub">Oldest video: {dayLabel(oldest)}</p>}
@@ -59,11 +59,23 @@ export default function BackendCard({
   const [switchOpen, setSwitchOpen] = useState(false);
   const [switchText, setSwitchText] = useState("");
 
+  // Reset the form only when the saved storage data really changed, so
+  // saving another card (which reloads fresh settings objects) keeps the
+  // backend draft the user typed.
+  const savedSnapshot = JSON.stringify({
+    storage: settings.storage,
+    kinds: settings.kinds,
+    disks: settings.disks,
+    mesh: settings.mesh,
+  });
+  const lastSaved = useRef(savedSnapshot);
   useEffect(() => {
+    if (savedSnapshot === lastSaved.current) return;
+    lastSaved.current = savedSnapshot;
     setKind(settings.storage);
     setFields(initialFields(settings, settings.storage));
     setMissing(undefined);
-  }, [settings.storage, settings.kinds, settings.disks, settings.mesh]);
+  }, [savedSnapshot, settings]);
 
   const changeKind = (next: string) => {
     setKind(next);

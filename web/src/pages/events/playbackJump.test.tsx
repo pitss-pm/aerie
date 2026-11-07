@@ -6,6 +6,7 @@ import dayjs from "dayjs";
 import Playback from "../Playback";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../../test/helpers";
 import { DAY, dayBounds } from "../../lib/playback";
+import { playbackLink } from "./format";
 
 const cameras = [{ name: "front", running_here: true }, { name: "garage", running_here: true }];
 
@@ -95,5 +96,37 @@ describe("Playback jump from Events", () => {
     render(<Playback />);
     expect(await screen.findByText(/No recording at/)).toBeInTheDocument();
     void before;
+  });
+
+  it("jumps to the covering recording for an event two seconds after configured midnight", async () => {
+    const ui = { timezone: "America/New_York", time_format: "24hour", time_style: "medium" };
+    const day = "2023-11-15";
+    const [from, before] = dayBounds(day, "America/New_York");
+    const eventStart = from + 2;
+    const link = playbackLink({ camera: "garage", start_time: eventStart }, ui);
+    expect(link).toContain(`day=${day}`);
+    expect(link).toContain(`at=${from}`);
+    window.history.replaceState(null, "", "/" + link);
+    const recordings = [
+      { id: "g1", start_time: from, end_time: from + 600, duration: 600, segment_size: 5, motion: 1, objects: 0 },
+    ];
+    const fetchMock = stubFetch((url) => {
+      if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url === "/api/config") return jsonResponse({ ui });
+      if (url.startsWith("/api/garage/recordings?")) return jsonResponse(recordings);
+      if (url.startsWith("/api/garage/recordings/summary")) return jsonResponse([{ day, events: 0, hours: [] }]);
+      if (url.startsWith("/api/front/recordings")) return jsonResponse([]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({ [day]: true });
+      if (url.startsWith("/api/review/activity/motion")) return jsonResponse([]);
+      if (url.startsWith("/api/events?")) return jsonResponse([]);
+      throw new Error(`unexpected request ${url}`);
+    });
+
+    render(<Playback />);
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(`/api/garage/recordings?after=${from}&before=${before}`, undefined),
+    );
+    await waitFor(() => expect(screen.getAllByText(/00:00:00 – 00:10:00/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/No recording at/)).not.toBeInTheDocument();
   });
 });

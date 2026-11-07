@@ -153,20 +153,45 @@ func TestAeriePagesWithoutNVR(t *testing.T) {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
 	}
-	// The extended API stays off: its version and stats format are its own.
-	if r := get("/api/version"); r.StatusCode != 404 {
-		t.Errorf("NVR version without EnableNVR: %d", r.StatusCode)
+	// The read-only node facts are served without the NVR configuration,
+	// so the Settings read-only views work on a standalone node.
+	for p, want := range map[string]string{
+		"/api/version": "0.16.3-aerie",
+		"/api/profile": `"username": "admin"`,
+		"/api/users":   `"role": "admin"`,
+		"/api/labels":  `[]`,
+	} {
+		r := get(p)
+		body, _ := io.ReadAll(r.Body)
+		if r.StatusCode != 200 || !strings.Contains(string(body), want) {
+			t.Errorf("%s: %d %q, want %q", p, r.StatusCode, body, want)
+		}
+	}
+	// The camera configuration is NVR-only; standalone says so in JSON
+	// instead of the mux's raw plain-text 404.
+	if r := get("/api/config"); r.StatusCode != 404 || !strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		t.Errorf("config without EnableNVR: %d %q", r.StatusCode, r.Header.Get("Content-Type"))
+	} else if b, _ := io.ReadAll(r.Body); !strings.Contains(string(b), "nvr.config") {
+		t.Errorf("config 404 body: %q", b)
+	}
+	if r := get("/api/config/raw"); r.StatusCode != 404 {
+		t.Errorf("raw config without EnableNVR: %d", r.StatusCode)
 	}
 	if r := get("/api/stats"); r.StatusCode != 200 || !strings.Contains(func() string { b, _ := io.ReadAll(r.Body); return string(b) }(), `"node"`) {
 		t.Errorf("stats is not Aerie's own: %d", r.StatusCode)
 	}
-	// And the extended API comes back with it.
+	// And the extended API still answers when it comes back with EnableNVR.
 	fc, err := nvr.Parse([]byte("cameras: {yard: {ffmpeg: {inputs: [{path: 'rtsp://192.0.2.1/a', roles: [record]}]}}}"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.EnableNVR(fc, "", slog.New(slog.DiscardHandler))
-	if r := get("/api/version"); r.StatusCode != 200 {
-		t.Errorf("NVR version after EnableNVR: %d", r.StatusCode)
+	for _, p := range []string{"/api/version", "/api/config", "/api/users", "/api/profile", "/api/labels"} {
+		if r := get(p); r.StatusCode != 200 {
+			t.Errorf("%s after EnableNVR: %d", p, r.StatusCode)
+		}
+	}
+	if r := get("/api/config"); !strings.Contains(func() string { b, _ := io.ReadAll(r.Body); return string(b) }(), `"yard"`) {
+		t.Errorf("config after EnableNVR does not include the configured camera: %d", r.StatusCode)
 	}
 }

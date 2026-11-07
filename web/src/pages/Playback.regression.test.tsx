@@ -396,12 +396,12 @@ describe("Playback config clock and timezone (PLAYBACK-7)", () => {
     // Ruler labels follow the configured UTC clock too (not browser-local skew).
     expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
       "12:00 AM",
-      "06:00 AM",
+      "6:00 AM",
       "12:00 PM",
-      "06:00 PM",
+      "6:00 PM",
       "12:00 AM",
     ]);
-    expect(screen.getAllByText("06:00 AM").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("6:00 AM").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(timeOf(dayFrom + 10 * 3600, clock)).length).toBeGreaterThanOrEqual(2);
     void hourOf;
   });
