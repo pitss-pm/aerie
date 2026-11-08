@@ -50,8 +50,32 @@ describe("Playback jump from Events", () => {
       expect(fetchMock).toHaveBeenCalledWith(`/api/garage/recordings?after=${from}&before=${before}`, undefined),
     );
     // The player opened the recording covering the event's start.
-    expect(screen.getAllByText(/10:01:00 – 10:10:00/).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/10:01:00 – 10:10:00/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/No recording at/)).not.toBeInTheDocument();
+  });
+
+  it("follows an at= whose padded time belongs to the previous day", async () => {
+    const day = dayjs().format(DAY);
+    const yesterday = dayjs().subtract(1, "day").format(DAY);
+    const [, yBefore] = dayBounds(yesterday);
+    const at = yBefore - 2; // 23:59:58 yesterday, like an event at 00:00:02
+    window.history.replaceState(null, "", `/#/playback?camera=garage&day=${day}&at=${at}`);
+    const recordings = [
+      { id: "mid", start_time: yBefore - 300, end_time: yBefore + 600, duration: 900, segment_size: 5, motion: 2, objects: 0 },
+    ];
+    stubFetch((url) => {
+      if (url === "/api/cameras") return jsonResponse(cameras);
+      if (url.startsWith("/api/garage/recordings?")) return jsonResponse(recordings);
+      if (url.startsWith("/api/front/recordings")) return jsonResponse([]);
+      if (url.includes("/recordings/summary")) return jsonResponse([]);
+      if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+      if (url.startsWith("/api/review/activity/motion")) return jsonResponse([]);
+      if (url.startsWith("/api/events?")) return jsonResponse([]);
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<Playback />);
+    expect(await screen.findByText("garage · 23:59:58 – 00:10:00 (+1d)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pick a day")).toHaveValue(yesterday);
   });
 
   it("says when the linked time has no recording", async () => {

@@ -89,6 +89,9 @@ export type TimelineProps = {
   loading?: boolean;
   emptyMessage?: string;
   showClearButton?: boolean;
+  // Ruler tick label formatter for pages that show the configured clock and
+  // timezone (Playback); without it ticks use the browser's 24 hour clock.
+  tickLabel?: (time: number, minuteLabels: boolean, dayEnd: boolean) => string;
   // "visual" draws label names with a pseudo element, which keeps the legend
   // readable while leaving the DOM text free for pages whose lists already
   // show those labels.
@@ -222,8 +225,8 @@ const GridLayer = memo(function GridLayer({ ticks, geo, border, borderStrong }: 
   );
 });
 
-type TickLabelsProps = { ticks: TimelineTick[]; color: string };
-const TickLabels = memo(function TickLabels({ ticks, color }: TickLabelsProps) {
+type TickLabelsProps = { ticks: TimelineTick[]; color: string; clockFormatted?: boolean };
+const TickLabels = memo(function TickLabels({ ticks, color, clockFormatted = false }: TickLabelsProps) {
   return (
     <div style={{ position: "relative", height: 18, marginTop: 4 }} aria-hidden>
       {ticks
@@ -232,6 +235,7 @@ const TickLabels = memo(function TickLabels({ ticks, color }: TickLabelsProps) {
           <span
             key={tick.time}
             className="timeline-tick-label"
+            data-clock-formatted={clockFormatted ? "true" : undefined}
             style={{
               position: "absolute",
               left: `${tick.frac * 100}%`,
@@ -514,6 +518,7 @@ export default function Timeline({
   className,
   timeConfig,
   resetKey,
+  tickLabel,
 }: TimelineProps) {
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
@@ -617,8 +622,8 @@ export default function Timeline({
 
   const density = screens.xl ? 2 : screens.lg ? 3 : screens.md ? 4 : 6;
   const ticks = useMemo(
-    () => timelineTicks(view.from, view.before, { dayFrom, dayBefore, density, timeConfig }),
-    [view.from, view.before, dayFrom, dayBefore, density, timeConfig],
+    () => timelineTicks(view.from, view.before, { dayFrom, dayBefore, density, timeConfig, label: tickLabel }),
+    [view.from, view.before, dayFrom, dayBefore, density, timeConfig, tickLabel],
   );
 
   const legendLabels = useMemo(() => {
@@ -1531,7 +1536,7 @@ export default function Timeline({
         )}
       </div>
 
-      <TickLabels ticks={ticks} color={token.colorTextTertiary} />
+      <TickLabels ticks={ticks} color={token.colorTextTertiary} clockFormatted={!!tickLabel} />
 
       <TimelineOverview
         dayFrom={dayFrom}

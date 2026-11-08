@@ -2,6 +2,7 @@
 // between playlist time and wall clock time, and snapshots.
 
 import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";
 
 // Recording is one entry of /api/{camera}/recordings. segment_size is MiB.
 export type Recording = {
@@ -86,8 +87,22 @@ function localeUses24Hour(): boolean {
   }
 }
 
+// validTimeZone returns the zone name when the browser knows it, so an
+// unknown or typo'd ui.timezone falls back to the browser's zone instead of
+// throwing RangeError from Intl.DateTimeFormat.
+export function validTimeZone(timezone?: string | null): string | undefined {
+  const tz = timezone?.trim();
+  if (!tz) return undefined;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return tz;
+  } catch {
+    return undefined;
+  }
+}
+
 export function clockFromConfig(ui?: { time_format?: string; timezone?: string } | null): PlaybackClock {
-  const timezone = ui?.timezone?.trim() || undefined;
+  const timezone = validTimeZone(ui?.timezone);
   const format = ui?.time_format;
   const hour12 = format === "12hour" ? true : format === "24hour" ? false : !localeUses24Hour();
   return { hour12, timezone };
@@ -99,13 +114,20 @@ function clockFormatter(hour12: boolean, timezone?: string): Intl.DateTimeFormat
   const key = `${hour12 ? "12" : "24"}|${timezone ?? ""}`;
   let f = clockFormatters.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat("en-US", {
-      timeZone: timezone,
+    const options: Intl.DateTimeFormatOptions = {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
       hourCycle: hour12 ? "h12" : "h23",
-    });
+    };
+    if (timezone) options.timeZone = timezone;
+    try {
+      f = new Intl.DateTimeFormat("en-US", options);
+    } catch {
+      // Never let an unusable timezone crash a render: keep the browser's.
+      delete options.timeZone;
+      f = new Intl.DateTimeFormat("en-US", options);
+    }
     clockFormatters.set(key, f);
   }
   return f;
@@ -147,11 +169,55 @@ function zonedParts(t: number, timezone: string): { day: string; hour: number } 
 }
 
 function zonedDayKey(t: number, timezone?: string): string {
-  if (!timezone || timezone === browserTimeZone()) return dayjs.unix(t).format(DAY);
+  const tz = validTimeZone(timezone);
+  if (!tz || tz === browserTimeZone()) return dayjs.unix(t).format(DAY);
   try {
-    return zonedParts(t, timezone).day;
+    return zonedParts(t, tz).day;
   } catch {
     return dayjs.unix(t).format(DAY);
+  }
+}
+
+// todayKey is the calendar date (YYYY-MM-DD) of an instant in the configured
+// timezone, falling back to the browser's. Day navigation, the calendar's
+// future limit and "Now" all use this so they agree with dayBounds, dayKey
+// and the backend's summary buckets.
+export function todayKey(timezone?: string, now = Date.now() / 1000): string {
+  return zonedDayKey(now, timezone);
+}
+
+// pickerDayjs turns an instant into a Dayjs whose local fields are the
+// configured wall clock time of that instant, so a time picker both displays
+// and interprets the configured timezone's clock.
+export function pickerDayjs(t: number, clock?: PlaybackClock): Dayjs {
+  const tz = validTimeZone(clock?.timezone);
+  if (!tz || tz === browserTimeZone()) return dayjs.unix(t);
+  try {
+    const out: Record<string, string> = {};
+    for (const p of new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(t * 1000))) {
+      if (p.type !== "literal") out[p.type] = p.value;
+    }
+    return dayjs(
+      new Date(
+        Number(out.year),
+        Number(out.month) - 1,
+        Number(out.day),
+        Number(out.hour),
+        Number(out.minute),
+        Number(out.second),
+      ),
+    );
+  } catch {
+    return dayjs.unix(t);
   }
 }
 
@@ -216,10 +282,11 @@ function parseDay(day: string): [number, number, number] {
 const browserOffset = (t: number) => -new Date(t * 1000).getTimezoneOffset() * 60;
 
 function offsetFor(timezone?: string): (t: number) => number {
-  if (timezone && timezone !== browserTimeZone()) {
+  const tz = validTimeZone(timezone);
+  if (tz && tz !== browserTimeZone()) {
     try {
-      zoneOffset(0, timezone);
-      return (t) => zoneOffset(t, timezone);
+      zoneOffset(0, tz);
+      return (t) => zoneOffset(t, tz);
     } catch {
       // Unknown timezone name: fall back to the browser's.
     }
@@ -361,9 +428,16 @@ export function overlaps(list: Recording[], from: number, to: number): boolean {
   return list.some((r) => recordingEnd(r) > from && r.start_time < to);
 }
 
-// recordingAt finds the recording that covers a time.
+// recordingAt finds the recording that covers a time. A time exactly on a
+// recording's end belongs to the next recording when one starts there (start
+// inclusive, end exclusive); the zero-remaining ending recording is only
+// returned when nothing else contains the time, and callers reject a clip
+// shorter than one second.
 export function recordingAt(list: Recording[], t: number): Recording | undefined {
-  return list.find((r) => r.start_time <= t && t <= recordingEnd(r));
+  return (
+    list.find((r) => r.start_time <= t && t < recordingEnd(r)) ??
+    list.find((r) => r.start_time <= t && t <= recordingEnd(r))
+  );
 }
 
 // filterRecordings narrows the list for the recordings table.
@@ -683,7 +757,9 @@ export function playbackRates(ua?: string): number[] {
   return isSafari(ua) ? [...SAFARI_PLAYBACK_RATES] : [...PLAYBACK_RATES];
 }
 
-export function loadPlaybackRate(ua?: string): number {
+// loadSavedPlaybackRate returns the player's saved rate only when it is
+// supported on this browser; undefined lets the caller fall back to Settings.
+export function loadSavedPlaybackRate(ua?: string): number | undefined {
   try {
     const raw = localStorage.getItem(PLAYBACK_RATE_KEY);
     const rate = raw == null ? NaN : Number(raw);
@@ -691,7 +767,11 @@ export function loadPlaybackRate(ua?: string): number {
   } catch {
     // storage unavailable
   }
-  return 1;
+  return undefined;
+}
+
+export function loadPlaybackRate(ua?: string): number {
+  return loadSavedPlaybackRate(ua) ?? 1;
 }
 
 export function savePlaybackRate(rate: number): void {

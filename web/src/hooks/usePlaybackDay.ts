@@ -30,8 +30,22 @@ export const PLAYBACK_EVENT_LIMIT = 500;
 
 // ofKey hides data loaded for another camera or day, which usePolling keeps
 // while it reloads, so a day or camera change never shows stale data.
-function ofKey<T>(loaded: { key: string; list: T } | undefined, key: string): T | undefined {
-  return loaded && loaded.key === key ? loaded.list : undefined;
+type Loaded<T> = { key: string; list?: T; error?: string };
+
+// settle tags each result (or failure) with the camera/day/timezone key that
+// produced it, so an error from the previous day or camera can never surface
+// for the new one while its request is still in flight.
+async function settle<T>(key: string, work: () => Promise<T>): Promise<Loaded<T>> {
+  try {
+    return { key, list: await work() };
+  } catch (e) {
+    return { key, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function readLoaded<T>(loaded: Loaded<T> | undefined, key: string): { data?: T; error?: string } {
+  if (!loaded || loaded.key !== key) return {};
+  return { data: loaded.list, error: loaded.error };
 }
 
 type Section<T> = {
@@ -47,66 +61,76 @@ export function usePlaybackDay(camera: string | undefined, day: string, timezone
   const key = `${camera ?? ""}|${day}|${tz}`;
   const camKey = `${camera ?? ""}|${tz}`;
 
-  const loadRecordings = useCallback(async () => {
+  const loadRecordings = useCallback(async (): Promise<Loaded<Recording[]>> => {
     if (!camera) return { key, list: EMPTY_RECORDINGS };
-    const list = await api<Recording[]>(
-      `/api/${encodeURIComponent(camera)}/recordings?after=${from}&before=${before}`,
+    return settle(key, () =>
+      api<Recording[]>(`/api/${encodeURIComponent(camera)}/recordings?after=${from}&before=${before}`),
     );
-    return { key, list };
   }, [camera, key, from, before]);
   const recordings = usePolling(loadRecordings, 30000);
 
-  const loadSummary = useCallback(async () => {
+  const loadSummary = useCallback(async (): Promise<Loaded<SummaryDay[]>> => {
     if (!camera) return { key, list: [] as SummaryDay[] };
-    const list = await api<SummaryDay[]>(
-      `/api/${encodeURIComponent(camera)}/recordings/summary?timezone=${encodeURIComponent(tz)}`,
+    return settle(key, () =>
+      api<SummaryDay[]>(`/api/${encodeURIComponent(camera)}/recordings/summary?timezone=${encodeURIComponent(tz)}`),
     );
-    return { key, list };
   }, [camera, key, tz]);
   const summary = usePolling(loadSummary, 60000);
 
-  const loadDays = useCallback(async () => {
+  const loadDays = useCallback(async (): Promise<Loaded<Record<string, boolean>>> => {
     if (!camera) return { key: camKey, list: EMPTY_DAYS };
-    const list = await api<Record<string, boolean>>(
-      `/api/recordings/summary?timezone=${encodeURIComponent(tz)}&cameras=${encodeURIComponent(camera)}`,
+    return settle(camKey, () =>
+      api<Record<string, boolean>>(
+        `/api/recordings/summary?timezone=${encodeURIComponent(tz)}&cameras=${encodeURIComponent(camera)}`,
+      ),
     );
-    return { key: camKey, list };
   }, [camera, camKey, tz]);
   const days = usePolling(loadDays, 60000);
 
-  const loadEventDays = useCallback(async () => {
+  const loadEventDays = useCallback(async (): Promise<Loaded<Record<string, number>>> => {
     if (!camera) return { key: camKey, list: EMPTY_EVENT_DAYS };
-    const groups = await api<EventSummaryGroup[]>(
-      `/api/events/summary?timezone=${encodeURIComponent(tz)}`,
-    );
-    return { key: camKey, list: eventDaysFromSummary(groups, camera) };
+    return settle(camKey, async () => {
+      const groups = await api<EventSummaryGroup[]>(
+        `/api/events/summary?timezone=${encodeURIComponent(tz)}`,
+      );
+      return eventDaysFromSummary(groups, camera);
+    });
   }, [camera, camKey, tz]);
   const eventDays = usePolling(loadEventDays, 60000);
 
-  const loadMotion = useCallback(async () => {
+  const loadMotion = useCallback(async (): Promise<Loaded<MotionBin[]>> => {
     if (!camera) return { key, list: EMPTY_MOTION };
-    const list = await api<MotionBin[]>(
-      `/api/review/activity/motion?cameras=${encodeURIComponent(camera)}&after=${from}&before=${before}&scale=300`,
+    return settle(key, () =>
+      api<MotionBin[]>(
+        `/api/review/activity/motion?cameras=${encodeURIComponent(camera)}&after=${from}&before=${before}&scale=300`,
+      ),
     );
-    return { key, list };
   }, [camera, key, from, before]);
   const motion = usePolling(loadMotion, 60000);
 
-  const loadEvents = useCallback(async () => {
+  const loadEvents = useCallback(async (): Promise<Loaded<Event[]>> => {
     if (!camera) return { key, list: EMPTY_EVENTS };
-    const list = await api<Event[]>(
-      `/api/events?cameras=${encodeURIComponent(camera)}&after=${from}&before=${before}&limit=${PLAYBACK_EVENT_LIMIT}`,
+    return settle(key, () =>
+      api<Event[]>(
+        `/api/events?cameras=${encodeURIComponent(camera)}&after=${from}&before=${before}&limit=${PLAYBACK_EVENT_LIMIT}`,
+      ),
     );
-    return { key, list };
   }, [camera, key, from, before]);
   const events = usePolling(loadEvents, 60000);
 
-  const recordingList = ofKey(recordings.data, key);
-  const summaryList = ofKey(summary.data, key);
-  const daysList = ofKey(days.data, camKey);
-  const eventDaysList = ofKey(eventDays.data, camKey);
-  const motionList = ofKey(motion.data, key);
-  const eventList = ofKey(events.data, key);
+  const rec = readLoaded(recordings.data, key);
+  const sum = readLoaded(summary.data, key);
+  const dayRes = readLoaded(days.data, camKey);
+  const eventDayRes = readLoaded(eventDays.data, camKey);
+  const mo = readLoaded(motion.data, key);
+  const ev = readLoaded(events.data, key);
+
+  const recordingList = rec.data;
+  const summaryList = sum.data;
+  const daysList = dayRes.data;
+  const eventDaysList = eventDayRes.data;
+  const motionList = mo.data;
+  const eventList = ev.data;
 
   const reloadRecordings = recordings.reload;
   const reloadSummary = summary.reload;
@@ -125,32 +149,32 @@ export function usePlaybackDay(camera: string | undefined, day: string, timezone
 
   const recordingsSection: Section<Recording[]> = {
     data: recordingList,
-    error: recordings.error,
-    loading: recordings.loading || (recordingList === undefined && !recordings.error),
+    error: rec.error,
+    loading: recordings.loading || (recordingList === undefined && !rec.error),
     reload: reloadRecordings,
   };
   const summarySection: Section<SummaryDay[]> = {
     data: summaryList,
-    error: summary.error,
-    loading: summary.loading || (summaryList === undefined && !summary.error),
+    error: sum.error,
+    loading: summary.loading || (summaryList === undefined && !sum.error),
     reload: reloadSummary,
   };
   const daysSection: Section<Record<string, boolean>> = {
     data: daysList,
-    error: days.error,
-    loading: days.loading || (daysList === undefined && !days.error),
+    error: dayRes.error,
+    loading: days.loading || (daysList === undefined && !dayRes.error),
     reload: reloadDays,
   };
   const motionSection: Section<MotionBin[]> = {
     data: motionList,
-    error: motion.error,
-    loading: motion.loading || (motionList === undefined && !motion.error),
+    error: mo.error,
+    loading: motion.loading || (motionList === undefined && !mo.error),
     reload: reloadMotion,
   };
   const eventsSection: Section<Event[]> = {
     data: eventList,
-    error: events.error,
-    loading: events.loading || (eventList === undefined && !events.error),
+    error: ev.error,
+    loading: events.loading || (eventList === undefined && !ev.error),
     reload: reloadEvents,
   };
 
@@ -160,22 +184,22 @@ export function usePlaybackDay(camera: string | undefined, day: string, timezone
     timezone: tz,
     recordings: recordingsSection,
     summary: summaryList,
-    summaryError: summary.error,
+    summaryError: sum.error,
     summaryLoading: summarySection.loading,
     summaryReload: reloadSummary,
     days: daysList ?? EMPTY_DAYS,
-    daysError: days.error,
+    daysError: dayRes.error,
     daysLoading: daysSection.loading,
     daysReload: reloadDays,
     eventDays: eventDaysList ?? EMPTY_EVENT_DAYS,
-    eventDaysError: eventDays.error,
+    eventDaysError: eventDayRes.error,
     eventDaysReload: reloadEventDays,
     motion: motionList ?? EMPTY_MOTION,
-    motionError: motion.error,
+    motionError: mo.error,
     motionLoading: motionSection.loading,
     motionReload: reloadMotion,
     events: eventList ?? EMPTY_EVENTS,
-    eventsError: events.error,
+    eventsError: ev.error,
     eventsLoading: eventsSection.loading,
     eventsReload: reloadEvents,
     eventsTruncated: (eventList?.length ?? 0) >= PLAYBACK_EVENT_LIMIT,

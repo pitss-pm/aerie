@@ -292,8 +292,14 @@ export function recordingSpans(
   return out;
 }
 
+// recordingAtTime finds the recording that covers a time: start inclusive and
+// end exclusive, so a time on the boundary between two contiguous recordings
+// belongs to the later one (matching recordingAt on the Playback page).
 export function recordingAtTime(recordings: RecordingLike[], time: number): RecordingLike | undefined {
-  return recordings.find((r) => r.start_time <= time && time <= recordingStop(r));
+  return (
+    recordings.find((r) => r.start_time <= time && time < recordingStop(r)) ??
+    recordings.find((r) => r.start_time <= time && time <= recordingStop(r))
+  );
 }
 
 export function recordingsOverlap(recordings: RecordingLike[], from: number, to: number): boolean {
@@ -479,12 +485,19 @@ export type TimelineTick = {
   frac: number;
 };
 
+// TickLabelFormatter formats a ruler tick from its instant. dayEnd marks the
+// last tick at the end of the day; minuteLabels is set when the view spans an
+// hour or less.
+export type TickLabelFormatter = (time: number, minuteLabels: boolean, dayEnd: boolean) => string;
+
 export type TickOptions = {
   dayFrom: number;
   dayBefore: number;
   // How many hours between labels across a full day (2 on wide screens, 6 on
   // phones).
   density?: number;
+  // Optional label formatter override (Playback) on top of timeConfig.
+  label?: TickLabelFormatter;
   // Clock and timezone for labels; defaults to 24-hour browser time.
   timeConfig?: TimeConfig;
 };
@@ -510,6 +523,18 @@ export function clockEndLabel(time: number, config?: TimeConfig): string {
 function tickLabel(time: number, before: number, config: TimeConfig): string {
   if (Math.abs(time - before) < 0.5) return clockEndLabel(time, config);
   return formatTime(time, config, false);
+}
+
+// applyTickLabel lets a page with its own clock formatter (Playback) override
+// the major tick labels while keeping the timezone-aware tick positions.
+function applyTickLabel(ticks: TimelineTick[], from: number, before: number, options: TickOptions): TimelineTick[] {
+  if (!options.label) return ticks;
+  const minuteLabels = before - from <= 3600 + 0.5;
+  return ticks.map((tick) =>
+    tick.major
+      ? { ...tick, label: options.label!(tick.time, minuteLabels, Math.abs(tick.time - options.dayBefore) < 0.5) }
+      : tick,
+  );
 }
 
 function hourBoundaries(from: number, before: number, config: TimeConfig): number[] {
@@ -546,7 +571,7 @@ export function timelineTicks(from: number, before: number, options: TickOptions
       }
       cursor += 300;
     }
-    return out;
+    return applyTickLabel(out, from, before, options);
   }
 
   if (span <= 6 * 3_600 + eps) {
@@ -569,7 +594,7 @@ export function timelineTicks(from: number, before: number, options: TickOptions
         });
       }
     }
-    return out;
+    return applyTickLabel(out, from, before, options);
   }
 
   const hours = hourBoundaries(from, before, config);
@@ -595,7 +620,7 @@ export function timelineTicks(from: number, before: number, options: TickOptions
       frac: 1,
     });
   }
-  return out;
+  return applyTickLabel(out, from, before, options);
 }
 
 // Time and range labels shared by the timeline header, tooltips and pills.

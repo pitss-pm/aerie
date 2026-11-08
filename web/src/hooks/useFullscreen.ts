@@ -61,28 +61,12 @@ export type FullscreenOptions = {
   f11?: boolean;
 };
 
-export function useFullscreen(target: RefObject<HTMLElement | null>, options: FullscreenOptions = {}) {
-  const { f11 = true } = options;
-  const [fullscreen, setFullscreen] = useState(false);
-  const [error, setError] = useState<string>();
-  const [supported] = useState(fullscreenSupported);
+// useScreenWakeLock holds a screen wake lock while active is true, when the
+// browser supports it, and releases it as soon as active turns false.
+export function useScreenWakeLock(active: boolean): void {
   const wakeLock = useRef<WakeLockSentinel | null>(null);
-
   useEffect(() => {
-    const update = () => setFullscreen(!!target.current && fullscreenElement() === target.current);
-    const onError = () => setError(FULLSCREEN_ERROR);
-    for (const name of FULLSCREEN_EVENTS) document.addEventListener(name, update);
-    for (const name of ERROR_EVENTS) document.addEventListener(name, onError);
-    update();
-    return () => {
-      for (const name of FULLSCREEN_EVENTS) document.removeEventListener(name, update);
-      for (const name of ERROR_EVENTS) document.removeEventListener(name, onError);
-    };
-  }, [target]);
-
-  // Hold a screen wake lock while the element is fullscreen, when supported.
-  useEffect(() => {
-    if (!fullscreen) return;
+    if (!active) return;
     let cancelled = false;
     const release = () => {
       try {
@@ -117,7 +101,29 @@ export function useFullscreen(target: RefObject<HTMLElement | null>, options: Fu
       cancelled = true;
       release();
     };
-  }, [fullscreen]);
+  }, [active]);
+}
+
+export function useFullscreen(target: RefObject<HTMLElement | null>, options: FullscreenOptions = {}) {
+  const { f11 = true } = options;
+  const [fullscreen, setFullscreen] = useState(false);
+  const [error, setError] = useState<string>();
+  const [supported] = useState(fullscreenSupported);
+
+  useEffect(() => {
+    const update = () => setFullscreen(!!target.current && fullscreenElement() === target.current);
+    const onError = () => setError(FULLSCREEN_ERROR);
+    for (const name of FULLSCREEN_EVENTS) document.addEventListener(name, update);
+    for (const name of ERROR_EVENTS) document.addEventListener(name, onError);
+    update();
+    return () => {
+      for (const name of FULLSCREEN_EVENTS) document.removeEventListener(name, update);
+      for (const name of ERROR_EVENTS) document.removeEventListener(name, onError);
+    };
+  }, [target]);
+
+  // Hold a screen wake lock while the element is fullscreen, when supported.
+  useScreenWakeLock(fullscreen);
 
   const enter = useCallback(() => {
     const el = target.current as FullscreenElement | null;

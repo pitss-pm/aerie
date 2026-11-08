@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { usePlaybackFullscreen } from "./usePlaybackFullscreen";
 
 function Harness() {
@@ -53,6 +53,7 @@ afterEach(() => {
   restore(document, "exitFullscreen", hadExit);
   restore(doc, "webkitExitFullscreen", hadWebkitExit);
   restore(doc, "webkitFullscreenElement", hadWebkitElement);
+  delete (navigator as unknown as { wakeLock?: unknown }).wakeLock;
   document.body.style.overflow = "";
 });
 
@@ -209,5 +210,34 @@ describe("usePlaybackFullscreen", () => {
     // The late fullscreenchange must not reopen the player; it leaves fullscreen.
     expect(screen.getByTestId("expanded")).toHaveTextContent("false");
     expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a screen wake lock while expanded and releases it on exit", async () => {
+    const sentinel = { release: vi.fn(() => Promise.resolve()) };
+    const request = vi.fn(() => Promise.resolve(sentinel));
+    Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request } });
+    render(<Harness />);
+    expect(request).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("screen"));
+    expect(sentinel.release).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(sentinel.release).toHaveBeenCalled());
+  });
+
+  it("toggles fullscreen with F11 like the shell and ignores F11 while typing", () => {
+    render(<Harness />);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: "F11" });
+    expect(screen.getByTestId("expanded")).toHaveTextContent("false");
+    input.remove();
+
+    fireEvent.keyDown(window, { key: "F11" });
+    expect(screen.getByTestId("expanded")).toHaveTextContent("true");
+    fireEvent.keyDown(window, { key: "F11" });
+    expect(screen.getByTestId("expanded")).toHaveTextContent("false");
   });
 });

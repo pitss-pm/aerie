@@ -208,6 +208,8 @@ export function clipVodUrl(
 }
 
 // playbackLink is the hash route that opens Playback at an event's start.
+// The day is taken from the padded `at`, like Review's link, so an event in
+// the first seconds after midnight stays on the calendar day Playback asks for.
 export function playbackLink(
   event: Pick<Event, "camera" | "start_time">,
   ui: UiConfig = {},

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import dayjs from "dayjs";
 import PlaybackTimeline from "./PlaybackTimeline";
 import { stubAntdEnvironment } from "../test/helpers";
-import { timeOf, type EventMark, type MotionBin, type Recording } from "../lib/playback";
+import { dayBounds, timeOf, type EventMark, type MotionBin, type Recording } from "../lib/playback";
 
 const from = dayjs("2026-12-22 00:00:00").unix();
 const before = from + 24 * 3600;
@@ -199,6 +199,31 @@ describe("PlaybackTimeline", () => {
     const expected = timeOf(cursor, clock);
     expect(screen.getByText(`Cursor ${expected}`)).toBeInTheDocument();
     expect(screen.getByText(expected, { selector: "div" })).toBeInTheDocument();
+  });
+
+  it("formats ruler ticks in the configured timezone, keeping 24:00 at the day end", () => {
+    const [utcFrom, utcBefore] = dayBounds("2026-12-22", "UTC");
+    const utcRec = [
+      { id: "u", start_time: utcFrom + 10 * 3600, end_time: utcFrom + 10.5 * 3600, duration: 1800, segment_size: 5, motion: 2, objects: 0 },
+    ];
+    // setup renders; inspect the day-wide ruler ticks (density 6 in jsdom).
+    setup({ from: utcFrom, before: utcBefore, recordings: utcRec, motion: [], events: [], clock: { hour12: false, timezone: "UTC" } });
+    expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
+      "00:00",
+      "06:00",
+      "12:00",
+      "18:00",
+      "24:00",
+    ]);
+    cleanup();
+    setup({ from: utcFrom, before: utcBefore, recordings: utcRec, motion: [], events: [], clock: { hour12: true, timezone: "UTC" } });
+    expect([...document.querySelectorAll(".timeline-tick-label")].map((e) => e.textContent)).toEqual([
+      "12:00 AM",
+      "6:00 AM",
+      "12:00 PM",
+      "6:00 PM",
+      "12:00 AM",
+    ]);
   });
 
   it("reports scrubbing while the handlebar moves and seeks only on release", () => {

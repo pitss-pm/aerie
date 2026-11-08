@@ -20,12 +20,16 @@ import {
   isSafari,
   loadPlaybackMuted,
   loadPlaybackRate,
+  loadSavedPlaybackRate,
+  pickerDayjs,
   playbackHash,
   playbackRates,
   playbackStateFromHash,
   savePlaybackMuted,
   savePlaybackRate,
+  todayKey,
   validDay,
+  validTimeZone,
   filterRecordings,
   formatPlaybackTime,
   hourRange,
@@ -108,6 +112,14 @@ describe("playback formatting", () => {
       hour12: false,
       timezone: "Asia/Tokyo",
     });
+    // An unknown or unsupported timezone is ignored instead of crashing.
+    expect(clockFromConfig({ time_format: "24hour", timezone: "Mars/Olympus" })).toEqual({
+      hour12: false,
+      timezone: undefined,
+    });
+    expect(validTimeZone("UTC")).toBe("UTC");
+    expect(validTimeZone("Mars/Olympus")).toBeUndefined();
+    expect(validTimeZone("  ")).toBeUndefined();
     const twelve = { hour12: true };
     expect(timeOf(t, twelve)).toBe("09:05:07 AM");
     expect(hourOf(t, twelve)).toBe("09:05 AM");
@@ -135,6 +147,39 @@ describe("playback formatting", () => {
       start: "11:00 PM",
       end: "12:00 AM",
     });
+    // "Today" follows the configured timezone across a calendar date boundary.
+    const instant = utc("2026-12-22T10:00:00Z");
+    expect(todayKey("Pacific/Midway", instant)).toBe("2026-12-21");
+    expect(todayKey("UTC", instant)).toBe("2026-12-22");
+    expect(todayKey("Pacific/Kiritimati", instant)).toBe("2026-12-23");
+    expect(todayKey("Mars/Olympus", instant)).toBe(todayKey(undefined, instant));
+    expect(todayKey(undefined, instant)).toBe(dayjs.unix(instant).format("YYYY-MM-DD"));
+  });
+
+  it("builds picker values in the configured clock so display and input agree", () => {
+    const instant = Math.floor(Date.UTC(2026, 11, 22, 10, 15, 30) / 1000);
+    const utc = { hour12: false, timezone: "UTC" };
+    const shown = pickerDayjs(instant, utc);
+    expect([shown.format("YYYY-MM-DD"), shown.hour(), shown.minute(), shown.second()]).toEqual([
+      "2026-12-22",
+      10,
+      15,
+      30,
+    ]);
+    const ny = pickerDayjs(instant, { hour12: false, timezone: "America/New_York" });
+    expect([ny.hour(), ny.minute(), ny.second()]).toEqual([5, 15, 30]);
+    // Feeding the visible fields back through pickerRange selects the same
+    // instant in the configured timezone.
+    const [from, before] = dayBounds("2026-12-22", "UTC");
+    const picked = pickerRange(
+      from,
+      before,
+      hourSpans("2026-12-22", "UTC"),
+      { hour: shown.hour(), minute: shown.minute(), second: shown.second() },
+      { hour: 10, minute: 30, second: 0 },
+    );
+    expect(picked.range?.from).toBe(instant);
+    expect(picked.range?.to).toBe(instant + 14 * 60 + 30);
   });
 
   it("labels ranges, noting when they run into the next day", () => {
@@ -179,6 +224,14 @@ describe("recordings", () => {
     expect(recordingAt(list, 200)?.id).toBe("a");
     expect(recordingAt(list, 250)).toBeUndefined();
     expect(recordingAt(list, 350)?.id).toBe("b");
+    // Contiguous recordings meet at a boundary: the time belongs to the
+    // recording that still has time left, never the zero-length end of the
+    // previous one.
+    const first = rec("first", 1000, 1600);
+    const second = rec("second", 1600, 2200);
+    expect(recordingAt([first, second], 1600)?.id).toBe("second");
+    expect(recordingAt([first, second], 1599)?.id).toBe("first");
+    expect(recordingAt([first, second], 2200)?.id).toBe("second");
     expect(overlaps(list, 150, 250)).toBe(true);
     expect(overlaps(list, 200, 300)).toBe(false);
     expect(overlaps(list, 420, 500)).toBe(false);
@@ -404,6 +457,15 @@ describe("playback preferences", () => {
     expect(loadPlaybackRate("Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1")).toBe(1);
     localStorage.setItem(PLAYBACK_RATE_KEY, "3");
     expect(loadPlaybackRate()).toBe(1);
+    // The saved-rate reader distinguishes a valid saved rate from a fallback,
+    // so the player can fall through to the Settings default instead of 1x.
+    expect(loadSavedPlaybackRate()).toBeUndefined();
+    localStorage.setItem(PLAYBACK_RATE_KEY, "2");
+    expect(loadSavedPlaybackRate()).toBe(2);
+    expect(loadSavedPlaybackRate("Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1")).toBe(2);
+    localStorage.setItem(PLAYBACK_RATE_KEY, "16");
+    expect(loadSavedPlaybackRate()).toBe(16);
+    expect(loadSavedPlaybackRate("Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1")).toBeUndefined();
     localStorage.setItem(PLAYBACK_MUTED_KEY, "nonsense");
     expect(loadPlaybackMuted()).toBe(true);
   });

@@ -36,6 +36,7 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
+import { useInRouterContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import type { Camera } from "../types";
 import { clock as formatClock, count, size } from "../lib/format";
@@ -53,6 +54,7 @@ import {
   length,
   nextRecording,
   overlaps,
+  pickerDayjs,
   pickerRange,
   playbackHash,
   playbackStateFromHash,
@@ -63,6 +65,7 @@ import {
   summaryForDay,
   summaryTotals,
   timeOf,
+  todayKey,
   totals,
   type PlaybackClock,
   type PlaybackRange,
@@ -291,15 +294,33 @@ function RecordingsCard({
   );
 }
 
+type PlaybackPageProps = {
+  /** Changes whenever React Router navigates (links, Back/Forward, sidebar). */
+  locationKey?: string;
+};
+
+// Inside the app's HashRouter, follow the router's location so a sidebar link
+// (for example clicking Playback while already on Playback) updates the view
+// the same way Back/Forward and a reload do. Direct unit renders without a
+// router fall back to raw hash events.
+function RoutedPlayback() {
+  const location = useLocation();
+  return <PlaybackPage locationKey={`${location.key}|${location.pathname}${location.search}`} />;
+}
+
 export default function Playback() {
+  return useInRouterContext() ? <RoutedPlayback /> : <PlaybackPage />;
+}
+
+function PlaybackPage({ locationKey }: PlaybackPageProps) {
   const { token } = theme.useToken();
   const initial = useMemo(() => playbackStateFromHash(typeof window === "undefined" ? "" : window.location.hash), []);
+  const dayFromHashRef = useRef(!!initial.day);
   const [camera, setCamera] = useState<string | undefined>(initial.camera);
-  const [day, setDay] = useState<Dayjs>(() => {
-    if (!initial.day) return dayjs();
-    const d = dayjs(initial.day);
-    return d.isAfter(dayjs(), "day") ? dayjs() : d;
-  });
+  // The linked day is kept as written until /api/config says which calendar
+  // date is "today" in the configured timezone; only then is a future day
+  // clamped, so a browser behind the configured zone does not discard it.
+  const [day, setDay] = useState<Dayjs>(() => (initial.day ? dayjs(initial.day) : dayjs()));
   const [range, setRange] = useState<PlaybackRange | null>(initial.range);
   const [clip, setClip] = useState<PlaybackRange | null>(null);
   const [pinned, setPinned] = useState<Recording[] | null>(null);
@@ -307,7 +328,10 @@ export default function Playback() {
   const [playWall, setPlayWall] = useState<number | null>(initial.range?.from ?? null);
   // A jump link (#/playback?camera=&day=&at=) from Events or Review stays in
   // the address bar as `at=` until the user picks another view or range.
+  // jumpSeq makes every history entry that carries the same `at=` re-run the
+  // jump resolution after Back/Forward instead of depending on recList identity.
   const [jumpAt, setJumpAt] = useState<number | null>(initial.at ?? null);
+  const [jumpSeq, setJumpSeq] = useState(0);
   const jumpedRef = useRef(false);
   const [playback, setPlayback] = useState<{ playing: boolean; ended: boolean }>({ playing: false, ended: false });
   const [notice, setNotice] = useState<string>();
@@ -319,17 +343,24 @@ export default function Playback() {
   const playerRef = useRef<PlaybackPlayerHandle>(null);
   const mountedRef = useRef(false);
   const skipPushRef = useRef(false);
+  const lastAppliedHashRef = useRef<string | null>(null);
 
   const loadCameras = useCallback(() => api<Camera[]>("/api/cameras"), []);
   const { data: cameras, error: camerasError, reload: reloadCameras } = usePolling(loadCameras, 30000);
 
   const loadConfig = useCallback(() => api<PlaybackConfig>("/api/config"), []);
   const configQuery = usePolling(loadConfig, 60000);
+  const configReady = configQuery.data !== undefined || !!configQuery.error;
   const clock = useMemo<PlaybackClock>(
     () => (configQuery.data ? clockFromConfig(configQuery.data.ui) : DEFAULT_CLOCK),
     [configQuery.data],
   );
   const timezone = clock.timezone;
+  const timezoneRef = useRef(timezone);
+  timezoneRef.current = timezone;
+  const todayStr = todayKey(timezone);
+  const configReadyRef = useRef(false);
+  configReadyRef.current = configReady;
 
   // A camera from the link may be gone; fall back to the first camera.
   useEffect(() => {
@@ -339,9 +370,27 @@ export default function Playback() {
     }
   }, [camera, cameras]);
 
+  // The configured timezone decides which calendar date is "today". Once the
+  // config arrives, move the initial browser-today view (or an out-of-range
+  // linked day) onto the configured timezone's today; a linked valid day stays.
   const dayStr = day.format(DAY);
-  const isToday = day.isSame(dayjs(), "day");
-  const data = usePlaybackDay(camera, dayStr, timezone);
+  const [todaySynced, setTodaySynced] = useState(false);
+  useEffect(() => {
+    if (!configReady || todaySynced) return;
+    const tzToday = todayKey(timezone);
+    if (!dayFromHashRef.current || dayStr > tzToday) {
+      // Correct the initial browser-today day without adding a history entry.
+      skipPushRef.current = true;
+      setDay(dayjs(tzToday));
+    }
+    setTodaySynced(true);
+  }, [configReady, todaySynced, timezone, dayStr]);
+
+  const isToday = dayStr === todayStr;
+  const dataReady = configReady && todaySynced;
+  // Do not fetch a day's data until the configured timezone and its "today"
+  // are known, so the browser-today bounds are never queried by mistake.
+  const data = usePlaybackDay(dataReady ? camera : undefined, dayStr, timezone);
   const {
     from,
     before,
@@ -395,7 +444,11 @@ export default function Playback() {
     return found ? found.index : null;
   }, [range, spans]);
 
-  const rangePickerValue: RangePickerValue = range ? [dayjs.unix(range.from), dayjs.unix(range.to)] : null;
+  // The range picker displays and accepts wall clock times in the configured
+  // timezone, so typing back what it shows selects that same range.
+  const rangePickerValue: RangePickerValue = range
+    ? [pickerDayjs(range.from, clock), pickerDayjs(range.to, clock)]
+    : null;
 
   // Keep camera, day, range and filter in the hash query. The first write
   // replaces the entry; later user actions push a history entry so Back and
@@ -412,38 +465,45 @@ export default function Playback() {
     [camera, dayStr, range, filter, jumpAt],
   );
   useEffect(() => {
-    if (!camera) return;
+    if (!camera || !dataReady) return;
     const current = typeof window === "undefined" ? "" : window.location.hash;
     if (current === nextHash) {
       mountedRef.current = true;
       skipPushRef.current = false;
+      lastAppliedHashRef.current = current;
       return;
     }
     const method = !mountedRef.current || skipPushRef.current ? "replaceState" : "pushState";
     window.history[method](null, "", nextHash);
     mountedRef.current = true;
     skipPushRef.current = false;
-  }, [camera, nextHash]);
+    lastAppliedHashRef.current = nextHash;
+  }, [camera, nextHash, dataReady]);
 
-  // Back/forward or a link changes the hash under us.
+  // Back/forward, a link or a router navigation changes the hash under us.
+  // The same hash can arrive from several events at once (popstate plus
+  // hashchange plus the router), so each hash is applied only once.
   useEffect(() => {
     const apply = () => {
       const hash = typeof window === "undefined" ? "" : window.location.hash;
       if (!hash.startsWith("#/playback")) return;
+      if (hash === lastAppliedHashRef.current) return;
+      lastAppliedHashRef.current = hash;
       const parsed = playbackStateFromHash(hash);
       skipPushRef.current = true;
       const list = cameras ?? [];
       const nextCam = parsed.camera && list.some((c) => c.name === parsed.camera) ? parsed.camera : list[0]?.name ?? parsed.camera;
       setCamera(nextCam);
+      const tzToday = todayKey(timezoneRef.current);
       if (parsed.day) {
         const d = dayjs(parsed.day);
-        setDay(d.isAfter(dayjs(), "day") ? dayjs() : d);
+        setDay(configReadyRef.current && d.format(DAY) > tzToday ? dayjs(tzToday) : d);
       } else {
-        setDay(dayjs());
+        setDay(dayjs(tzToday));
       }
       setFilter(parsed.filter);
-      setJumpAt(parsed.at ?? null);
       jumpedRef.current = false;
+      setJumpSeq((n) => n + 1);
       setNotice(undefined);
       setScrub(null);
       setPendingNow(null);
@@ -452,41 +512,46 @@ export default function Playback() {
       setNextChecked(false);
       setPinned(null);
       if (parsed.at !== undefined) {
+        setJumpAt(parsed.at);
         setRange(null);
         setClip(null);
         setCursor(parsed.at);
         setPlayWall(null);
-      } else if (parsed.range) {
-        setRange(parsed.range);
-        setCursor(parsed.range.from);
-        setPlayWall(parsed.range.from);
-        setClip(null);
       } else {
-        setRange(null);
-        setClip(null);
-        setCursor(null);
-        setPlayWall(null);
+        setJumpAt(null);
+        if (parsed.range) {
+          setRange(parsed.range);
+          setCursor(parsed.range.from);
+          setPlayWall(parsed.range.from);
+          setClip(null);
+        } else {
+          setRange(null);
+          setClip(null);
+          setCursor(null);
+          setPlayWall(null);
+        }
       }
     };
+    apply();
     window.addEventListener("popstate", apply);
     window.addEventListener("hashchange", apply);
     return () => {
       window.removeEventListener("popstate", apply);
       window.removeEventListener("hashchange", apply);
     };
-  }, [cameras]);
+  }, [cameras, locationKey]);
 
   // A selected range is validated once the day's recordings are loaded. A
   // link or range picked while loading starts when the data arrives.
   useEffect(() => {
-    if (!range || clip || !recList) return;
+    if (!dataReady || !range || clip || !recList) return;
     const span = clampSpan(range);
     if (overlaps(recList, span.from, span.to)) {
       setClip(span);
       return;
     }
     setNotice("No recordings in the selected range.");
-  }, [range, clip, recList]);
+  }, [dataReady, range, clip, recList]);
 
   const clearNext = () => {
     setNextAfter(undefined);
@@ -494,24 +559,49 @@ export default function Playback() {
   };
 
   // A link from Events or Review (#/playback?camera=&day=&at=) opens the
-  // recording covering that time once the day's recordings arrive.
+  // recording covering that time once the day's recordings arrive. Every
+  // history entry carrying `at=` bumps jumpSeq, so Back/Forward re-resolves
+  // even when the instant itself is unchanged.
   useEffect(() => {
-    if (jumpAt == null || jumpedRef.current || !recList || !camera) return;
-    if (dayKey(jumpAt, timezone) !== dayStr) return;
+    if (!dataReady || jumpAt == null || jumpedRef.current || !camera) return;
+    const jumpDay = dayKey(jumpAt, timezone);
+    if (jumpDay !== dayStr) {
+      // An `at=` outside `day=` (for example an older midnight Events link)
+      // is never ignored: follow the day the instant belongs to, then resolve
+      // there once its recordings load.
+      skipPushRef.current = true;
+      setDay(dayjs(jumpDay));
+      setFilter("all");
+      setRange(null);
+      setClip(null);
+      setPlayWall(null);
+      setCursor(jumpAt);
+      setNextAfter(undefined);
+      setNextChecked(false);
+      return;
+    }
+    if (recList === undefined) {
+      if (recordings.error) {
+        setRange(null);
+        setClip(null);
+        setPlayWall(null);
+        setNotice("The recordings could not be read.");
+      }
+      return;
+    }
     jumpedRef.current = true;
     setScrub(null);
     setCursor(jumpAt);
-    if (!recList.length && recordings.error) return;
     const rec = recordingAt(recList, jumpAt);
-    if (!rec) {
+    const recEnd = rec ? recordingEnd(rec) : 0;
+    if (!rec || recEnd - jumpAt < 1) {
       setRange(null);
       setClip(null);
       setPlayWall(null);
       setNotice(`No recording at ${timeOf(jumpAt, clock)}.`);
       return;
     }
-    const recEnd = recordingEnd(rec);
-    const start = Math.max(rec.start_time, Math.min(jumpAt, recEnd));
+    const start = Math.max(rec.start_time, Math.min(jumpAt, recEnd - 1));
     setPinned(null);
     setPlayWall(start);
     setRange({ from: start, to: recEnd });
@@ -519,7 +609,7 @@ export default function Playback() {
     setPlayback({ playing: false, ended: false });
     clearNext();
     setNotice(undefined);
-  }, [jumpAt, recList, camera, dayStr, timezone, clock, recordings.error]);
+  }, [dataReady, jumpAt, jumpSeq, recList, camera, dayStr, timezone, clock, recordings.error]);
 
   const reset = () => {
     setJumpAt(null);
@@ -543,7 +633,7 @@ export default function Playback() {
 
   const pickDay = (d: Dayjs | null) => {
     if (!d) return;
-    if (d.isAfter(dayjs(), "day")) return; // no future days
+    if (d.format(DAY) > todayStr) return; // no future days in the configured timezone
     setDay(d);
     setFilter("all");
     reset();
@@ -551,11 +641,11 @@ export default function Playback() {
 
   const shiftDay = (n: number) => {
     const target = day.add(n, "day");
-    if (target.isAfter(dayjs(), "day")) return;
+    if (target.format(DAY) > todayStr) return;
     pickDay(target);
   };
 
-  const goToday = () => pickDay(dayjs());
+  const goToday = () => pickDay(dayjs(todayStr));
 
   const resolveNow = useCallback(
     (at: number, list: Recording[]) => {
@@ -584,52 +674,50 @@ export default function Playback() {
   );
 
   const goNow = () => {
-    const now = dayjs();
-    const at = now.unix();
-    const sameDay = now.format(DAY) === dayStr;
-    if (!sameDay) {
-      setJumpAt(null);
-      setDay(now);
-      setFilter("all");
+    const at = Math.floor(Date.now() / 1000);
+    const targetDay = dayKey(at, timezone);
+    setJumpAt(null);
+    setFilter("all");
+    setNotice(undefined);
+    setScrub(null);
+    setPinned(null);
+    setPlayback({ playing: false, ended: false });
+    clearNext();
+    if (targetDay !== dayStr) {
+      // "Now" belongs to the configured timezone's calendar day, not the day
+      // currently on screen: move there and resolve once its recordings load.
+      setDay(dayjs(targetDay));
       setRange(null);
       setClip(null);
       setCursor(at);
       setPlayWall(null);
-      setNotice(undefined);
-      setScrub(null);
-      setPinned(null);
-      setPlayback({ playing: false, ended: false });
-      clearNext();
       setPendingNow(at);
       return;
     }
     if (recList === undefined) {
-      if (recordings.error) setNotice("The recordings could not be read.");
-      else setNotice("Recordings are still loading.");
+      if (!recordings.error) setNotice("Recordings are still loading.");
+      setPendingNow(at);
       return;
     }
-    setFilter("all");
     setPendingNow(null);
     resolveNow(at, recList);
   };
 
-  // Resolve Now once the recordings of its day arrive.
+  // Resolve Now once the recordings of its (configured-timezone) day arrive.
   useEffect(() => {
-    if (pendingNow == null) return;
-    if (recordings.error) {
-      setPendingNow(null);
-      setNotice("The recordings could not be read.");
-      return;
-    }
-    if (recList === undefined) return;
-    if (dayKey(pendingNow, timezone) !== dayStr) {
-      setPendingNow(null);
+    if (!dataReady || pendingNow == null) return;
+    if (dayKey(pendingNow, timezone) !== dayStr) return;
+    if (recList === undefined) {
+      if (recordings.error) {
+        setPendingNow(null);
+        setNotice("The recordings could not be read.");
+      }
       return;
     }
     const at = pendingNow;
     setPendingNow(null);
     resolveNow(at, recList);
-  }, [pendingNow, recList, recordings.error, dayStr, timezone, resolveNow]);
+  }, [dataReady, pendingNow, recList, recordings.error, dayStr, timezone, resolveNow]);
 
   const clearSelection = () => {
     setJumpAt(null);
@@ -669,7 +757,7 @@ export default function Playback() {
     const recDay = dayKey(start, timezone);
     if (recDay !== dayStr) {
       // A next recording can be on a later day: follow it there.
-      setDay(dayjs.unix(start));
+      setDay(dayjs(recDay));
       setFilter("all");
     }
     setPinned(recDay !== dayStr ? [r] : null);
@@ -719,18 +807,21 @@ export default function Playback() {
     const rec = recordingAt(recList, t);
     if (rec) {
       const end = recordingEnd(rec);
-      setNotice(undefined);
-      setPinned(null);
-      setRange({ from: t, to: end });
-      setCursor(t);
-      setPlayWall(t);
-      setPlayback({ playing: false, ended: false });
-      clearNext();
-      setClip(clampSpan({ from: t, to: end }));
-      return;
+      if (end - t >= 1) {
+        setNotice(undefined);
+        setPinned(null);
+        setRange({ from: t, to: end });
+        setCursor(t);
+        setPlayWall(t);
+        setPlayback({ playing: false, ended: false });
+        clearNext();
+        setClip(clampSpan({ from: t, to: end }));
+        return;
+      }
     }
-    // Empty time: stop any old clip so it cannot keep playing or snap the
-    // cursor back, and leave the cursor where it was clicked.
+    // Empty time (or a boundary with less than a second left): stop any old
+    // clip so it cannot keep playing or snap the cursor back, and leave the
+    // cursor where it was clicked.
     setClip(null);
     setRange(null);
     setPinned(null);
@@ -760,15 +851,19 @@ export default function Playback() {
       return;
     }
     const rec = recordingAt(recList, event.start_time);
-    if (!rec) {
+    if (!rec || recordingEnd(rec) - event.start_time < 1) {
       onTimelineSeek(event.start_time);
       return;
     }
     setNotice(undefined);
     const recEnd = recordingEnd(rec);
-    const start = event.start_time;
+    const start = Math.max(rec.start_time, event.start_time);
     const rawEnd = event.end_time != null ? Math.min(recEnd, Math.max(event.end_time, start + 1)) : recEnd;
-    const end = rawEnd > start ? rawEnd : recEnd;
+    const end = rawEnd - start >= 1 ? rawEnd : recEnd;
+    if (end - start < 1) {
+      onTimelineSeek(event.start_time);
+      return;
+    }
     setPinned(null);
     setCursor(start);
     setPlayWall(start);
@@ -873,6 +968,7 @@ export default function Playback() {
       />
     );
   }
+  if (!dataReady) return <Skeleton active paragraph={{ rows: 4 }} />;
   if (!cameras) return <Skeleton active paragraph={{ rows: 4 }} />;
   if (cameras.length === 0) return <Empty description="No cameras in the pool." />;
 
@@ -903,7 +999,7 @@ export default function Playback() {
                   aria-label="Pick a day"
                   allowClear={false}
                   value={day}
-                  disabledDate={(d) => d.isAfter(dayjs(), "day")}
+                  disabledDate={(d) => d.format(DAY) > todayStr}
                   onChange={(d) => pickDay(d)}
                   style={{ width: 148 }}
                   cellRender={(current, info) => {
