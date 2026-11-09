@@ -298,7 +298,7 @@ test("Settings deep links open a tab, survive reload and redirect /aerie/storage
   await mockApi(page, state);
 
   await page.goto("/aerie/#/settings?tab=features");
-  await expect(card(page, "Work that can be switched off")).toBeVisible();
+  await expect(card(page, "Detection has its own page")).toBeVisible();
   await expect(tab(page, "Features")).toHaveAttribute("aria-selected", "true");
 
   await page.goto("/aerie/#/settings?tab=memory");
@@ -619,22 +619,49 @@ test("Memory validates and saves memory, recording and per-camera settings", asy
   ]);
 });
 
-test("Features warns when motion is turned off and saves the switches", async ({ page }) => {
-  const state: MockState = { settings: makeSettings(), retention: makeRetention(), requests: [] };
+test("Features shows a read-only detection summary and links to the Detection page", async ({ page }) => {
+  const state: MockState = {
+    settings: makeSettings({
+      extras: {
+        enabled: false,
+        motion: false,
+        detection: true,
+        events: false,
+        types: { motion: false, person: false, car: true },
+        cameras: { front: false, garden: true },
+      },
+    }),
+    retention: makeRetention(),
+    requests: [],
+  };
   await mockApi(page, state);
+  await page.route("**/api/labels", (route) => route.fulfill({ json: ["person", "car"] }));
+  await page.route("**/api/events**", (route) => route.fulfill({ json: [], headers: { "X-Total-Count": "0" } }));
   await page.goto("/aerie/#/settings");
   await tab(page, "Features").click();
 
-  const features = card(page, "Work that can be switched off");
-  await expect(features.getByText("Work that can be switched off")).toBeVisible();
-  await features.getByRole("switch", { name: "Analyse video for motion" }).click();
-  await expect(features.getByText("Cameras reconnect without motion analysis.")).toBeVisible();
+  const features = card(page, "Detection has its own page");
+  await expect(features).toBeVisible();
+  await expect(features.getByText(/Detection switches moved to a dedicated control center/)).toBeVisible();
+  const summary = features.getByRole("list", { name: "Detection status summary" });
+  await expect(summary.getByRole("listitem").filter({ hasText: "Detection" }).first()).toContainText("Off");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Motion" }).first()).toContainText("Off");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Follow what moves" })).toContainText("On");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Keep events" })).toContainText("Off");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Detection types" })).toContainText("1 enabled type");
+  await expect(summary.getByRole("listitem").filter({ hasText: "Cameras" })).toContainText("2 cameras · 1 off");
+  await expect(features.getByRole("switch")).toHaveCount(0);
+  await expect(features.getByRole("button", { name: /Save/ })).toHaveCount(0);
+  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/extras")).toEqual([]);
+  await expect(page.locator(".summary-card")).toContainText("What these settings add up to");
 
-  await features.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(features.getByText("Saved. Cameras reconnect without motion analysis.")).toBeVisible();
-  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/extras")).toEqual([
-    { method: "PUT", path: "/api/aerie/settings/extras", body: { motion: false, detection: true, events: true } },
-  ]);
+  const open = features.getByRole("link", { name: /Open Detection page/ });
+  await expect(open).toHaveAttribute("href", "#/detection");
+  await open.click();
+  await expect(page).toHaveURL(/#\/detection$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Detection" })).toBeVisible();
+  await expect(page).toHaveTitle("Detection - Aerie");
+  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/extras")).toEqual([]);
 });
 
 test("Cameras tab adds, removes and scans, and shows the API token error", async ({ page }) => {

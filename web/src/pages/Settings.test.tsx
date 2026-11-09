@@ -55,10 +55,9 @@ describe("Settings page", () => {
     expect(screen.getByText(/128 MB of 512 MB in use · 8\.0 GB in the system, 4\.0 GB free/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Features/ }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Analyse video for motion" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "Follow what moves" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "Keep events" })).toBeChecked();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open Detection page/ })).toHaveAttribute("href", "#/detection");
 
     await user.click(screen.getByRole("tab", { name: /Cameras/ }));
     expect(await screen.findByText("Find cameras")).toBeInTheDocument();
@@ -115,7 +114,7 @@ describe("Settings page", () => {
     });
     render(<Settings />);
 
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Features/ })).toHaveAttribute("aria-selected", "true");
     expect(window.location.hash).toBe("#/settings?tab=features");
 
@@ -213,7 +212,7 @@ describe("Settings page", () => {
     expect(screen.getByText(/Video reaches storage about 8 seconds after it was recorded/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Features/ }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     expect(screen.getByText("What these settings add up to")).toBeInTheDocument();
     expect(screen.getByText(/Video reaches storage about 8 seconds after it was recorded/)).toBeInTheDocument();
 
@@ -276,7 +275,7 @@ describe("Settings page", () => {
 
     await user.click(screen.getByRole("tab", { name: /Features/ }));
     expect(await screen.findByText("You have unsaved changes.")).toBeInTheDocument();
-    expect(screen.queryByText("Work that can be switched off")).not.toBeInTheDocument();
+    expect(screen.queryByText("Detection has its own page")).not.toBeInTheDocument();
     expect(window.location.hash).toBe("#/settings");
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -285,74 +284,52 @@ describe("Settings page", () => {
 
     await user.click(screen.getByRole("tab", { name: /Features/ }));
     await user.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     expect(window.location.hash).toBe("#/settings?tab=features");
   });
 
-  it("saves features and warns when motion is turned off", async () => {
+  it("Features shows a read-only detection summary and links to the Detection page", async () => {
     const user = userEvent.setup();
-    const current = makeSettings();
-    const fetchMock = stubFetch((url, init) => {
-      const method = init?.method ?? "GET";
-      if (url === "/api/aerie/settings" && method === "GET") return jsonResponse(current);
-      if (url === "/api/aerie/retention" && method === "GET") return jsonResponse(makeRetention());
-      if (url === "/api/aerie/settings/extras" && method === "PUT") {
-        current.extras = JSON.parse(String(init?.body));
-        return jsonResponse({ success: true });
+    const fetchMock = stubFetch((url) => {
+      if (url === "/api/aerie/settings") {
+        return jsonResponse(
+          makeSettings({
+            extras: {
+              enabled: false,
+              motion: false,
+              detection: true,
+              events: false,
+              types: { motion: false, person: false, car: true },
+              cameras: { front: false, garden: true },
+            },
+          }),
+        );
       }
-      throw new Error(`unexpected request ${method} ${url}`);
-    });
-    render(<Settings />);
-
-    await user.click(await screen.findByRole("tab", { name: /Features/ }));
-    const motion = await screen.findByRole("switch", { name: "Analyse video for motion" });
-    await user.click(motion);
-
-    expect(screen.getByText("Cameras reconnect without motion analysis.")).toBeInTheDocument();
-    expect(screen.getByText("While motion analysis is off there are no new events and the live view and timeline show no motion.")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: /Save$/ }));
-    await waitFor(() =>
-      expect(calls(fetchMock, "/api/aerie/settings/extras", "PUT")).toEqual([{ motion: false, detection: true, events: true }]),
-    );
-    expect(await screen.findByText("Saved. Cameras reconnect without motion analysis.")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Analyse video for motion" })).not.toBeChecked();
-  });
-
-  it("submits the features card through its form", async () => {
-    const fetchMock = stubFetch((url, init) => {
-      if (url === "/api/aerie/settings" && (!init || init.method === "GET")) return jsonResponse(makeSettings());
       if (url === "/api/aerie/retention") return jsonResponse(makeRetention());
-      if (url === "/api/aerie/settings/extras" && init?.method === "PUT") return jsonResponse({ success: true });
-      throw new Error(`unexpected request ${init?.method ?? "GET"} ${url}`);
-    });
-    const user = userEvent.setup();
-    render(<Settings />);
-    await user.click(await screen.findByRole("tab", { name: /Features/ }));
-    const save = await screen.findByRole("button", { name: /Save$/ });
-    expect(save).toHaveAttribute("type", "submit");
-    const form = save.closest("form");
-    expect(form).not.toBeNull();
-    await act(async () => {
-      fireEvent.submit(form!);
-    });
-    await waitFor(() => expect(calls(fetchMock, "/api/aerie/settings/extras", "PUT")).toHaveLength(1));
-    expect(await screen.findByText("Saved.")).toBeInTheDocument();
-  });
-
-  it("shows the API error when features cannot be saved", async () => {
-    const user = userEvent.setup();
-    stubFetch((url, init) => {
-      if (url === "/api/aerie/settings" && (!init || init.method === "GET")) return jsonResponse(makeSettings());
-      if (url === "/api/aerie/settings/extras" && init?.method === "PUT") {
-        return jsonResponse({ message: "Set api.token to change settings here." }, 403, "Forbidden");
-      }
       throw new Error(`unexpected request ${url}`);
     });
     render(<Settings />);
     await user.click(await screen.findByRole("tab", { name: /Features/ }));
-    await user.click(await screen.findByRole("button", { name: /Save$/ }));
-    expect(await screen.findByText("Set api.token to change settings here.")).toBeInTheDocument();
+
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
+    expect(screen.getByText(/Detection switches moved to a dedicated control center/)).toBeInTheDocument();
+    const summary = screen.getByRole("list", { name: "Detection status summary" });
+    const item = (label: string) => within(summary).getByText(label).closest('[role="listitem"]') as HTMLElement;
+    expect(within(item("Detection")).getByText("Off")).toBeInTheDocument();
+    expect(within(item("Motion")).getByText("Off")).toBeInTheDocument();
+    expect(within(item("Follow what moves")).getByText("On")).toBeInTheDocument();
+    expect(within(item("Keep events")).getByText("Off")).toBeInTheDocument();
+    expect(within(item("Detection types")).getByText("1 enabled type")).toBeInTheDocument();
+    expect(within(item("Cameras")).getByText("2 cameras · 1 off")).toBeInTheDocument();
+
+    const link = screen.getByRole("link", { name: /Open Detection page/ });
+    expect(link).toHaveAttribute("href", "#/detection");
+    expect(link).toHaveClass("settings-detection-open");
+    // No detection switches or saves are left in Settings.
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save/ })).not.toBeInTheDocument();
+    expect(calls(fetchMock, "/api/aerie/settings/extras", "PUT")).toEqual([]);
+    expect(screen.getByText("What these settings add up to")).toBeInTheDocument();
   });
 });
 
