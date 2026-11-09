@@ -77,3 +77,51 @@ pool: {cameras: {yard: {url: "rtsp://x/1"}, door: {url: "rtsp://x/2"}}}`))
 		t.Error("accepted bad file settings")
 	}
 }
+
+func TestExtrasSwitchesAndPersistence(t *testing.T) {
+	var zero ExtraSetting
+	if !zero.EnabledOn() || !zero.MotionOn() || !zero.DetectionOn() || !zero.EventsOn() ||
+		!zero.TypeOn("person") || !zero.CameraOn("yard") {
+		t.Fatalf("missing switches must stay on: %+v", zero)
+	}
+	off, on := false, true
+	e := ExtraSetting{Enabled: &off, Motion: &on, Types: map[string]bool{"person": false, "car": true},
+		Cameras: map[string]bool{"yard": false, "door": true}}
+	if e.EnabledOn() || !e.MotionOn() || !e.DetectionOn() || !e.EventsOn() {
+		t.Fatalf("master/types switches: %+v", e)
+	}
+	if e.TypeOn("person") || !e.TypeOn("car") || !e.TypeOn("dog") {
+		t.Fatalf("type switches: %+v", e.Types)
+	}
+	if e.CameraOn("yard") || !e.CameraOn("door") || !e.CameraOn("gate") {
+		t.Fatalf("camera switches: %+v", e.Cameras)
+	}
+
+	file := filepath.Join(t.TempDir(), "settings.yml")
+	if err := (Settings{Extras: &e}).Write(file); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || got.Extras.EnabledOn() || !got.Extras.MotionOn() ||
+		got.Extras.TypeOn("person") || !got.Extras.TypeOn("car") || !got.Extras.TypeOn("dog") ||
+		got.Extras.CameraOn("yard") || !got.Extras.CameraOn("door") || !got.Extras.CameraOn("gate") {
+		t.Fatalf("extras did not round-trip: %+v", got.Extras)
+	}
+
+	// Older settings files without the newer fields stay fully on.
+	old := filepath.Join(t.TempDir(), "old.yml")
+	if err := os.WriteFile(old, []byte("extras: {motion: true, detection: false, events: true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ReadSettings(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || !got.Extras.EnabledOn() || !got.Extras.MotionOn() || got.Extras.DetectionOn() ||
+		!got.Extras.EventsOn() || !got.Extras.TypeOn("person") || !got.Extras.CameraOn("yard") {
+		t.Fatalf("old extras did not keep defaults: %+v", got.Extras)
+	}
+}

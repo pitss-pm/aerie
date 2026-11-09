@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"time"
 
@@ -217,6 +218,7 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 	for _, c := range n.Overview().Cameras {
 		rate += c.Rate
 	}
+	extras := n.Extras()
 	writeJSON(w, map[string]any{
 		"storage": pool.Storage.Type, "kinds": kinds, "disks": n.Disks(),
 		"memory":    memoryForm{int64(m.Min), int64(m.Max), m.MaxPercent, int64(m.Chunk)},
@@ -224,8 +226,23 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
-		"extras": map[string]bool{"motion": n.MotionOn(), "detection": n.DetectionOn(), "events": n.EventsOn()},
+		"extras": map[string]any{
+			"enabled":   extras.EnabledOn(),
+			"motion":    extras.MotionOn(),
+			"detection": extras.DetectionOn(),
+			"events":    extras.EventsOn(),
+			"types":     boolMap(extras.Types),
+			"cameras":   boolMap(extras.Cameras),
+		},
 	})
+}
+
+// boolMap returns a map that encodes as {} rather than null when empty.
+func boolMap(m map[string]bool) map[string]bool {
+	if m == nil {
+		return map[string]bool{}
+	}
+	return maps.Clone(m)
 }
 
 func (a *nvrAPI) settingResult(w http.ResponseWriter, err error) {
@@ -290,17 +307,23 @@ func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
 	a.settingResult(w, a.s.n.SetRecording(config.RecordingSetting{Segment: length(f.Segment), HotWindow: length(f.HotWindow)}))
 }
 
-// putExtras switches optional work off or on, to save CPU.
+// putExtras switches optional work off or on, to save CPU. The master
+// detection switch, per-type and per-camera maps are optional so older
+// clients that only send motion, detection and events keep working.
 func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Motion    *bool `json:"motion"`
-		Detection *bool `json:"detection"`
-		Events    *bool `json:"events"`
+		Enabled   *bool           `json:"enabled"`
+		Motion    *bool           `json:"motion"`
+		Detection *bool           `json:"detection"`
+		Events    *bool           `json:"events"`
+		Types     map[string]bool `json:"types"`
+		Cameras   map[string]bool `json:"cameras"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
 		return
 	}
-	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Motion: f.Motion, Detection: f.Detection, Events: f.Events}))
+	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Enabled: f.Enabled, Motion: f.Motion,
+		Detection: f.Detection, Events: f.Events, Types: f.Types, Cameras: f.Cameras}))
 }
 
 func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {

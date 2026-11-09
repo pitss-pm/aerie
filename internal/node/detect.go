@@ -5,6 +5,8 @@ import (
 	"context"
 	"image"
 	"image/jpeg"
+	"sort"
+	"strings"
 	"time"
 
 	"aerie/internal/config"
@@ -38,8 +40,23 @@ func (n *Node) MotionOn() bool    { return n.Extras().MotionOn() }
 func (n *Node) DetectionOn() bool { return n.Extras().DetectionOn() }
 func (n *Node) EventsOn() bool    { return n.Extras().EventsOn() }
 
+// DetectionEnabledOn tells whether the master detection switch is on.
+func (n *Node) DetectionEnabledOn() bool { return n.Extras().EnabledOn() }
+
+// CameraDetectionOn tells whether detection runs for one camera.
+func (n *Node) CameraDetectionOn(name string) bool { return n.Extras().CameraOn(name) }
+
+// motionAnalysis tells whether a camera runs motion analysis: its own motion
+// switch, the motion switch, the master detection switch and the camera's
+// detection switch must all be on.
+func (n *Node) motionAnalysis(name string, cam config.CameraConfig) bool {
+	return cam.Motion.On() && n.MotionOn() && n.DetectionEnabledOn() && n.CameraDetectionOn(name)
+}
+
 // SetExtras switches optional work on or off and keeps it. Motion runs in the
-// camera's process, so cameras reconnect when it changes.
+// camera's process, so cameras reconnect when motion, the master detection
+// switch or a camera's own switch changes; type filters alone do not restart
+// anything.
 func (n *Node) SetExtras(e config.ExtraSetting) error {
 	n.extrasMu.Lock()
 	was := n.extras
@@ -50,8 +67,32 @@ func (n *Node) SetExtras(e config.ExtraSetting) error {
 	if err := n.save(s); err != nil {
 		return err
 	}
-	if was.MotionOn() != e.MotionOn() {
-		n.restartCameras("motion detection was switched " + map[bool]string{true: "on", false: "off"}[e.MotionOn()])
+	onOff := map[bool]string{true: "on", false: "off"}
+	switch {
+	case was.EnabledOn() != e.EnabledOn():
+		n.restartCameras("detection was switched " + onOff[e.EnabledOn()])
+	case was.MotionOn() != e.MotionOn():
+		n.restartCameras("motion detection was switched " + onOff[e.MotionOn()])
+	default:
+		changed := map[string]bool{}
+		for name := range was.Cameras {
+			if was.CameraOn(name) != e.CameraOn(name) {
+				changed[name] = true
+			}
+		}
+		for name := range e.Cameras {
+			if was.CameraOn(name) != e.CameraOn(name) {
+				changed[name] = true
+			}
+		}
+		if len(changed) > 0 {
+			names := make([]string, 0, len(changed))
+			for name := range changed {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			n.restartCameras("detection for " + strings.Join(names, ", ") + " was switched " + onOff[e.CameraOn(names[0])])
+		}
 	}
 	return nil
 }
@@ -74,7 +115,8 @@ func (n *Node) Events() *event.Store { return n.events }
 // to tracks and keeps the tracks as events. It runs in the camera's motion
 // loop, so it does no work that can wait.
 func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, boxes []motion.Box) {
-	if !n.DetectionOn() || !n.EventsOn() {
+	extras := n.Extras()
+	if !extras.EnabledOn() || !extras.DetectionOn() || !extras.EventsOn() || !extras.CameraOn(camera) {
 		return
 	}
 	pool := n.Pool()
@@ -98,6 +140,15 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	if err != nil {
 		return
 	}
+	// A type switched off in the UI is dropped before tracking, so it never
+	// starts a track or becomes an event.
+	kept := dets[:0]
+	for _, d := range dets {
+		if extras.TypeOn(d.Label) {
+			kept = append(kept, d)
+		}
+	}
+	dets = kept
 	for _, change := range n.trackerFor(camera).Update(at, dets) {
 		switch change.Type {
 		case track.Started:

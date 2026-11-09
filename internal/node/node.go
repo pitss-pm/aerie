@@ -388,7 +388,7 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
-	if cam.Motion.On() && n.MotionOn() {
+	if n.motionAnalysis(name, cam) {
 		if n.hasFFmpeg {
 			r.motion, r.detector = n.motion, motion.NewDetector(cam.Motion)
 		} else {
