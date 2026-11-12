@@ -35,7 +35,8 @@ React app is always at `/aerie/`.
 | `src/pages/Review.tsx` | Review: rolling Last 24 Hours or a chosen day, filters, timeline, event cards, Motion mode, detail drawer, share/deep links, multi-select and bulk delete. Components live in `src/components/review/`, polling in `src/hooks/useReviewDay.ts`, pure helpers in `src/lib/review.ts`. |
 | `src/pages/System.tsx` | Node status, health, overview metrics/charts, cameras, mesh, storage and logs. |
 | `src/pages/mesh/Mesh.tsx` | Mesh overview: summary, wire map, node cards, links/cameras/queues/uploads tables. |
-| `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings). |
+| `src/pages/detection/*` | Detection control center: master switch, detection types, pipeline stages, per-camera detection and live activity. Data hooks in `useDetection.ts`, pure draft/activity model in `model.ts`, panels in `ActivityPanels.tsx`, styles in `detection.css`. |
+| `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings; Features links to the Detection page). |
 | `src/hooks/usePolling.ts` | Loads once and polls every N ms (0 = once); optional `serial` (wait for settlement, no overlap) and `pauseWhenHidden` (skip while hidden, refresh at once when visible); keeps the last value while reloading. |
 | `src/hooks/useSystemOverview.ts` | Overview types (`Overview`, `OverviewNode`, `NodeLoad`, ...) and a 5s overview poll used by System. |
 | `src/hooks/useSystemStatus.ts`, `useSystemDetails.ts`, `useSystemSeries.ts` | System page status/health, optional extended endpoints and chart series. |
@@ -74,8 +75,9 @@ the UI in a Node stage before the Go binary.
 ## Shell
 
 - **Frame:** the app is a fixed viewport frame (`100dvh`, no body scroll). On
-  desktop (≥ 992px) a fixed 52px icon rail on the left holds the logo and seven
-  tooltip-labeled icon links. Under 992px the rail is replaced by a hamburger
+  desktop (≥ 992px) a fixed 52px icon rail on the left holds the logo and eight
+  tooltip-labeled icon links (Live, Events, Playback, Review, Detection, System,
+  Mesh, Settings). Under 992px the rail is replaced by a hamburger
   in the header and an antd `Drawer` with the same labeled links. The header
   is an opaque 48px bar (`--header-bg`), so scrolled content never shows
   through it. Only the content pane scrolls; navigating resets its scroll
@@ -134,6 +136,7 @@ The React app uses `HashRouter`, so the route lives in the URL fragment
 | `/events` | Events |
 | `/playback` | Playback |
 | `/review` | Review |
+| `/detection` | Detection (master switch, detection types, stages, per-camera detection and live activity) |
 | `/system` | System (`?view=overview\|cameras\|mesh\|storage\|logs`) |
 | `/mesh` | Mesh |
 | `/settings` | Settings (`?tab=cameras\|storage\|memory\|features`; deep-link handling lives in the Settings page) |
@@ -264,6 +267,27 @@ static routes stay available:
   "Not available – extended stats API is off" notice instead of raw 404s.
 - **Mesh** shows the mesh overview from `/api/aerie/overview` every 2s:
   summary, wire map, node cards and links/cameras/queues/uploads tables.
+- **Detection** (`/detection`) is the detection control center. It reads
+  `GET /api/aerie/settings` and `GET /api/labels` and polls
+  `GET /api/events?limit=24` (total from `X-Total-Count`),
+  `GET /api/events/summary?timezone=…` and best-effort
+  `GET /api/aerie/overview` every 5 s serially while the tab is visible.
+  Summary tiles, a five-stage pipeline flow (camera frames → motion →
+  detection types → tracking → events), label mix and a recent detections
+  feed with thumbnails show honest loading, empty and error/retry states.
+  Edits are a draft until Save changes: the master "Enable detection" switch
+  (off shows a callout and disables child controls while preserving their
+  values), built-in "Motion detection" plus one card per `/api/labels` label,
+  the three stages ("Analyse video for motion", "Follow what moves", "Keep
+  events") with contextual warnings, and per-camera switches from
+  `settings.cameras` (with honest recent event counts and thumbnails). Reset
+  restores saved values; `beforeunload` warns when dirty; `persistent ===
+  false` shows the restart notice. Save sends
+  `PUT /api/aerie/settings/extras` with
+  `{enabled, motion, detection, events, types, cameras}` (every displayed
+  type and camera key with a boolean) and reloads settings; a type-only change
+  does not reconnect cameras, while master, motion and per-camera changes do.
+  `document.title` is "Detection - Aerie" while mounted.
 - **Settings** has Cameras, Storage, Memory and Features tabs talking to the
   node's JSON API plus client UI preferences and read-only views of the
   NVR config; the full view list is in the Settings section below. The
@@ -278,9 +302,9 @@ The deployed box at `10.10.10.2:5080` serves the **static UI** at
 (`/export`) and **Faces** (`/faces`, only when the NVR config enables
 `face_recognition`; the live box does). Aerie's backend has no face
 recognition or exports; `/api/faces` is a empty `{}` placeholder.
-Aerie's own React IA is deliberately the seven screens above (Live, Events,
-Playback, Review, System, Mesh, Settings) and does not include a dead Faces,
-Explore or Export screen. If face recognition / exports are implemented later,
+Aerie's own React IA is deliberately the eight screens above (Live, Events,
+Playback, Review, Detection, System, Mesh, Settings) and does not include a
+dead Faces, Explore or Export screen. If face recognition / exports are implemented later,
 they should arrive with their real backend endpoints and screens; see
 `docs/FEATURES.md`.
 
@@ -316,7 +340,7 @@ hash (replacing state, listening to `hashchange`/`popstate`):
 | Cameras | `?tab=cameras` | network discovery (`/api/aerie/discovery`) |
 | Storage (default) | no query, or `?tab=storage` | backend, file size and retention |
 | Memory | `?tab=memory` | memory budget, recording length, per-camera memory |
-| Features | `?tab=features` | motion, detection and events switches |
+| Features | `?tab=features` | TogetherSummary and a read-only "Detection has its own page" card linking to `/detection` (no detection switches) |
 | UI | `?page=ui` | client-only browser preferences |
 | Enrichments | `?page=enrichments` | read-only values from `GET /api/config` |
 | Camera settings | `?page=camera-settings&camera=<name>` | read-only camera values from `GET /api/config` |
@@ -339,6 +363,11 @@ four camera-scoped pages keep `?camera=<name>` and share a camera selector.
   settings add up to") sits at the top of Storage, Memory and Features
   (hidden on Cameras) and renders live from the shared file-size and
   recording drafts in `settings/drafts.tsx`.
+- **Features** is read-only: it keeps `TogetherSummary` and shows a compact
+  "Detection has its own page" card with the saved Detection on/off, Motion,
+  Follow what moves, Keep events, enabled type count and camera count plus an
+  "Open Detection page" link to `/detection`. Detection switches live on the
+  Detection page; nothing is saved from this tab.
 - **Retention is independent of the settings read**: when
   `GET /api/aerie/settings` fails, Storage still renders the retention card
   from `GET /api/aerie/retention`. 501 shows unsupported-storage guidance;
@@ -422,7 +451,8 @@ All other JSON writes still need `api.token` on the server (403 otherwise).
 | Review | `GET /api/preview/{camera}/start/{start}/end/{end}`, `GET /api/events/{id}/clip.mp4`, `snapshot.jpg`, `thumbnail.jpg` |
 | System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Mesh | `GET /api/aerie/overview` (2s) |
-| Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras`, `/cameras` |
+| Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, types, cameras}`) |
+| Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras` (`enabled`/`motion`/`detection`/`events` plus optional `types`/`cameras` maps; `GET` extras returns both maps as objects), `/cameras` |
 | Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
 All JSON requests go through `api()` in `api.ts` except the Settings client
