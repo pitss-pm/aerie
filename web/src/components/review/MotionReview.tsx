@@ -5,7 +5,7 @@
 // /api/preview endpoint; when it has no recordings for a camera and segment
 // the tile honestly says "No Preview Found".
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -61,6 +61,7 @@ type Props = {
   events: Event[];
   timeConfig: TimeConfig;
   refreshMs?: number;
+  resetKey?: string;
   onOpenEvent: (event: Event) => void;
   onOpenPlayback: (camera: string, time: number) => void;
 };
@@ -213,12 +214,14 @@ export default function MotionReview({
   events,
   timeConfig,
   refreshMs = 0,
+  resetKey,
   onOpenEvent,
   onOpenPlayback,
 }: Props) {
   const cameraList = useMemo(() => (cameras.length > 0 ? cameras : allCameras), [cameras, allCameras]);
   const camsParam = cameraList.join(",");
   const dataKey = `${from}-${before}-${camsParam}`;
+  const reset = resetKey ?? `${from}|${before}`;
 
   const load = useCallback(async () => {
     const list = await api<MotionBin[]>(
@@ -243,11 +246,19 @@ export default function MotionReview({
   const [rate, setRate] = useState(8);
   const [motionOnly, setMotionOnly] = useState(false);
 
-  // Keep the playhead inside the range when the range changes (day change or
-  // the rolling window moving forward).
+  // A new range starts at its latest segment; a rolling refresh slides the
+  // bounds while the resetKey stays the same, so the playhead is kept and
+  // only clamped into the new window.
+  const prevResetRef = useRef(reset);
   useEffect(() => {
-    setCurrentTime((t) => (t < from || t > before - 1 ? latestStart() : t));
-  }, [from, before, latestStart]);
+    if (prevResetRef.current === reset) return;
+    prevResetRef.current = reset;
+    setCurrentTime(latestStart());
+  }, [reset, latestStart]);
+
+  useEffect(() => {
+    setCurrentTime((t) => Math.min(Math.max(t, from), Math.max(from, before - 1)));
+  }, [from, before]);
 
   const next = useMemo(() => nextMotionTime(binList, currentTime, before), [binList, currentTime, before]);
   const prev = useMemo(() => prevMotionTime(binList, currentTime, from), [binList, currentTime, from]);
@@ -385,6 +396,8 @@ export default function MotionReview({
             cursor={currentTime}
             variant="review"
             compact
+            timeConfig={timeConfig}
+            resetKey={reset}
             ariaLabel="Motion timeline. Use arrow keys to move the playhead; Enter seeks."
             onCursorChange={(t) => setCurrentTime(t)}
             onSeek={(t) => setCurrentTime(t)}

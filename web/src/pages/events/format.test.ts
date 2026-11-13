@@ -121,4 +121,24 @@ describe("event format helpers", () => {
       `#/playback?camera=front&day=2023-11-14&at=${1_700_000_100 - REVIEW_PADDING}`,
     );
   });
+
+  it("keeps the Playback jump on the event's configured day just after midnight", () => {
+    const ui = { timezone: "America/New_York", time_format: "24hour" as const };
+    // 2023-11-15 05:00:02 UTC is 2023-11-15 00:00:02 in New York (EST).
+    const dayStart = dayBoundsFor("2023-11-15", ui).after;
+    const start = dayStart + 2;
+    const link = playbackLink({ camera: "front", start_time: start }, ui);
+    const params = new URLSearchParams(link.split("?")[1]);
+    expect(params.get("day")).toBe("2023-11-15");
+    // Padding is clamped to the day start so day and at agree.
+    expect(params.get("at")).toBe(String(dayStart));
+    expect(Number(params.get("at"))).toBeGreaterThanOrEqual(dayBoundsFor("2023-11-15", ui).after);
+    // In UTC the same instant is the next calendar day (05:00:02), so the
+    // configured zone is what keeps this consistent.
+    expect(dayOf(start, { timezone: "UTC" })).toBe("2023-11-15");
+    const tokyoLink = playbackLink({ camera: "front", start_time: dayBoundsFor("2023-11-15", { timezone: "Asia/Tokyo" }).after + 1 }, { timezone: "Asia/Tokyo" });
+    const tokyoParams = new URLSearchParams(tokyoLink.split("?")[1]);
+    expect(tokyoParams.get("day")).toBe("2023-11-15");
+    expect(tokyoParams.get("at")).toBe(String(dayBoundsFor("2023-11-15", { timezone: "Asia/Tokyo" }).after));
+  });
 });

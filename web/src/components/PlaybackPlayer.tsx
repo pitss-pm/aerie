@@ -32,7 +32,6 @@ import {
   downloadSnapshot,
   formatPlaybackTime,
   loadPlaybackMuted,
-  loadPlaybackRate,
   PLAYBACK_RATE_KEY,
   nextRecording as nextRecordingAfter,
   playbackRates,
@@ -74,15 +73,24 @@ type Props = {
 
 const SKIP_SECONDS = 10;
 
-// A rate saved by this player wins; otherwise the browser default from the
-// Settings UI preferences applies.
+// A valid rate saved by this player wins; otherwise the browser default from
+// the Settings UI preferences applies, clamped to what this browser supports
+// (Safari cannot play rates above 2x, and an unreadable saved rate falls
+// through to the Settings default instead of forcing 1x).
 function initialPlaybackRate(): number {
+  const supported = playbackRates();
   try {
-    if (localStorage.getItem(PLAYBACK_RATE_KEY) !== null) return loadPlaybackRate();
+    const raw = localStorage.getItem(PLAYBACK_RATE_KEY);
+    if (raw !== null) {
+      const rate = Number(raw);
+      if (supported.includes(rate)) return rate;
+    }
   } catch {
     // storage unavailable
   }
-  return readDefaultPlaybackRate();
+  const fallback = readDefaultPlaybackRate();
+  if (supported.includes(fallback)) return fallback;
+  return fallback > 2 && supported.includes(2) ? 2 : 1;
 }
 const SMALL_SKIP_SECONDS = 1;
 

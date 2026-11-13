@@ -1,7 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  settingsTabFromHash,
   parseSettingsHash,
+  parseSettingsLocation,
   settingsHash,
   useSettingsTab,
   type SettingsTab,
@@ -43,6 +45,22 @@ describe("parseSettingsHash", () => {
       camera: "cam0",
     });
     expect(parseSettingsHash("#/settings?page=bogus")).toEqual({ view: "storage" });
+  });
+
+  it("reads static trailing fragments on the settings route and static tab paths", () => {
+    expect(parseSettingsHash("#/settings#memory")).toEqual({ view: "memory" });
+    expect(parseSettingsHash("#/settings#features")).toEqual({ view: "features" });
+    expect(parseSettingsHash("#/settings#storage")).toEqual({ view: "storage" });
+    expect(parseSettingsHash("#/memory")).toEqual({ view: "memory" });
+    expect(parseSettingsLocation("/settings", "", "#features")).toEqual({ view: "features" });
+    expect(parseSettingsLocation("/settings", "?tab=memory", "")).toEqual({ view: "memory" });
+    expect(parseSettingsLocation("/settings", "?page=debug&camera=cam0", "")).toEqual({
+      view: "debug",
+      camera: "cam0",
+    });
+    expect(settingsTabFromHash("#memory")).toBe("memory");
+    expect(settingsTabFromHash("#/settings#features")).toBe("features");
+    expect(settingsTabFromHash("#/settings?tab=memory")).toBeUndefined();
   });
 });
 

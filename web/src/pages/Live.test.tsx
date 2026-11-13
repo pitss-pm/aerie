@@ -184,7 +184,7 @@ describe("Live", () => {
     expect(screen.getAllByText("Garage").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Garden").length).toBeGreaterThan(0);
     expect(screen.getByText("here")).toBeInTheDocument();
-    expect(screen.getByText("Recorded by nvr-b")).toBeInTheDocument();
+    expect(screen.getByText("Assigned to nvr-b")).toBeInTheDocument();
     expect(screen.getByText("Not assigned to a node")).toBeInTheDocument();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     expect(FakeWebSocket.instances[0].url).toContain("/live/mse/api/ws?src=front");
@@ -265,7 +265,7 @@ describe("Live", () => {
 
     const pick = (label: string) => fireEvent.click(screen.getByRole("radio", { name: label }));
 
-    pick("Elsewhere (2)");
+    pick("Not here (2)");
     await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(2));
     expect(screen.queryByText("Front")).toBeNull();
 
@@ -515,12 +515,13 @@ describe("Live", () => {
     expect(second.container.querySelector(".ant-col-xs-12")).not.toBeNull();
   });
 
-  it("counts only live cameras and elsewhere cameras, excluding errors and disabled cameras", async () => {
+  it("counts every tile state consistently with the filters, including unassigned cameras", async () => {
     const camList: Camera[] = [
       { name: "front", running_here: true, runtime: { state: "streaming", source: "rtsp", fps: 24, restarts: 0 } },
       { name: "yard", running_here: true, runtime: { state: "error", source: "rtsp", fps: 0, restarts: 3, last_error: "connection refused" } },
       { name: "garage", owner: "nvr-b", running_here: false },
       { name: "shed", running_here: false },
+      { name: "patio", running_here: false },
     ];
     stubLiveFetch({
       cameras: () => jsonResponse(camList),
@@ -534,9 +535,109 @@ describe("Live", () => {
         }),
     });
     const { container } = renderLive();
-    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(4));
-    await waitFor(() => expect(container.querySelector(".live-counts")).toHaveTextContent("1 live · 1 elsewhere · 1 disabled"));
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(5));
+    await waitFor(() =>
+      expect(container.querySelector(".live-counts")).toHaveTextContent(
+        "1 live · 1 error · 1 elsewhere · 1 disabled · 1 unassigned",
+      ),
+    );
     expect(screen.getByText("Disabled in pool")).toBeInTheDocument();
+
+    const pick = (label: string) => fireEvent.click(screen.getByRole("radio", { name: label }));
+    expect(screen.getByRole("radio", { name: "All (5)" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Here (2)" })).toBeInTheDocument();
+    pick("Not here (3)");
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+    expect(screen.queryByText("Front")).toBeNull();
+    expect(screen.getAllByText("Shed").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Patio").length).toBeGreaterThan(0);
+    pick("Here (2)");
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(2));
+    pick("All (5)");
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(5));
+  });
+
+  it("does not claim a pool-owner camera is active when the overview fails", async () => {
+    const camList: Camera[] = [
+      { name: "front", running_here: true },
+      { name: "garden", owner: "lab", running_here: false },
+    ];
+    stubLiveFetch({
+      cameras: () => jsonResponse(camList),
+      overview: () => jsonResponse({ message: "overview down" }, 500, "Internal Server Error"),
+    });
+    renderLive();
+    await waitFor(() => expect(document.querySelectorAll(".camera-card")).toHaveLength(2));
+    expect(await screen.findByText("Camera status is unavailable")).toBeInTheDocument();
+    expect(screen.getByText("Assigned to lab")).toBeInTheDocument();
+    expect(screen.queryByText(/active on lab/)).toBeNull();
+    expect(screen.queryByText(/Recorded by lab/)).toBeNull();
+  });
+
+  it("explains an unknown camera deep link and keeps page shortcuts working", async () => {
+    const fs = stubFullscreen();
+    stubLiveFetch();
+    renderLive(["/?camera=missing"]);
+
+    expect(await screen.findByText("Camera not found")).toBeInTheDocument();
+    expect(screen.getByText(/No camera named "missing" is in the pool/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(document.querySelectorAll(".camera-card")).toHaveLength(3));
+
+    fireEvent.keyDown(window, { key: "f" });
+    expect(fs.request).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByText("Camera not found")).toBeNull());
+    expect(screen.getByTestId("location")).toHaveTextContent(/^$/);
+  });
+
+  it("portals menus into the fullscreen wall and exits fullscreen when a camera expands", async () => {
+    const fs = stubFullscreen();
+    stubLiveFetch();
+    const { container } = renderLive();
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+
+    fireEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
+    await waitFor(() => expect(document.fullscreenElement).toBe(container.querySelector(".live-shell")));
+    const shell = container.querySelector(".live-shell")!;
+
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "Refresh cameras" }));
+    const tip = await screen.findByText("Refresh cameras and status");
+    expect(shell.contains(tip.closest(".ant-tooltip")!)).toBe(true);
+    fireEvent.mouseLeave(screen.getByRole("button", { name: "Refresh cameras" }));
+
+    fireEvent.contextMenu(container.querySelector(".cam-media")!);
+    const item = await screen.findByText("Reload stream");
+    const dropdown = item.closest(".ant-dropdown");
+    expect(dropdown).not.toBeNull();
+    expect(shell.contains(dropdown!)).toBe(true);
+
+    fireEvent.click(screen.getByText("Expand"));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(fs.exit).toHaveBeenCalled();
+    await waitFor(() => expect(document.fullscreenElement).toBeNull());
+  });
+
+  it("keeps 320px phones on one column even when Grid layout is persisted", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("359px"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    localStorage.setItem("aerie-live-layout", "grid");
+    stubLiveFetch();
+    const { container } = renderLive();
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+    expect(container.querySelector(".ant-col-xs-24")).not.toBeNull();
+    expect(container.querySelector(".ant-col-xs-12")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Grid" })).toBeDisabled();
+    expect(localStorage.getItem("aerie-live-layout")).toBe("grid");
   });
 
   it("surfaces overview failures as a non-blocking warning and recovers with Try again", async () => {

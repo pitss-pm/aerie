@@ -516,3 +516,35 @@ describe("Enter submits the cards", () => {
     expect(await screen.findByText("Saved. Nothing will be deleted.")).toBeInTheDocument();
   });
 });
+
+describe("StorageTab retention on standalone nodes and copy", () => {
+  it("renders retention without crashing when an older backend returns cameras: null", async () => {
+    stubFetch((url) => {
+      if (url === "/api/aerie/retention") {
+        return jsonResponse({ ...makeRetention(), cameras: null });
+      }
+      throw new Error(`unexpected request ${url}`);
+    });
+    render(<StorageTab settings={makeSettings({ cameras: [] })} onSettingsChanged={async () => {}} />);
+
+    expect(await screen.findByText("How long video is kept")).toBeInTheDocument();
+    expect(screen.getByText("No cameras are configured.")).toBeInTheDocument();
+    expect(screen.getByText("Where recordings are stored")).toBeInTheDocument();
+    expect(screen.queryByText(/is not iterable/)).not.toBeInTheDocument();
+  });
+
+  it("uses singular copy for one recording and keeps plural copy for several", async () => {
+    const { unmount } = (() => {
+      stubFetch((url) => {
+        if (url === "/api/aerie/retention") {
+          return jsonResponse(makeRetention({}, { recordings: 1, bytes: 1_000_000, cameras: { front: { recordings: 1, bytes: 1_000_000 } } }, ["front"]));
+        }
+        throw new Error(`unexpected request ${url}`);
+      });
+      return render(<StorageTab settings={makeSettings({ cameras: [makeSettings().cameras[0]] })} onSettingsChanged={async () => {}} />);
+    })();
+    expect(await screen.findByText(/1 recording, 1 MB/)).toBeInTheDocument();
+    expect(screen.getByText(/1 camera sends 2\.00 MB a second/)).toBeInTheDocument();
+    unmount();
+  });
+});

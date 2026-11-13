@@ -1,6 +1,8 @@
 // useTimelineZoom owns the zoom level and the visible window of the shared
 // timeline. Zooming keeps an anchor time (the playhead when it is visible) in
-// place and panning slides the same-width window along the day.
+// place and panning slides the same-width window along the day. A rolling
+// window whose bounds slide without changing resetKey keeps the user's zoom
+// and clamps the window into the new bounds.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -28,19 +30,30 @@ export type TimelineZoom = {
   anchorForZoom: (cursor: number | null) => number;
 };
 
-export function useTimelineZoom(dayFrom: number, dayBefore: number): TimelineZoom {
+export function useTimelineZoom(dayFrom: number, dayBefore: number, resetKey?: string): TimelineZoom {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [center, setCenter] = useState(() => (dayFrom + dayBefore) / 2);
+  const key = resetKey ?? `${dayFrom}|${dayBefore}`;
+  const keyRef = useRef(key);
   const boundsRef = useRef(`${dayFrom}|${dayBefore}`);
 
-  // A different day starts back at the whole day.
+  // A different range starts back at the whole day; sliding bounds keep the
+  // chosen zoom level and only clamp the window into the new day.
   useEffect(() => {
-    const key = `${dayFrom}|${dayBefore}`;
-    if (boundsRef.current === key) return;
-    boundsRef.current = key;
-    setZoomIndex(0);
-    setCenter((dayFrom + dayBefore) / 2);
-  }, [dayFrom, dayBefore]);
+    const bounds = `${dayFrom}|${dayBefore}`;
+    if (keyRef.current !== key) {
+      keyRef.current = key;
+      boundsRef.current = bounds;
+      setZoomIndex(0);
+      setCenter((dayFrom + dayBefore) / 2);
+      return;
+    }
+    if (boundsRef.current === bounds) return;
+    boundsRef.current = bounds;
+    setCenter((current) =>
+      clampViewCenter(current, dayFrom, dayBefore, zoomSpan(dayFrom, dayBefore, zoomIndex)),
+    );
+  }, [key, dayFrom, dayBefore, zoomIndex]);
 
   const view = useMemo(
     () => timelineView(dayFrom, dayBefore, zoomIndex, center),

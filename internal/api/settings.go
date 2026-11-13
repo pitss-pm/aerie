@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"net/url"
 	"time"
 
 	"aerie/internal/config"
@@ -14,7 +15,8 @@ import (
 func (a *nvrAPI) page(body []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.s.token != "" && !a.s.session(r) {
-			http.Redirect(w, r, "/login", http.StatusFound)
+			// Keep the page the user asked for so signing in returns to it.
+			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
 		h := w.Header()

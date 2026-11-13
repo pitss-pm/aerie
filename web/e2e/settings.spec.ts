@@ -217,7 +217,13 @@ async function mockApi(page: Page, state: MockState) {
         return;
       }
       case "PUT /api/aerie/settings/storage":
-        state.settings = { ...state.settings, storage: (body as { type: string }).type };
+        state.settings = {
+          ...state.settings,
+          storage: (body as { type: string }).type,
+          kinds: state.settings.kinds.map((k: any) =>
+            k.type === (body as { type: string }).type ? { ...k, ...(body as object), has: k.has } : k,
+          ),
+        };
         await route.fulfill({ json: { success: true } });
         return;
       case "PUT /api/aerie/settings/files":
@@ -243,6 +249,33 @@ async function mockApi(page: Page, state: MockState) {
         await route.fulfill({ status: 404, json: { message: `unmocked ${key}` } });
     }
   });
+}
+
+async function mockStatusBar(page: Page) {
+  const overview = {
+    node: "lab",
+    mesh: false,
+    settling: false,
+    failure_timeout: 6,
+    nodes: [
+      {
+        id: "lab",
+        self: true,
+        up: 1000,
+        seen: 0,
+        weight: 32,
+        mem_budget: 512 * MB,
+        load: { mem_used: 128 * MB, upload: 0, received: 0, sent: 0, cameras: {} },
+      },
+    ],
+    cameras: [],
+    storage: { type: "s3", name: "S3", total: 0, used: 0, recordings: 5, bytes: 100, queued: 0, failures: 0 },
+    uploads: {},
+    pool_version: 1,
+    discovery: { auto: false, found: 0, added: 0 },
+  };
+  await page.route("**/api/aerie/overview", (route) => route.fulfill({ json: overview }));
+  await page.route("**/api/health", (route) => route.fulfill({ json: { status: "ok", node: "lab" } }));
 }
 
 function card(page: Page, title: string) {
@@ -427,7 +460,7 @@ test("Read-only views explain API limits and sync page and camera in the URL", a
   await expect(page.getByRole("button", { name: /Save/ })).toHaveCount(0);
 
   await tab(page, "Camera settings").click();
-  await expect(page).toHaveURL(/#\/settings\?page=camera-settings$/);
+  await expect(page).toHaveURL(/#\/settings\?page=camera-settings&camera=cam0$/);
   await expect(card(page, "Camera settings")).toBeVisible();
   await expect(page.getByText("Aerie backend does not support editing this yet")).toBeVisible();
   await expect(page.getByText("rtsp://127.0.0.1:8554/cam0")).toBeVisible();
@@ -731,6 +764,428 @@ test("Cameras tab adds, removes and scans, and shows the API token error", async
   await tab(page, "Cameras").click();
   await page.getByRole("button", { name: /Search now/ }).click();
   await expect(card(page, "Find cameras").getByText("Set api.token to change settings here.")).toBeVisible();
+});
+
+test("in-app navigation while on Settings keeps the URL, panel and tab in sync", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await mockStatusBar(page);
+
+  await page.goto("/aerie/#/settings?tab=memory");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+  const bar = page.getByRole("status", { name: "System status" });
+
+  // StatusBar Storage link uses React Router pushState: the visible panel follows.
+  await bar.locator("a").nth(0).click();
+  await expect(page).toHaveURL(/#\/settings\?tab=storage$/);
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+  await expect(tab(page, "Storage")).toHaveAttribute("aria-selected", "true");
+  await expect(card(page, "Where recordings are stored")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+
+  // A same-view link keeps the Memory panel selected.
+  await tab(page, "Memory").click();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+  await bar.locator("a").nth(1).click();
+  await expect(page).toHaveURL(/#\/settings\?tab=memory$/);
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+  await expect(tab(page, "Memory")).toHaveAttribute("aria-selected", "true");
+
+  // Rail Settings from Features goes to /settings: the panel changes to Storage and reload agrees.
+  await page.goto("/aerie/#/settings?tab=features");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-features");
+  await page.locator("#app-nav-rail").getByRole("link", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+  await expect(tab(page, "Storage")).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+});
+
+test("in-app StatusBar navigation respects unsaved Settings drafts", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await mockStatusBar(page);
+  await page.goto("/aerie/#/settings");
+
+  const minSize = page.getByLabel("Smallest file to upload");
+  await expect(card(page, "Where recordings are stored")).toBeVisible();
+  await minSize.fill("16");
+
+  const memoryLink = page.getByRole("status", { name: "System status" }).locator("a").nth(1);
+  await memoryLink.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText("You have unsaved changes.")).toBeVisible();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+  await expect(page).toHaveURL(/#\/settings$/);
+  await expect(minSize).toHaveValue("16");
+
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(minSize).toHaveValue("16");
+  await expect(page).toHaveURL(/#\/settings$/);
+
+  await memoryLink.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page).toHaveURL(/#\/settings\?tab=memory$/);
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+  await expect(tab(page, "Memory")).toHaveAttribute("aria-selected", "true");
+  await expect(card(page, "Memory for video")).toBeVisible();
+});
+
+test("standalone storage response with cameras null does not crash Settings after a save", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: { ...makeRetention(), cameras: null }, requests: [] };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings");
+
+  await expect(card(page, "How long video is kept")).toBeVisible();
+  await expect(page.getByText("No cameras are configured.")).toBeVisible();
+  await expect(page.getByText(/Something went wrong/)).toHaveCount(0);
+
+  const backend = card(page, "Where recordings are stored");
+  await backend.getByRole("button", { name: "Test and save" }).click();
+  await expect(backend.getByText("Saved. It works.")).toBeVisible();
+  await expect(page.getByText("You have unsaved changes.")).toBeHidden();
+  await expect(card(page, "Where recordings are stored")).toBeVisible();
+  await expect(card(page, "How long video is kept")).toBeVisible();
+  await expect(page.getByText("No cameras are configured.")).toBeVisible();
+  await expect(page.getByText(/Something went wrong/)).toHaveCount(0);
+});
+
+test("Settings 401 redirects once to login with next preserving the deep link", async ({ page }) => {
+  let loginLoads = 0;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/health") return route.fulfill({ json: { status: "ok", node: "lab" } });
+    await route.fulfill({ status: 401, json: { message: "unauthorized" } });
+  });
+  await page.route("**/login**", async (route) => {
+    loginLoads += 1;
+    await route.fulfill({ contentType: "text/html", body: "<html><body>sign in stub</body></html>" });
+  });
+  await page.goto("/aerie/#/settings?tab=memory");
+
+  await expect(page).toHaveURL(/\/login\?next=/);
+  expect(new URL(page.url()).searchParams.get("next")).toBe("/aerie/#/settings?tab=memory");
+  expect(loginLoads).toBe(1);
+});
+
+test("saving a storage card keeps sibling file-size and retention drafts and their dirty guard", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings");
+
+  const backend = card(page, "Where recordings are stored");
+  await backend.getByLabel("Bucket", { exact: true }).fill("draft-bucket");
+  const minSize = page.getByLabel("Smallest file to upload");
+  await minSize.fill("16");
+  const days = page.getByLabel("Keep video for");
+  await days.fill("45");
+
+  await backend.getByRole("button", { name: "Test and save" }).click();
+  await expect(backend.getByText("Saved. It works.")).toBeVisible();
+  await expect(backend.getByLabel("Bucket", { exact: true })).toHaveValue("draft-bucket");
+  await expect(minSize).toHaveValue("16");
+  await expect(days).toHaveValue("45");
+
+  await tab(page, "Features").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText("You have unsaved changes.")).toBeVisible();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-storage");
+  await expect(minSize).toHaveValue("16");
+  await expect(days).toHaveValue("45");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  const files = card(page, "File size");
+  await files.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(files.getByText("Saved and in use.")).toBeVisible();
+  await expect(minSize).toHaveValue("16");
+
+  const retention = card(page, "How long video is kept");
+  await retention.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(retention.getByText("Saved. Nothing will be deleted.")).toBeVisible();
+  await expect(days).toHaveValue("45");
+
+  await tab(page, "Features").click();
+  await expect(card(page, "Detection has its own page")).toBeVisible();
+  await expect(page.getByText("You have unsaved changes.")).toBeHidden();
+});
+
+test("saving the memory card keeps an unsaved recording draft", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings?tab=memory");
+
+  const hot = page.getByLabel("Keep in memory for");
+  await hot.fill("300");
+  const percent = page.getByLabel("Share of free memory");
+  await percent.fill("60");
+  const memory = card(page, "Memory for video");
+  await memory.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(memory.getByText("Saved and in use.")).toBeVisible();
+  await expect(hot).toHaveValue("300");
+
+  await tab(page, "Features").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  const recordings = card(page, "Recordings");
+  await recordings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(recordings.getByText("Saved. The cameras are reconnecting.")).toBeVisible();
+  await expect(hot).toHaveValue("300");
+
+  await tab(page, "Features").click();
+  await expect(card(page, "Detection has its own page")).toBeVisible();
+  await expect(page.getByText("You have unsaved changes.")).toBeHidden();
+});
+
+test("static Settings fragments open the matching tab and normalise the URL", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+
+  const cases = [
+    ["/aerie/#memory", "settings-panel-memory", "Memory", /#\/settings\?tab=memory$/],
+    ["/aerie/#features", "settings-panel-features", "Features", /#\/settings\?tab=features$/],
+    ["/aerie/#cameras", "settings-panel-cameras", "Cameras", /#\/settings\?tab=cameras$/],
+    ["/aerie/#storage", "settings-panel-storage", "Storage", /#\/settings\?tab=storage$/],
+    ["/aerie/#/settings#memory", "settings-panel-memory", "Memory", /#\/settings\?tab=memory$/],
+  ] as const;
+  for (const [url, panelId, label, expected] of cases) {
+    await page.goto(url);
+    await expect(page.locator(".settings-panel")).toHaveAttribute("id", panelId);
+    await expect(tab(page, label)).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(expected);
+  }
+  await page.reload();
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+});
+
+test("standalone read-only views explain missing nvr.config and Users/Debug show node facts", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), requests: [] };
+  await mockApi(page, state);
+  await mockSupportApi(page);
+  await page.route("**/api/config", (route) =>
+    route.fulfill({
+      status: 404,
+      json: { message: "This node has no nvr.config, so there is no camera configuration to read." },
+    }),
+  );
+
+  await page.goto("/aerie/#/settings?page=enrichments");
+  await expect(page.getByText("Configuration is not available on this node")).toBeVisible();
+  await expect(page.getByText(/This node has no nvr\.config, so there is no camera configuration/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(page.getByText(/404 page not found|Not Found/)).toHaveCount(0);
+
+  await tab(page, "Debug").click();
+  await expect(card(page, "Debug")).toBeVisible();
+  await expect(page.getByText("0.16.3-aerie")).toBeVisible();
+  await expect(page.getByText("ok · lab")).toBeVisible();
+  await expect(page.getByText("Configuration is not available on this node")).toBeVisible();
+  await expect(page.getByText(/Camera debug values are not available without nvr\.config/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(page.getByText(/404 page not found|Not Found/)).toHaveCount(0);
+
+  await tab(page, "Users").click();
+  await expect(card(page, "User management")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "admin" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+test.describe("Safari playback rate", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+  });
+
+  test("UI offers only supported rates and shows a stored 8x default clamped to 2x", async ({ page }) => {
+    const state: MockState = { settings: makeSettings(), retention: makeRetention(), requests: [] };
+    await mockApi(page, state);
+    await page.addInitScript(() => localStorage.setItem("playbackRate", "8"));
+    await page.goto("/aerie/#/settings?page=ui");
+
+    const general = card(page, "General Settings");
+    await expect(general.getByText("2x")).toBeVisible();
+    await page.getByRole("combobox", { name: "Default Playback Rate" }).click();
+    const options = page.locator(".ant-select-item-option");
+    await expect(options).toHaveCount(3);
+    await expect(options).toHaveText(["0.5x", "1x", "2x"]);
+    await page.locator(".ant-select-item-option-content").filter({ hasText: /^0\.5x$/ }).click();
+    expect(await page.evaluate(() => localStorage.getItem("playbackRate"))).toBe("0.5");
+    await expect(general.getByText("0.5x")).toBeVisible();
+  });
+});
+
+test("read-only config reload failures are shown with Try again and marked stale", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), requests: [] };
+  await mockApi(page, state);
+  await mockSupportApi(page);
+  let failConfig = false;
+  let configModel = "jinav1";
+  await page.route("**/api/config", (route) => {
+    if (failConfig) return route.fulfill({ status: 500, json: { message: "config service is down" } });
+    return route.fulfill({
+      json: { ...makeConfig(), semantic_search: { enabled: false, model: configModel, model_size: "small" } },
+    });
+  });
+
+  await page.goto("/aerie/#/settings?page=enrichments");
+  await expect(page.getByText("jinav1")).toBeVisible();
+  await expect(page.getByText("The configuration cannot be read")).toHaveCount(0);
+
+  failConfig = true;
+  await tab(page, "Storage").click();
+  await expect(card(page, "Where recordings are stored")).toBeVisible();
+  await tab(page, "Enrichments").click();
+  await expect(page.getByText("The configuration cannot be read")).toBeVisible();
+  await expect(page.getByText(/config service is down\. Showing the last loaded values\./)).toBeVisible();
+  await expect(page.getByText("jinav1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+  failConfig = false;
+  configModel = "jinav2";
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("The configuration cannot be read")).toHaveCount(0);
+  await expect(page.getByText("jinav2")).toBeVisible();
+
+  await page.goto("/aerie/#/settings?page=debug&camera=cam0");
+  await expect(page.getByText("cpu1")).toBeVisible();
+  failConfig = true;
+  await card(page, "Debug").getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByText("The configuration cannot be read")).toBeVisible();
+  await expect(page.getByText(/config service is down\. Showing the last loaded values\./)).toBeVisible();
+  await expect(page.getByText("cpu1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test("per-camera Limit accepts 1 MB when the smallest file is empty and rejects under twice the file", async ({ page }) => {
+  const state: MockState = {
+    settings: makeSettings({ files: { min_size: 0, max_wait: 60 } }),
+    retention: makeRetention(),
+    discovery: makeDiscovery(),
+    requests: [],
+  };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings?tab=memory");
+
+  const cameras = card(page, "Memory for each camera");
+  await expect(cameras.getByText(/At least 1 MB and twice the smallest file \(1 MB now\)/)).toBeVisible();
+  await cameras.getByLabel("Seconds to keep for front").fill("1");
+  await cameras.getByLabel("Limit in MB for front").fill("2");
+  await cameras.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(cameras.getByText("Saved.", { exact: true })).toBeVisible();
+  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/cameras")).toEqual([
+    { method: "PUT", path: "/api/aerie/settings/cameras", body: [{ name: "front", hot_window: 1, max_pending: 2 * MB }] },
+  ]);
+});
+
+test("per-camera Limit below twice the saved smallest file is caught with the matching bound", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings?tab=memory");
+
+  const cameras = card(page, "Memory for each camera");
+  await expect(cameras.getByText(/At least 1 MB and twice the smallest file \(16 MB now\)/)).toBeVisible();
+  await cameras.getByLabel("Limit in MB for front").fill("10");
+  await cameras.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(cameras.getByText("Limit in MB for front must be a whole number of at least 16, or empty.")).toBeVisible();
+  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/cameras")).toHaveLength(0);
+});
+
+test("Settings tabs use roving tabindex, valid aria-controls and arrow/Home/End keys", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
+  await mockApi(page, state);
+  await mockSupportApi(page);
+  await page.goto("/aerie/#/settings");
+  await expect(card(page, "Where recordings are stored")).toBeVisible();
+
+  const tabsInfo = await page.evaluate(() =>
+    Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).map((el) => {
+      const controls = el.getAttribute("aria-controls");
+      return {
+        id: el.id,
+        selected: el.getAttribute("aria-selected"),
+        tabIndex: el.getAttribute("tabindex"),
+        controls,
+        controlsExists: controls ? !!document.getElementById(controls) : null,
+      };
+    }),
+  );
+  expect(tabsInfo).toHaveLength(13);
+  for (const info of tabsInfo) {
+    if (info.selected === "true") {
+      expect(info.tabIndex).toBe("0");
+      expect(info.controls).toBe("settings-panel-storage");
+      expect(info.controlsExists).toBe(true);
+    } else {
+      expect(info.tabIndex).toBe("-1");
+      expect(info.controls).toBeNull();
+      expect(info.controlsExists).toBeNull();
+    }
+  }
+
+  await tab(page, "Storage").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-memory");
+  await expect(tab(page, "Memory")).toBeFocused();
+  await expect(tab(page, "Memory")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/#\/settings\?tab=memory$/);
+
+  await page.keyboard.press("End");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-plus");
+  await expect(tab(page, "Plus")).toBeFocused();
+
+  await page.keyboard.press("Home");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-cameras");
+  await expect(tab(page, "Cameras")).toBeFocused();
+
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".settings-panel")).toHaveAttribute("id", "settings-panel-plus");
+  await expect(tab(page, "Plus")).toBeFocused();
+});
+
+test("singular and plural copy in the Settings summary and storage usage", async ({ page }) => {
+  const base = makeRetention();
+  const retention = {
+    ...base,
+    cameras: ["front"],
+    storage: {
+      ...base.storage,
+      recordings: 1,
+      bytes: 1_000_000,
+      cameras: { front: { recordings: 1, bytes: 1_000_000 } },
+    },
+  };
+  const state: MockState = {
+    settings: makeSettings({ cameras: [makeSettings().cameras[0]] }),
+    retention,
+    discovery: makeDiscovery(),
+    requests: [],
+  };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings");
+
+  const summary = page.locator(".summary-card");
+  await expect(summary).toContainText("1 camera sends 2.00 MB a second");
+  await expect(summary).not.toContainText("1 cameras");
+  const backend = card(page, "Where recordings are stored");
+  await expect(backend).toContainText("1 recording, 1 MB");
+  await expect(backend).not.toContainText("1 recordings");
+});
+
+test("unknown ?camera= is explained and canonicalised to the camera on screen", async ({ page }) => {
+  const state: MockState = { settings: makeSettings(), retention: makeRetention(), requests: [] };
+  await mockApi(page, state);
+  await mockSupportApi(page);
+  await page.goto("/aerie/#/settings?page=camera-settings&camera=ghost");
+
+  await expect(page.getByText("Camera ghost was not found")).toBeVisible();
+  await expect(page.getByText("Showing cam0 instead.")).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\?page=camera-settings&camera=cam0$/);
+  await expect(card(page, "Camera settings")).toBeVisible();
+  await expect(page.locator(".settings-scope-bar")).toContainText("cam0");
+  await expect(page.getByText("rtsp://127.0.0.1:8554/cam0")).toBeVisible();
 });
 
 test.describe("mobile", () => {

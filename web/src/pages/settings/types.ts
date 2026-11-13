@@ -92,7 +92,7 @@ export type ArchiveStats = {
   last_error?: string;
 };
 
-export type RetentionData = { settings: RetentionSettings; storage: ArchiveStats; cameras: string[] };
+export type RetentionData = { settings: RetentionSettings; storage: ArchiveStats; cameras?: string[] | null };
 
 export type RetentionPreview = {
   recordings: number;

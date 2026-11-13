@@ -223,30 +223,40 @@ export default function EventDetailDrawer({
 }: Props) {
   const screens = Grid.useBreakpoint();
   const otherZones = event ? event.zones.filter((z) => !event.entered_zones.includes(z)) : [];
+  // The delete confirmation belongs to the event it was opened for: once the
+  // drawer shows another event, confirmFor no longer matches and the
+  // confirmation is closed instead of deleting the newly shown event.
+  const [confirmFor, setConfirmFor] = useState<string | null>(null);
+  const confirmOpen = !!event && confirmFor === event.id;
 
   // Left and right arrows step through the list while the drawer is open,
-  // unless the user is typing or working the video controls.
+  // unless the user is typing, working the video controls or confirming a
+  // delete (destructive confirmation stays bound to its event).
   useEffect(() => {
     if (!open || !event) return;
     const onKey = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement | null;
       if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "VIDEO"].includes(t.tagName))) return;
+      const popoverOpen =
+        confirmOpen || !!document.querySelector(".ant-popconfirm:not(.ant-popover-hidden), .ant-popover:not(.ant-popover-hidden)");
       if (ev.key === "ArrowLeft" && prev) {
+        if (popoverOpen) return;
         ev.preventDefault();
         onNavigate(prev);
       } else if (ev.key === "ArrowRight" && next) {
+        if (popoverOpen) return;
         ev.preventDefault();
         onNavigate(next);
       } else if (ev.key === "Escape") {
         // An open confirmation popover handles its own Escape first.
-        if (document.querySelector(".ant-popconfirm, .ant-popover:not(.ant-popover-hidden)")) return;
+        if (popoverOpen) return;
         ev.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, event, prev, next, onNavigate]);
+  }, [open, event, prev, next, onNavigate, onClose, confirmOpen]);
 
   const items: { key: string; label: string; children: ReactNode }[] = event
     ? [
@@ -424,11 +434,15 @@ export default function EventDetailDrawer({
               Deleting removes the event; its recordings stay.
             </Typography.Text>
             <Popconfirm
+              key={`delete-${event.id}`}
+              open={confirmOpen}
+              onOpenChange={(next) => setConfirmFor(next ? event.id : null)}
               title="Delete this event?"
               description="Its recordings stay."
               okText="Delete"
               okButtonProps={{ danger: true }}
               onConfirm={() => {
+                setConfirmFor(null);
                 void onDelete();
               }}
             >

@@ -23,6 +23,7 @@ import {
   type TimelineEvent,
   type ViewWindow,
 } from "../../lib/timeline";
+import type { TimeConfig } from "../../lib/review";
 
 export type TimelineOverviewProps = {
   dayFrom: number;
@@ -35,6 +36,7 @@ export type TimelineOverviewProps = {
   cursor?: number | null;
   compact?: boolean;
   ariaLabel?: string;
+  timeConfig?: TimeConfig;
   onRecenter: (center: number) => void;
   onSeek: (time: number) => void;
   onPreviewTime?: (time: number) => void;
@@ -60,6 +62,7 @@ function TimelineOverviewImpl({
   cursor,
   compact = false,
   ariaLabel = "Timeline overview",
+  timeConfig,
   onRecenter,
   onSeek,
   onPreviewTime,
@@ -225,7 +228,7 @@ function TimelineOverviewImpl({
       aria-valuemin={Math.round(dayFrom)}
       aria-valuemax={Math.round(dayBefore)}
       aria-valuenow={ariaNow}
-      aria-valuetext={`${rangeLabelText(view.from, view.before)} shown${cursor != null ? `, playhead ${timeLabel(cursor)}` : ""}`}
+      aria-valuetext={`${rangeLabelText(view.from, view.before, timeConfig)} shown${cursor != null ? `, playhead ${timeLabel(cursor, timeConfig)}` : ""}`}
       className={`timeline-minimap${compactMode ? " timeline-minimap--compact" : ""}`}
       style={wrapperStyle}
       onPointerDown={onPointerDown}

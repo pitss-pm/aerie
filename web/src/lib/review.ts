@@ -128,9 +128,9 @@ export function resolveTimeConfig(ui?: ConfigUi | null): TimeConfig {
 // is passed, so direct callers (and tests) get stable 24-hour output.
 const DEFAULT_TIME: TimeConfig = { timezone: browserTimezone(), hour12: false };
 
-type ZonedParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+export type ZonedParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
 
-function zonedParts(unixSeconds: number, timezone: string): ZonedParts {
+export function zonedParts(unixSeconds: number, timezone: string): ZonedParts {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
     year: "numeric",
@@ -346,12 +346,14 @@ export function normalizeSelection(
   return { start, end, source };
 }
 
-// binWindow is the motion bin around t, aligned to the start of the day.
+// binWindow is the motion bin around t, aligned to the epoch bins the motion
+// API returns and clipped to [from, before].
 export function binWindow(t: number, from: number, before: number, scale = BIN_SECONDS): TimeSelection {
   const limit = Math.max(from, before - 1);
   const clamped = Math.min(Math.max(t, from), limit);
-  const start = from + Math.floor((clamped - from) / scale) * scale;
-  const end = Math.min(before, start + scale);
+  const epochStart = Math.floor(clamped / scale) * scale;
+  const start = Math.max(from, epochStart);
+  const end = Math.max(start, Math.min(before, epochStart + scale));
   return { start, end, source: "bin" };
 }
 
@@ -584,11 +586,13 @@ function hashQuery(hash: string): string {
 // reviewStateFromHash reads the Review state from a hash route such as
 // "#/review?cameras=cam0&day=2026-12-21&q=car&event=ev-1". A day or
 // range=day selects that calendar day; otherwise the rolling Last 24 Hours
-// window is the default.
-export function reviewStateFromHash(hash: string): ReviewUrlState {
+// window is the default. Without an explicit day the current day is taken in
+// the configured timezone when one is known.
+export function reviewStateFromHash(hash: string, timezone?: string): ReviewUrlState {
   const params = new URLSearchParams(hashQuery(hash));
   const rawDay = params.get("day");
-  const day = isDayString(rawDay) ? rawDay : dayjs().format("YYYY-MM-DD");
+  const zone = validTimezone(timezone) ?? browserTimezone();
+  const day = isDayString(rawDay) ? rawDay : formatDayKey(Math.floor(Date.now() / 1000), zone);
   const range = params.get("range");
   let mode: ReviewMode = "last24h";
   if (range === "last24h" || range === "24h") mode = "last24h";
