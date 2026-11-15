@@ -119,7 +119,7 @@ describe("sibling drafts while saving a card", () => {
 
     // Every card is saved now, so switching views no longer prompts.
     await user.click(screen.getByRole("tab", { name: "Features" }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
   });
 
   it("saving the memory card keeps the unsaved recording draft, and saving recording clears the signal", async () => {
@@ -156,7 +156,7 @@ describe("sibling drafts while saving a card", () => {
 
     // Saved recording values now match, so the dirty guard is clear.
     await user.click(screen.getByRole("tab", { name: "Features" }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
   });
 
   it("saving the files card keeps an unsaved backend draft", async () => {

@@ -44,7 +44,14 @@ export type CameraUse = {
 
 export type SystemInfo = { total: number; available: number; budget: number; used: number; rate: number };
 
-export type Extras = { motion: boolean; detection: boolean; events: boolean };
+export type Extras = {
+  enabled?: boolean;
+  motion: boolean;
+  detection: boolean;
+  events: boolean;
+  types?: Record<string, boolean>;
+  cameras?: Record<string, boolean>;
+};
 
 export type SettingsData = {
   storage: string;

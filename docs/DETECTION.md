@@ -46,15 +46,36 @@ The websocket (`/ws`) pushes `new`, `update` and `end` messages on the
 
 ## Settings
 
-In the web UI, **Settings › Features**:
+In the web UI, detection settings live on the **Detection** page
+(`/aerie/#/detection`, linked from the nav rail and from Settings › Features):
 
-- **Analyse video for motion** - the heaviest part, runs ffmpeg per camera.
-- **Follow what moves** - matching and tracks.
-- **Keep events** - the event list and its pictures.
+- **Enable detection** - master switch. Off stops motion analysis, tracked
+  objects and events; recordings and uploads continue. Child switches are
+  disabled while it is off and keep their values.
+- **Detection types** - built-in "Motion detection" (labelled `motion`) plus
+  one card for each label from `GET /api/labels`. Missing labels stay on;
+  only an explicit false drops detections with that label before tracking.
+- **Detection stages** - "Analyse video for motion" (`motion`),
+  "Follow what moves" (`detection`) and "Keep events" (`events`), with
+  contextual warnings when one is off.
+- **Detection by camera** - one switch per camera from `settings.cameras`;
+  off skips motion analysis and detection for that camera only.
+- **Live activity** - summary tiles, pipeline flow, label mix and a recent
+  detections feed from `/api/events`, `/api/events/summary` and
+  `/api/aerie/overview` (5 s serial poll, paused while hidden).
+
+The page keeps a draft until **Save changes** (`PUT /api/aerie/settings/extras`
+with `enabled`, `motion`, `detection`, `events`, `types` and `cameras`), with
+**Reset**, a dirty indicator and a `beforeunload` warning. A missing value
+means on, so older payloads that only send `motion`, `detection` and `events`
+keep working. Changing the master switch, motion analysis or a camera's
+switch reconnects cameras; type-only changes do not. Settings › Features keeps
+the "What these settings add up to" summary and links to the Detection page
+with a read-only status summary.
 
 Each camera can also set `detection.enabled` and `detection.events` in the
-configuration, and limits in the UI: how many events are kept and for how
-long. Lowering a memory limit uploads what is waiting first.
+configuration, and limits in its settings: how many events are kept and for
+how long. Lowering a memory limit uploads what is waiting first.
 
 ## Not implemented yet
 

@@ -48,7 +48,7 @@ async function mockShell(page: Page) {
   await page.route("**/api/cameras", (route) => route.fulfill({ json: [] }));
 }
 
-test("the hamburger opens the nav drawer with brand, all seven links and closes on navigation", async ({ page }) => {
+test("the hamburger opens the nav drawer with brand, all eight links and closes on navigation", async ({ page }) => {
   await page.addInitScript(() => localStorage.clear());
   await mockShell(page);
   await page.goto("/aerie/");
@@ -65,8 +65,8 @@ test("the hamburger opens the nav drawer with brand, all seven links and closes 
   await expect(drawer).toBeVisible();
   await expect(drawer.locator(".brand-drawer")).toContainText("Aerie");
   const links = drawer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
-  await expect(links).toHaveCount(7);
-  for (const name of ["Live", "Events", "Playback", "Review", "System", "Mesh", "Settings"]) {
+  await expect(links).toHaveCount(8);
+  for (const name of ["Live", "Events", "Playback", "Review", "Detection", "System", "Mesh", "Settings"]) {
     await expect(drawer.getByRole("link", { name, exact: true })).toBeVisible();
   }
   await expect(drawer.getByRole("link", { name: "Live", exact: true })).toHaveAttribute("aria-current", "page");

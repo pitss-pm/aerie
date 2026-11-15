@@ -33,13 +33,23 @@ type Settings struct {
 
 // ExtraSetting switches off optional work. A missing value is on.
 type ExtraSetting struct {
+	// Enabled is the master detection switch; off stops motion analysis,
+	// detections and events while recordings and uploads carry on.
+	Enabled *bool `yaml:"enabled,omitempty"`
 	// Motion analyses the video for motion, which needs ffmpeg.
 	Motion *bool `yaml:"motion,omitempty"`
 	// Detection follows what motion finds.
 	Detection *bool `yaml:"detection,omitempty"`
 	// Events keeps what detection found as events.
 	Events *bool `yaml:"events,omitempty"`
+	// Types switches single detection labels off; missing labels are on.
+	Types map[string]bool `yaml:"types,omitempty"`
+	// Cameras switches detection off for single cameras; missing cameras are on.
+	Cameras map[string]bool `yaml:"cameras,omitempty"`
 }
+
+// EnabledOn tells whether detection as a whole is switched on.
+func (e ExtraSetting) EnabledOn() bool { return e.Enabled == nil || *e.Enabled }
 
 // MotionOn tells whether motion analysis runs.
 func (e ExtraSetting) MotionOn() bool { return e.Motion == nil || *e.Motion }
@@ -49,6 +59,20 @@ func (e ExtraSetting) DetectionOn() bool { return e.Detection == nil || *e.Detec
 
 // EventsOn tells whether detections are kept as events.
 func (e ExtraSetting) EventsOn() bool { return e.Events == nil || *e.Events }
+
+// TypeOn tells whether detections with this label are kept. A label that is
+// not listed stays on; only an explicit false switches it off.
+func (e ExtraSetting) TypeOn(label string) bool {
+	on, ok := e.Types[label]
+	return !ok || on
+}
+
+// CameraOn tells whether detection runs for this camera. A camera that is not
+// listed stays on; only an explicit false switches it off.
+func (e ExtraSetting) CameraOn(camera string) bool {
+	on, ok := e.Cameras[camera]
+	return !ok || on
+}
 
 // DiscoverySettings hold addresses only: how to sign in comes from the camera
 // that a new one is like, so no password is stored twice.

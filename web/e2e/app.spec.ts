@@ -91,22 +91,23 @@ test("the UI loads at /aerie/ with the Aerie title, brand and status bar", async
   await expect(bar).toContainText("Google Drive 110 GB of 5.5 TB ↑ 0 KB/s");
 });
 
-test("the nav lists all seven pages in order and marks the current one", async ({ page }) => {
+test("the nav lists all eight pages in order and marks the current one", async ({ page }) => {
   await mockOverview(page);
   await page.goto("/aerie/");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   const links = nav.getByRole("link");
-  await expect(links).toHaveCount(7);
+  await expect(links).toHaveCount(8);
   expect(await links.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
     "Live",
     "Events",
     "Playback",
     "Review",
+    "Detection",
     "System",
     "Mesh",
     "Settings",
   ]);
-  for (const name of ["Live", "Events", "Playback", "Review", "System", "Mesh", "Settings"]) {
+  for (const name of ["Live", "Events", "Playback", "Review", "Detection", "System", "Mesh", "Settings"]) {
     await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
   }
   await expect(nav.getByRole("link", { name: "Live", exact: true })).toHaveAttribute("aria-current", "page");

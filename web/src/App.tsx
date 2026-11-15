@@ -10,6 +10,7 @@ import {
   MenuOutlined,
   MoonOutlined,
   PlayCircleOutlined,
+  RadarChartOutlined,
   SettingOutlined,
   SunOutlined,
   ThunderboltOutlined,
@@ -25,6 +26,7 @@ import Events from "./pages/Events";
 import Playback from "./pages/Playback";
 import Review from "./pages/Review";
 import Settings from "./pages/Settings";
+import Detection from "./pages/detection/Detection";
 import System from "./pages/System";
 import Mesh from "./pages/mesh/Mesh";
 
@@ -33,6 +35,7 @@ const NAV = [
   { key: "/events", label: "Events", icon: <ThunderboltOutlined /> },
   { key: "/playback", label: "Playback", icon: <PlayCircleOutlined /> },
   { key: "/review", label: "Review", icon: <HistoryOutlined /> },
+  { key: "/detection", label: "Detection", icon: <RadarChartOutlined /> },
   { key: "/system", label: "System", icon: <DashboardOutlined /> },
   { key: "/mesh", label: "Mesh", icon: <ClusterOutlined /> },
   { key: "/settings", label: "Settings", icon: <SettingOutlined /> },
@@ -207,6 +210,7 @@ export default function App() {
                 <Route path="/events" element={<Events />} />
                 <Route path="/playback" element={<Playback />} />
                 <Route path="/review" element={<Review />} />
+                <Route path="/detection" element={<Detection />} />
                 <Route path="/settings" element={<Settings />} />
                 {/* Old bookmark forms: the Settings sections used to be plain
                     fragments (#memory, #features…). Land on the canonical deep

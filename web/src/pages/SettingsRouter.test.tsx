@@ -84,7 +84,7 @@ describe("Settings with the React Router hash history", () => {
 
     // Direct navigation to the bare settings route shows storage, not the old view.
     await user.click(screen.getByRole("link", { name: "router-features" }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "router-settings" }));
     expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
     await waitFor(() => expect(window.location.hash).toBe("#/settings"));
@@ -108,7 +108,7 @@ describe("Settings with the React Router hash history", () => {
     expect(panel().id).toBe("settings-panel-storage");
     expect(window.location.hash).toBe("#/settings");
     expect(screen.getByLabelText("Smallest file to upload")).toHaveValue("16");
-    expect(screen.queryByText("Work that can be switched off")).not.toBeInTheDocument();
+    expect(screen.queryByText("Detection has its own page")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByLabelText("Smallest file to upload")).toHaveValue("16");
@@ -116,7 +116,7 @@ describe("Settings with the React Router hash history", () => {
 
     await user.click(screen.getByRole("link", { name: "router-features" }));
     await user.click(await screen.findByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     await waitFor(() => expect(window.location.hash).toBe("#/settings?tab=features"));
     expect(panel().id).toBe("settings-panel-features");
     expect(screen.getByRole("tab", { name: "Features" })).toHaveAttribute("aria-selected", "true");
@@ -126,7 +126,7 @@ describe("Settings with the React Router hash history", () => {
     stubSettingsFetch();
     window.history.replaceState(null, "", "/aerie/#/settings#features");
     const first = render(<Harness />);
-    expect(await screen.findByText("Work that can be switched off")).toBeInTheDocument();
+    expect(await screen.findByText("Detection has its own page")).toBeInTheDocument();
     await waitFor(() => expect(window.location.hash).toBe("#/settings?tab=features"));
     expect(panel().id).toBe("settings-panel-features");
     first.unmount();

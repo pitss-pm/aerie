@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
-  it("renders the fixed rail with all seven nav links, active state and landmarks", async () => {
+  it("renders the fixed rail with all eight nav links, active state and landmarks", async () => {
     stubShellFetch();
     renderApp("/");
     await flush();
@@ -79,6 +79,7 @@ describe("App shell", () => {
       "Events",
       "Playback",
       "Review",
+      "Detection",
       "System",
       "Mesh",
       "Settings",
@@ -88,6 +89,7 @@ describe("App shell", () => {
       "Events",
       "Playback",
       "Review",
+      "Detection",
       "System",
       "Mesh",
       "Settings",
@@ -127,6 +129,11 @@ describe("App shell", () => {
     expect(within(nav).getByRole("link", { name: "Events" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Live" })).not.toHaveAttribute("aria-current");
     expect(within(nav).getByRole("link", { name: "Events" })).toHaveClass("ant-menu-item-selected");
+
+    await user.click(within(nav).getByRole("link", { name: "Detection" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Detection" })).toBeInTheDocument();
+    expect(document.title).toBe("Detection - Aerie");
+    expect(within(nav).getByRole("link", { name: "Detection" })).toHaveAttribute("aria-current", "page");
   });
 
   it("focuses the main pane from the skip link without changing the route", async () => {
@@ -200,6 +207,7 @@ describe("App shell", () => {
       "Events",
       "Playback",
       "Review",
+      "Detection",
       "System",
       "Mesh",
       "Settings",
