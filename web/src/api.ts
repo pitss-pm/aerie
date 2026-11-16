@@ -10,14 +10,33 @@ export const browserNav = {
 
 let redirecting = false;
 
+// safeNextPath accepts only same-origin absolute paths: a single leading
+// slash, no backslash or control characters, no scheme or host, and never the
+// login page itself. Anything else returns null so callers fall back to the
+// app root.
+export function safeNextPath(raw: string | null | undefined, origin?: string): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  if (/[\\\u0000-\u001f\u007f]/.test(raw)) return null;
+  if (!raw.startsWith("/") || raw.startsWith("//")) return null;
+  try {
+    const base = new URL(origin ?? (typeof window !== "undefined" ? window.location.origin : "http://localhost"));
+    const url = new URL(raw, base);
+    if (url.origin !== base.origin) return null;
+    if (url.pathname.startsWith("/login")) return null;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
+}
+
 // loginUrl keeps the page the user was on so the login page can return there.
 export function loginUrl(next?: string): string {
   const here =
     typeof window !== "undefined"
       ? window.location.pathname + window.location.search + window.location.hash
       : "";
-  const target = next ?? here;
-  if (!target || target.startsWith("/login")) return "/login";
+  const target = safeNextPath(next ?? here);
+  if (!target) return "/login";
   return `/login?next=${encodeURIComponent(target)}`;
 }
 
