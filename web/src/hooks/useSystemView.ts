@@ -1,7 +1,9 @@
 // useSystemView keeps the selected System section in the URL hash query, so
 // /aerie/#/system?view=storage&camera=cam0 can be linked to. It reads the hash
-// directly so the page also renders without a router (as the unit tests do).
-import { useCallback, useEffect, useState } from "react";
+// directly so the page also renders without a router (as the unit tests do);
+// inside the app the router location key re-syncs after Link navigation that
+// does not fire hashchange (for example re-clicking the active rail item).
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export const SYSTEM_VIEWS = ["overview", "cameras", "mesh", "storage", "logs"] as const;
 export type SystemView = (typeof SYSTEM_VIEWS)[number];
@@ -26,21 +28,28 @@ export function systemHash(base: string, query: SystemQuery): string {
   return qs ? `${path}?${qs}` : path;
 }
 
-export function useSystemView() {
+export function useSystemView(locationKey?: string) {
   const [query, setQuery] = useState<SystemQuery>(() =>
     parseSystemHash(typeof window === "undefined" ? "" : window.location.hash),
   );
+  const lastHashRef = useRef(typeof window === "undefined" ? "" : window.location.hash);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const sync = () => setQuery(parseSystemHash(window.location.hash));
+    const sync = () => {
+      const hash = window.location.hash;
+      if (hash === lastHashRef.current) return;
+      lastHashRef.current = hash;
+      setQuery(parseSystemHash(hash));
+    };
+    sync();
     window.addEventListener("hashchange", sync);
     window.addEventListener("popstate", sync);
     return () => {
       window.removeEventListener("hashchange", sync);
       window.removeEventListener("popstate", sync);
     };
-  }, []);
+  }, [locationKey]);
 
   // User-initiated section and camera changes push a history entry so Back
   // walks through the views; replaceQuery is for canonicalising a URL.
@@ -50,6 +59,7 @@ export function useSystemView() {
     try {
       const base = window.location.hash.split("?")[0] || "#/system";
       const hash = systemHash(base, next);
+      lastHashRef.current = hash;
       const origin = `${window.location.pathname}${window.location.search}`;
       const url = `${origin}${hash}`;
       const current = `${origin}${window.location.hash}`;

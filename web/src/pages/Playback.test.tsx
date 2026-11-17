@@ -90,6 +90,16 @@ afterEach(() => {
 });
 
 describe("Playback", () => {
+  it("sets Playback - Aerie while mounted and restores the previous title on unmount", async () => {
+    stubDay();
+    document.title = "Aerie";
+    const view = render(<Playback />);
+    expect(document.title).toBe("Playback - Aerie");
+    await waitFor(() => expect(screen.getByLabelText("Pick a day")).toHaveValue(today), { timeout: 3000 });
+    view.unmount();
+    expect(document.title).toBe("Aerie");
+  });
+
   it("shows the empty recordings of the first camera", async () => {
     stubFetch((url) => {
       if (url === "/api/config") return jsonResponse({ ui: { time_format: "24hour" } });

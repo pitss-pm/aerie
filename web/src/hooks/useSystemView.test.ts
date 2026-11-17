@@ -104,6 +104,18 @@ describe("useSystemView", () => {
     expect(window.location.hash).toBe("#/system?view=storage");
   });
 
+  it("re-syncs when the router location key changes, for example after clicking the active rail link", () => {
+    window.history.replaceState(null, "", "/aerie/#/system?view=storage");
+    const { result, rerender } = renderHook(({ key }: { key?: string }) => useSystemView(key), {
+      initialProps: { key: "a|/system" } as { key?: string },
+    });
+    expect(result.current.view).toBe("storage");
+
+    window.history.replaceState(null, "", "/aerie/#/system");
+    rerender({ key: "b|/system" });
+    expect(result.current.view).toBe("overview");
+  });
+
   it("canonicalises the URL with replaceState without adding a history entry", () => {
     window.history.replaceState(null, "", "/aerie/#/system?view=mesh");
     const push = vi.spyOn(window.history, "pushState");

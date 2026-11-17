@@ -59,6 +59,16 @@ afterEach(() => {
 });
 
 describe("Settings with the React Router hash history", () => {
+  it("sets Settings - Aerie while mounted and restores the previous title on unmount", async () => {
+    stubSettingsFetch();
+    document.title = "Aerie";
+    const view = render(<Harness />);
+    expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
+    expect(document.title).toBe("Settings - Aerie");
+    view.unmount();
+    expect(document.title).toBe("Aerie");
+  });
+
   it("keeps the visible panel and tab selection in step with in-app router navigation", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/aerie/#/settings?tab=memory");

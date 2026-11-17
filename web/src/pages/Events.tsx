@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Alert, Button, Card, Empty, Flex, InputNumber, Segmented, Select, Space, Switch, Tooltip, Typography, theme } from "antd";
+import { useInRouterContext } from "react-router-dom";
 import {
   ArrowUpOutlined,
   LeftOutlined,
@@ -17,6 +18,8 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { api, apiWithMeta } from "../api";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useRouteLocationKey } from "../hooks/useRouteLocationKey";
 import { count } from "../lib/format";
 import { Timeline } from "../components/timeline";
 import {
@@ -104,7 +107,20 @@ function EventsEmptyState() {
   );
 }
 
+// Inside the app's HashRouter, follow the router's location so a Link to
+// /events (for example re-clicking the active rail item) resets the view the
+// same way Back/Forward and a reload do. Direct renders without a router fall
+// back to raw hash events.
+function RoutedEvents() {
+  return <EventsPage locationKey={useRouteLocationKey()} />;
+}
+
 export default function Events() {
+  return useInRouterContext() ? <RoutedEvents /> : <EventsPage />;
+}
+
+function EventsPage({ locationKey }: { locationKey?: string }) {
+  useDocumentTitle("Events - Aerie");
   const narrow = useMediaQuery("(max-width: 767px)");
   const [filters, setFilters] = useState<EventFilters>(() => initialFiltersFromHash(readHash()));
   const [selectedId, setSelectedId] = useState<string | undefined>(() => eventIdFromHash(readHash()));
@@ -127,6 +143,7 @@ export default function Events() {
   const locatingRef = useRef<string | undefined>(undefined);
   const baselineRef = useRef<{ query: string; top: number; seen: Set<string> } | null>(null);
   const wsReloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastHashRef = useRef<string>(readHash());
 
   // The display settings follow /api/config; failures keep browser defaults.
   useEffect(() => {
@@ -156,29 +173,36 @@ export default function Events() {
     const next = eventsHash(readHash(), filters, selectedId);
     const shouldPush = pushRef.current;
     pushRef.current = false;
+    lastHashRef.current = next;
     if (window.location.hash !== next) {
       if (shouldPush) window.history.pushState(null, "", next);
       else window.history.replaceState(null, "", next);
     }
   }, [filters, selectedId]);
 
-  // Back/forward or a link to /events changes the hash under us.
+  // Back/forward, a link to /events, or re-clicking the active rail item
+  // changes the URL under us. Router Link navigation does not fire
+  // hashchange, so the router location key re-runs the same sync; the last
+  // applied hash skips the duplicate event that follows the router update.
   useEffect(() => {
     const onHash = () => {
       const hash = readHash();
+      if (hash === lastHashRef.current) return;
+      lastHashRef.current = hash;
       pushRef.current = false;
       setFilters(initialFiltersFromHash(hash));
       setSelectedId(eventIdFromHash(hash));
       setWindowSelection(null);
       selectionBaseRef.current = null;
     };
+    onHash();
     window.addEventListener("hashchange", onHash);
     window.addEventListener("popstate", onHash);
     return () => {
       window.removeEventListener("hashchange", onHash);
       window.removeEventListener("popstate", onHash);
     };
-  }, []);
+  }, [locationKey]);
 
   const list = useEventList(filters, live);
   const { reload } = list;

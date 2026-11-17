@@ -36,7 +36,9 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
-import { useInRouterContext, useLocation } from "react-router-dom";
+import { useInRouterContext } from "react-router-dom";
+import { useRouteLocationKey } from "../hooks/useRouteLocationKey";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { api } from "../api";
 import type { Camera } from "../types";
 import { clock as formatClock, count, size } from "../lib/format";
@@ -304,8 +306,7 @@ type PlaybackPageProps = {
 // the same way Back/Forward and a reload do. Direct unit renders without a
 // router fall back to raw hash events.
 function RoutedPlayback() {
-  const location = useLocation();
-  return <PlaybackPage locationKey={`${location.key}|${location.pathname}${location.search}`} />;
+  return <PlaybackPage locationKey={useRouteLocationKey()} />;
 }
 
 export default function Playback() {
@@ -313,6 +314,7 @@ export default function Playback() {
 }
 
 function PlaybackPage({ locationKey }: PlaybackPageProps) {
+  useDocumentTitle("Playback - Aerie");
   const { token } = theme.useToken();
   const initial = useMemo(() => playbackStateFromHash(typeof window === "undefined" ? "" : window.location.hash), []);
   const dayFromHashRef = useRef(!!initial.day);

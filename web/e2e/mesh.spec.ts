@@ -525,10 +525,10 @@ test("the Mesh route sets Mesh - Aerie as the document title and restores it whe
   await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
   await expect(page).toHaveTitle("Mesh - Aerie");
 
-  // Navigating inside the app restores the shell title, and returning sets it again.
+  // Navigating inside the app swaps to the next page's title, and returning sets Mesh again.
   await page.getByRole("link", { name: "Events", exact: true }).click();
   await expect(page).toHaveURL(/#\/events$/);
-  await expect(page).toHaveTitle("Aerie");
+  await expect(page).toHaveTitle("Events - Aerie");
   await page.getByRole("link", { name: "Mesh", exact: true }).click();
   await expect(page).toHaveURL(/#\/mesh$/);
   await expect(page).toHaveTitle("Mesh - Aerie");
