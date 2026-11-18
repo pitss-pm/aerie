@@ -2,7 +2,7 @@
    light/dark theme through the data-theme attribute set by ThemeProvider. */
 
 .settings-page {
-  --s-muted: #64748b;
+  --s-muted: #526075;
   --s-help: #475569;
   --s-soft: #f1f5f9;
   --s-line: #e2e8f0;
@@ -69,15 +69,18 @@
   color: inherit;
 }
 .settings-nav-tab:focus-visible {
-  outline: 2px solid #14b8a6;
+  outline: 2px solid #0f766e;
   outline-offset: 1px;
 }
+:root[data-theme="dark"] .settings-nav-tab:focus-visible {
+  outline-color: #2dd4bf;
+}
 .settings-nav-tab.is-active {
-  background: #14b8a6;
+  background: #0f766e;
   color: #fff;
 }
 :root[data-theme="dark"] .settings-nav-tab.is-active {
-  background: #0d9488;
+  background: #115e59;
 }
 .settings-nav-tab .anticon {
   font-size: 15px;
@@ -173,7 +176,7 @@
   border-radius: 12px;
   font-size: 22px;
   color: #fff;
-  background: linear-gradient(135deg, #14b8a6, #0ea5e9);
+  background: linear-gradient(135deg, #0f766e, #0369a1);
   flex: none;
 }
 .settings-hero h1 {
@@ -373,7 +376,7 @@
   overflow-wrap: anywhere;
 }
 .discovery-meta.problem {
-  color: #d97706;
+  color: #b45309;
 }
 :root[data-theme="dark"] .discovery-meta.problem {
   color: #fbbf24;
