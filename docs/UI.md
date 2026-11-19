@@ -21,8 +21,9 @@ React app is always at `/aerie/`.
 | `web/index.html` | The Vite entry page: `#root`, `theme-color` metas and an inline pre-paint theme script, then `src/main.tsx`. |
 | `src/main.tsx` | Mounts the app: `ThemeProvider` → `HashRouter` → `App`. |
 | `src/App.tsx` | The shell: skip link, 52px icon rail (or hamburger + drawer under 992px), opaque 48px header with theme menu and sign out, scrolling content pane, routes, `ErrorBoundary`, `NotFound` and `StatusBar`. |
-| `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` and the static UI theme key (`ALT_THEME_KEY` in `theme.tsx`), follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`colorPrimary #14b8a6`, slate surfaces, `Layout.headerHeight: 48`). |
-| `src/styles.css` | Shell CSS (frame, rail, header, drawer, skip link, theme menu, status bar, light/dark CSS variables) and page styles shared with Live. |
+| `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` and the static UI theme key (`ALT_THEME_KEY` in `theme.tsx`), follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`themeTokens()`: contrast-corrected primary teal `#0f766e`, accessible semantic colours, secondary/description/placeholder text tokens, slate surfaces, `Layout.headerHeight: 48`). |
+| `src/styles.css` | Shell CSS (frame, rail, header, drawer, skip link, theme menu, status bar, light/dark CSS variables, contrast-corrected status/tag colours) and page styles shared with Live. |
+| `src/hooks/useRouteLocationKey.ts`, `src/hooks/useDocumentTitle.ts` | Router location change key for pages that keep view state in the URL query (so in-app `Link` navigation resyncs them) and the StrictMode-safe per-page `document.title` hook. |
 | `src/components/StatusBar.tsx` | Fixed 32px bottom bar on every page: eight live items, right-side health indicator, 2s serial overview poll paused while hidden. |
 | `src/lib/statusbar.ts` | Pure status bar formatting/model helpers: `barSize`, `barRate`, `barPair`, `statusbarModel`, `statusbarHealthy`. |
 | `src/components/NotFound.tsx` | Styled 404 (`Result` + "Go to Live"), updates `document.title`. |
@@ -113,14 +114,20 @@ the UI in a Node stage before the Go binary.
   critical flags; otherwise "System needs attention" (compact "Attention").
   The bar polls `GET /api/aerie/overview` every 2s serially, pauses while
   `document.hidden`, and refreshes immediately when the tab becomes visible
-  again.
+  again. State colours clear WCAG AA 4.5:1 for the small bar text in both
+  themes: light Healthy `#15803d`, warning `#b45309` and bad `#b91c1c` on
+  `#f5f5f5`; dark `#4ade80`, `#fbbf24` and `#eb6263` on `#111a2b`.
 - **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
   `EnableAerie`, so a standalone token-protected node has them even without an
   NVR config. `/login` serves the configured `login.html` from
   `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
   (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
   401/429 errors, honours a safe local `?next=` path, and links back to
-  `/aerie/`). `api()`, `useSystemDetails`, `lib/live.ts`, the Settings client
+  `/aerie/`). Both `web/login.html` and `safeNextPath()` in `api.ts` accept
+  only same-origin absolute paths: a single leading slash, no backslash or
+  control characters, no protocol-relative or foreign origin, and never
+  `/login…`; anything else falls back to `/aerie/`. `api()`,
+  `useSystemDetails`, `lib/live.ts`, the Settings client
   (`web/src/pages/settings/api.ts`) and Debug's direct `/api/version` fetch
   all share `redirectToLogin()` in `api.ts`, which redirects once to
   `/login?next=<current path and hash>`. The static HTML pages
@@ -144,6 +151,29 @@ The React app uses `HashRouter`, so the route lives in the URL fragment
 | `/settings` | Settings (`?tab=cameras\|storage\|memory\|features`; deep-link handling lives in the Settings page) |
 | `/cameras`, `/memory`, `/features` | Redirect to `/settings?tab=…` (canonical Settings deep link). `/storage` likewise goes to the storage tab URL. |
 | `*` | NotFound ("Nothing here.", "Go to Live") |
+
+Every route sets a distinct `document.title` while mounted and restores the
+previous title on unmount (StrictMode-safe via `useDocumentTitle`): `Live -
+Aerie` (or `<Camera> - Live - Aerie` when a camera is expanded), `Events -
+Aerie`, `Playback - Aerie`, `Review - Aerie`, `Detection - Aerie`, `General
+Stats - Aerie` / `Cameras Stats - Aerie` / `Mesh - Aerie` / `Storage Stats -
+Aerie` / `Logs - Aerie` for System's views, `Mesh - Aerie`, `Settings - Aerie`
+and `Page not found - Aerie`.
+
+Pages that keep view state in the URL query (Events, Review, Playback, System
+and Settings) follow the React Router location as the source of truth: a
+shell `Link` to the current path (for example re-clicking the active rail
+item, or a StatusBar Settings link while already on Settings) resets or
+updates the visible view to match the clean URL. A last-applied-hash guard
+deduplicates the browser's `hashchange` event that follows the router update,
+so deep-linked events and in-flight fetches are not reset twice; without a
+router (unit tests) the same pages fall back to `hashchange`/`popstate`.
+
+static pages served under `/aerie/` (which load `menu.js`) point their status
+bar Storage and Memory links at `/aerie/#/settings?tab=storage` and
+`/aerie/#/settings?tab=memory`, so they open the React Settings tabs on a
+standalone node instead of a missing `/settings` page. static pages outside
+`/aerie/` keep `/settings#storage` and `/settings#memory`.
 
 static routes stay available:
 
@@ -347,12 +377,31 @@ written as a plain string to `aerie-ui-theme`, which the static pages read
 to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.
 
-The approved new-UI palette is **slate surfaces with Aerie teal `#14b8a6`**
-(`theme.tsx` `colorPrimary`, shell CSS variables, page accents). This is an
-accepted intentional divergence from the blue (`#4d6ef5` selected nav /
-`#257de0` blue accent); the shell does not switch back to blue. The status
-bar keeps the live red `#eb6263` for bad values. `docs/UI.md` used to say
-`#0aac8b`; the current primary token is `#14b8a6`.
+The approved new-UI palette is **slate surfaces with Aerie teal**
+(`theme.tsx` `colorPrimary` and shell CSS variables). This is an accepted
+intentional divergence from the blue (`#4d6ef5` selected nav / `#257de0`
+blue accent); the shell does not switch back to blue. Filled interactive
+controls use the contrast-corrected teal `#0f766e` (5.47:1 with white text;
+dark active fills `#115e59`, 7.58:1) for the active rail/drawer link, skip
+link, Settings active tab, primary buttons, checked switches and the
+`Go to Live` empty-state link, so every filled control clears WCAG AA. The
+original `#14b8a6` remains the decorative teal accent (timeline, charts, hero
+lines). Focus rings are `#0f766e` on light surfaces and `#2dd4bf` on dark
+ones (≥3:1 non-text contrast).
+
+Semantic tokens are contrast-corrected in both themes: light `colorInfo
+#0369a1`, `colorSuccess #15803d`, `colorWarning #b45309`, `colorError
+#b91c1c`; dark `#7dd3fc`, `#4ade80`, `#fbbf24`, `#f87171`. Secondary copy,
+descriptions, hints and placeholders use explicit AA-safe shades
+(`colorTextSecondary`/`colorTextDescription` `#475569` light and `#cbd5e1`
+dark; `colorTextTertiary` `#526075` light / `#94a3b8` dark;
+`colorTextPlaceholder` `#5b6b80` light / `#94a3b8` dark), and global CSS
+overrides give Ant Design's filled status and preset tags (`default`, `blue`,
+`geekblue`, `gold`, `orange`, `green`, `purple`, `success`, `processing`,
+`warning`, `error`) ≥4.5:1 text/background pairs in both themes. The status
+bar keeps the live red state, darkened for light surfaces (`#b91c1c`; dark
+keeps `#eb6263`). `docs/UI.md` used to say `#0aac8b`; the primary fill token
+is now `#0f766e` with `#14b8a6` retained as the decorative accent.
 
 ## Settings
 
@@ -573,3 +622,15 @@ does not use a `position: static` override for shell captures. The
 (`system-gap-SYSTEM-R3-*.png`) use the current shell and status bar on
 the same viewports/themes; fixture mocks are used where a live lab cannot
 produce the state.
+
+Round 3 Shell audit evidence lives in
+`shell-gap-SHELL-R3-{1..10}-*.png`. The stale pre-Round-2 captures for
+Events, Playback, Mesh, Settings and the Events/Playback timeline base
+screenshots (previously showing the old labelled sidebar, no status bar and
+the faded light wordmark) were refreshed against the current build with the
+52px rail/drawer, header theme/sign-out controls, bottom status bar and
+contrast-corrected colours; page-specific Round 3 gap evidence screenshots
+were left untouched. `live-*`, `review-*`,
+`timeline-review-*`, `timeline-theme-*`, `system-*`,
+`detection-*` and `settings-features-moved.png` were already
+current-shell captures.
