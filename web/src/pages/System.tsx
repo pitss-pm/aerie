@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, Button, Card, Col, Progress, Row, Segmented, Skeleton, Space, Switch, Tag, Typography, theme } from "antd";
+import { useInRouterContext } from "react-router-dom";
 import {
   ClockCircleOutlined,
   ClusterOutlined,
@@ -22,6 +23,7 @@ import { useSystemSeries } from "../hooks/useSystemSeries";
 import type { SystemSample } from "../hooks/useSystemSeries";
 import { useSystemView } from "../hooks/useSystemView";
 import type { SystemView } from "../hooks/useSystemView";
+import { useRouteLocationKey } from "../hooks/useRouteLocationKey";
 import Sparkline from "../components/system/Sparkline";
 import type { SparkSeries } from "../components/system/Sparkline";
 import CamerasPanel from "../components/system/CamerasPanel";
@@ -116,7 +118,7 @@ const VIEW_TITLES: Record<SystemView, string> = {
   logs: "Logs - Aerie",
 };
 
-export default function System() {
+function SystemPage({ locationKey }: { locationKey?: string }) {
   const { token } = theme.useToken();
   const [live, setLive] = useState(true);
   const every = live ? 5000 : 0;
@@ -142,7 +144,7 @@ export default function System() {
     refreshing: detailsRefreshing,
     reload: reloadDetails,
   } = useSystemDetails(every);
-  const { view, camera, setView, toggleCamera, replaceQuery } = useSystemView();
+  const { view, camera, setView, toggleCamera, replaceQuery } = useSystemView(locationKey);
   const samples = useSystemSeries(status, overview, 60, overviewError);
 
   const ready = !!status;
@@ -974,4 +976,16 @@ export default function System() {
       </div>
     </div>
   );
+}
+
+// Inside the app's HashRouter, follow the router's location so a Link to
+// /system (for example re-clicking the active rail item) resets the view the
+// same way Back/Forward and a reload do. Direct renders without a router fall
+// back to raw hash events.
+function RoutedSystem() {
+  return <SystemPage locationKey={useRouteLocationKey()} />;
+}
+
+export default function System() {
+  return useInRouterContext() ? <RoutedSystem /> : <SystemPage />;
 }

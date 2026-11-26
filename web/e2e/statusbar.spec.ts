@@ -94,9 +94,9 @@ test("status bar items have exact text, titles, aria labels, links and red disk 
     await expect(link).toHaveAttribute("href", href);
     await expect(link.locator("svg")).toHaveAttribute("aria-hidden", "true");
   }
-  // Disk 6 GB of 200 GB is under 5%: red #eb6263, everything else normal.
-  await expect(bar.locator("a").nth(2)).toHaveCSS("color", "rgb(235, 98, 99)");
-  await expect(bar.locator("a").nth(0)).not.toHaveCSS("color", "rgb(235, 98, 99)");
+  // Disk 6 GB of 200 GB is under 5%: red #b91c1c, everything else normal.
+  await expect(bar.locator("a").nth(2)).toHaveCSS("color", "rgb(185, 28, 28)");
+  await expect(bar.locator("a").nth(0)).not.toHaveCSS("color", "rgb(185, 28, 28)");
   // Healthy indicator on the right.
   const healthy = page.locator(".statusbar-health");
   await expect(healthy).toContainText("System is healthy");
@@ -132,7 +132,7 @@ test("a failing overview shows the red fallback and recovers on the next 2 s pol
   await expect(first).toContainText("Aerie does not answer");
   await expect(first).toHaveAttribute("title", "Trying again");
   await expect(first).toHaveAttribute("aria-label", "Trying again");
-  await expect(first).toHaveCSS("color", "rgb(235, 98, 99)");
+  await expect(first).toHaveCSS("color", "rgb(185, 28, 28)");
   await expect(page.locator(".statusbar-health")).toHaveClass(/warn/);
 
   fail = false;

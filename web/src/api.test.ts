@@ -26,6 +26,28 @@ describe("loginUrl", () => {
     expect(loginUrl("/login")).toBe("/login");
     expect(loginUrl("/login?next=%2Faerie%2F")).toBe("/login");
   });
+
+  it("rejects next paths that leave the origin or hide a host in backslashes", async () => {
+    const { loginUrl, safeNextPath } = await freshApi();
+    expect(safeNextPath("/aerie/#/events")).toBe("/aerie/#/events");
+    expect(safeNextPath("/aerie/#/settings?tab=memory")).toBe("/aerie/#/settings?tab=memory");
+    for (const bad of [
+      "/\\evil.example/after-login",
+      "//evil.example/after-login",
+      "https://evil.example/",
+      "/\tevil.example",
+      "/aerie/\nevil",
+      "aerie/events",
+      "",
+      null,
+      "/login",
+      "/login?next=%2Faerie%2F",
+    ]) {
+      expect(safeNextPath(bad), String(bad)).toBeNull();
+    }
+    expect(loginUrl("/\\evil.example/after-login")).toBe("/login");
+    expect(loginUrl("//evil.example/after-login")).toBe("/login");
+  });
 });
 
 describe("redirectToLogin", () => {

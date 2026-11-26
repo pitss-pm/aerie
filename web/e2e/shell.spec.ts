@@ -113,10 +113,17 @@ test.describe("sign in and sign out", () => {
   test("an off-site next path is ignored after login", async ({ page }) => {
     await page.route("**/api/login", (route) => route.fulfill({ status: 200, json: { success: true } }));
     await page.route("**/api/aerie/overview", (route) => route.fulfill({ status: 500, json: {} }));
-    await page.goto("/login?next=https%3A%2F%2Fevil.example%2F");
-    await page.getByLabel("Password (API token)").fill("secret-token");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/aerie\/$/);
+    for (const next of [
+      "https://evil.example/",
+      "/\\evil.example/after-login",
+      "//evil.example/after-login",
+      "/\t/evil.example/after-login",
+    ]) {
+      await page.goto(`/login?next=${encodeURIComponent(next)}`);
+      await page.getByLabel("Password (API token)").fill("secret-token");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page).toHaveURL(/\/aerie\/$/);
+    }
   });
 
   test("a 401 from the API redirects to /login once and keeps the next path", async ({ page }) => {

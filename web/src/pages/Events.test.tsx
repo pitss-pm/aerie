@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { HashRouter, Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import Events from "./Events";
 import type { Event } from "../types";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
@@ -254,6 +254,37 @@ describe("Events", () => {
     expect(screen.getByText("ended")).toBeInTheDocument();
     expect(screen.getByText("going")).toBeInTheDocument();
     expect(screen.getByText("2 events", { exact: true })).toBeInTheDocument();
+  });
+
+  it("resets filters when an in-app Link navigates to the clean /events route", async () => {
+    mockServer({ events: [person, car] });
+    window.history.replaceState(null, "", "/aerie/#/events?cameras=front&labels=person");
+    render(
+      <HashRouter>
+        <Routes>
+          <Route path="/events" element={<Events />} />
+        </Routes>
+        <Link to="/events">Events</Link>
+      </HashRouter>,
+    );
+
+    expect(await screen.findByText("Camera: front")).toBeInTheDocument();
+    expect(screen.getByText("Label: person")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "Events" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/events"));
+    await waitFor(() => expect(screen.queryByText("Camera: front")).not.toBeInTheDocument());
+    expect(screen.queryByText("Label: person")).not.toBeInTheDocument();
+  });
+
+  it("sets Events - Aerie while mounted and restores the previous title on unmount", async () => {
+    mockServer({ events: [person] });
+    document.title = "Aerie";
+    const view = renderEvents();
+    expect(document.title).toBe("Events - Aerie");
+    await screen.findByText("front");
+    view.unmount();
+    expect(document.title).toBe("Aerie");
   });
 
   it("shows a meaningful unfiltered empty state with settings and live links", async () => {

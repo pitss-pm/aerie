@@ -46,10 +46,13 @@ import {
   UnorderedListOutlined,
 } from "@ant-design/icons";
 import dayjs from "dayjs";
+import { useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import type { Camera, Event } from "../types";
 import { count } from "../lib/format";
 import { usePolling } from "../hooks/usePolling";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useRouteLocationKey } from "../hooks/useRouteLocationKey";
 import { REVIEW_EVENT_LIMIT, REVIEW_REFRESH_MS, useReviewDay } from "../hooks/useReviewDay";
 import {
   countActiveFilters,
@@ -118,7 +121,20 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+// Inside the app's HashRouter, follow the router's location so a Link to
+// /review (for example re-clicking the active rail item) resets the view the
+// same way Back/Forward and a reload do. Direct renders without a router fall
+// back to raw hash events.
+function RoutedReview() {
+  return <ReviewPage locationKey={useRouteLocationKey()} />;
+}
+
 export default function Review() {
+  return useInRouterContext() ? <RoutedReview /> : <ReviewPage />;
+}
+
+function ReviewPage({ locationKey }: { locationKey?: string }) {
+  useDocumentTitle("Review - Aerie");
   const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   const narrow = !screens.sm;
@@ -162,6 +178,9 @@ export default function Review() {
   const configApi = useReviewConfig();
   const configOptions = useMemo(() => parseReviewConfig(configApi.doc), [configApi.doc]);
   const timeConfig = configOptions.time;
+  const lastHashRef = useRef(typeof window === "undefined" ? "" : window.location.hash);
+  const timezoneRef = useRef(timeConfig.timezone);
+  timezoneRef.current = timeConfig.timezone;
 
   // "Today" is the calendar day of now in the configured timezone, the same
   // zone the day bounds use, not the browser's calendar date.
@@ -288,17 +307,25 @@ export default function Review() {
       group,
       pageMode,
     });
+    lastHashRef.current = next;
     if (typeof window !== "undefined" && window.location.hash !== next) {
       window.history.replaceState(null, "", next);
     }
   }, [mode, day, cameras, labels, zones, query, selectedId, group, pageMode]);
 
-  // Back/forward or a shared link changes the hash under us.
+  // Back/forward, a shared link, or a router Link to /review (including
+  // re-clicking the active rail item) changes the hash under us. Router Link
+  // navigation does not fire hashchange, so the router location key re-runs
+  // the same sync; the last applied hash skips the duplicate browser event
+  // that follows the router update so an in-flight event fetch is not reset.
   useEffect(() => {
     const onHash = () => {
       if (typeof window === "undefined" || !window.location.hash.startsWith("#/review")) return;
-      const s = reviewStateFromHash(window.location.hash, timeConfig.timezone);
-      dayExplicitRef.current = dayOfHash(window.location.hash);
+      const hash = window.location.hash;
+      if (hash === lastHashRef.current) return;
+      lastHashRef.current = hash;
+      const s = reviewStateFromHash(hash, timezoneRef.current);
+      dayExplicitRef.current = dayOfHash(hash);
       dayChangedRef.current = false;
       setMode(s.mode);
       setDay(s.day);
@@ -319,9 +346,12 @@ export default function Review() {
       linkedReqRef.current = undefined;
       if (s.mode === "last24h") setAnchor(Math.floor(Date.now() / 1000));
     };
+    // Only router-driven changes sync here; external hash changes arrive on
+    // the hashchange listener, which also keeps working without a router.
+    if (locationKey !== undefined) onHash();
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, [timeConfig.timezone]);
+  }, [locationKey]);
 
   const filters: ReviewFilters = useMemo(() => ({ cameras, labels, zones, query }), [cameras, labels, zones, query]);
   const filterCount = countActiveFilters(filters);

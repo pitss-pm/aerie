@@ -35,6 +35,7 @@ import UiTab from "./settings/UiTab";
 import { ReadOnlyPage, isReadOnlyPage } from "./settings/ReadOnlyViews";
 import { useConfigDoc } from "./settings/readOnly";
 import { SettingsDraftsProvider } from "./settings/drafts";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { UnsavedChangesContext, type UnsavedChangesRegistry } from "./settings/unsaved";
 import { useSettings } from "./settings/useSettings";
 import {
@@ -112,6 +113,7 @@ export default function Settings() {
 }
 
 function SettingsPage({ nav }: { nav: SettingsNavAdapter }) {
+  useDocumentTitle("Settings - Aerie");
   const { data: settings, error, loading, reload, refreshSystem } = useSettings();
   const [shown, setShown] = useState<SettingsLocation>(() => nav.location);
   const [missingCamera, setMissingCamera] = useState<string>();

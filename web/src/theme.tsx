@@ -59,6 +59,30 @@ function systemDark(): boolean {
   );
 }
 
+// themeTokens returns the Ant Design token overrides for the active theme.
+// The approved new-UI design system is slate surfaces with Aerie's teal hue:
+// filled interactive controls use the darker teal (#0f766e, 5.47:1 with white)
+// so buttons, switches and active controls clear WCAG AA, while #14b8a6 stays
+// the decorative teal accent. This is an accepted divergence from the static
+// blue (#4d6ef5/#257de0); see docs/UI.md and docs/FEATURES.md. Semantic status
+// colours, secondary copy, hints and placeholders also clear 4.5:1 on the
+// surfaces they appear on in both themes.
+export function themeTokens(dark: boolean) {
+  return {
+    colorPrimary: "#0f766e",
+    colorPrimaryHover: "#115e59",
+    colorPrimaryActive: "#134e4a",
+    colorInfo: dark ? "#7dd3fc" : "#0369a1",
+    colorSuccess: dark ? "#4ade80" : "#15803d",
+    colorWarning: dark ? "#fbbf24" : "#b45309",
+    colorError: dark ? "#f87171" : "#b91c1c",
+    colorTextSecondary: dark ? "#cbd5e1" : "#475569",
+    colorTextTertiary: dark ? "#94a3b8" : "#526075",
+    colorTextDescription: dark ? "#94a3b8" : "#475569",
+    colorTextPlaceholder: dark ? "#94a3b8" : "#5b6b80",
+  };
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<Mode>(storedTheme);
   const [system, setSystem] = useState<boolean>(systemDark);
@@ -99,14 +123,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         theme={{
           algorithm: dark ? antd.darkAlgorithm : antd.defaultAlgorithm,
           token: {
-            // Approved new-UI design system: slate surfaces with Aerie's teal
-            // accent (#14b8a6). This is an accepted divergence from the static
-            // blue (#4d6ef5/#257de0); see docs/UI.md and docs/FEATURES.md.
-            colorPrimary: "#14b8a6",
-            colorInfo: "#38bdf8",
-            colorSuccess: "#22c55e",
-            colorWarning: "#f59e0b",
-            colorError: "#ef4444",
+            ...themeTokens(dark),
             colorBgLayout: dark ? "#0b1220" : "#f4f6f9",
             colorBgContainer: dark ? "#111a2b" : "#ffffff",
             colorBgElevated: dark ? "#16213a" : "#ffffff",

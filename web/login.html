@@ -30,13 +30,13 @@
 </script>
 <style>
   :root {
-    --bg: #f4f6f9; --panel: #ffffff; --text: #0f172a; --dim: #64748b;
-    --line: #e2e8f0; --accent: #14b8a6; --accent-hover: #0d9488; --bad: #dc2626;
-    --focus: #14b8a6;
+    --bg: #f4f6f9; --panel: #ffffff; --text: #0f172a; --dim: #475569;
+    --line: #e2e8f0; --accent: #0f766e; --accent-hover: #115e59; --bad: #b91c1c;
+    --focus: #0f766e;
   }
   :root[data-theme="dark"] {
     --bg: #0b1220; --panel: #111a2b; --text: #f1f5f9; --dim: #94a3b8;
-    --line: #1e293b; --accent: #14b8a6; --accent-hover: #2dd4bf; --bad: #f87171;
+    --line: #1e293b; --accent: #0f766e; --accent-hover: #115e59; --bad: #f87171;
     --focus: #2dd4bf;
   }
   * { box-sizing: border-box; }
@@ -90,9 +90,24 @@
 <script>
 (function () {
   var params = new URLSearchParams(location.search);
-  var next = params.get("next") || "";
-  // Only local paths are followed after sign in; never another origin.
-  var target = next.indexOf("/") === 0 && next.indexOf("//") !== 0 && next.indexOf("/login") !== 0 ? next : "/aerie/";
+  var rawNext = params.get("next") || "";
+  // Only same-origin local paths are followed after sign in. Backslashes,
+  // control characters, protocol-relative forms, another origin and the login
+  // page itself all fall back to the app root.
+  function safeNext(raw) {
+    if (!raw || typeof raw !== "string") return "/aerie/";
+    if (/[\\\u0000-\u001f\u007f]/.test(raw)) return "/aerie/";
+    if (raw.charAt(0) !== "/" || raw.charAt(1) === "/") return "/aerie/";
+    try {
+      var url = new URL(raw, location.origin);
+      if (url.origin !== location.origin) return "/aerie/";
+      if (url.pathname.indexOf("/login") === 0) return "/aerie/";
+      return url.pathname + url.search + url.hash;
+    } catch (e) {
+      return "/aerie/";
+    }
+  }
+  var target = safeNext(rawNext);
   var form = document.getElementById("login-form");
   var user = document.getElementById("user");
   var pass = document.getElementById("password");

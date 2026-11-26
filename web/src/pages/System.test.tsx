@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HashRouter, Link, Route, Routes } from "react-router-dom";
 import System from "./System";
 import type { SystemStatus } from "../hooks/useSystemStatus";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
@@ -196,6 +197,25 @@ describe("System", () => {
 
     unmount();
     expect(document.title).toBe("Aerie");
+  });
+
+  it("resets the System view when an in-app Link navigates to the clean /system route", async () => {
+    window.history.replaceState(null, "", "/aerie/#/system?view=logs");
+    stubFetch((url) => richAnswer(url));
+    render(
+      <HashRouter>
+        <Routes>
+          <Route path="/system" element={<System />} />
+        </Routes>
+        <Link to="/system">System</Link>
+      </HashRouter>,
+    );
+    await waitFor(() => expect(document.title).toBe("Logs - Aerie"), { timeout: 3000 });
+    expect(window.location.hash).toBe("#/system?view=logs");
+
+    fireEvent.click(screen.getByRole("link", { name: "System" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/system"));
+    await waitFor(() => expect(document.title).toBe("General Stats - Aerie"));
   });
 
   it("canonicalises a standalone deep link to the Mesh view back to the overview", async () => {
