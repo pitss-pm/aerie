@@ -882,10 +882,10 @@ test.describe("Playback on Safari", () => {
     const speedOptions = page.locator(".ant-segmented-item", { hasText: "×" });
     await expect(speedOptions).toHaveText(["0.5×", "1×", "2×"]);
     const selectedSpeed = page.locator(".ant-segmented-item-selected", { hasText: "×" });
-    await expect(selectedSpeed).toHaveText("1×");
+    await expect(selectedSpeed).toHaveText("2×");
     await page.getByRole("cell", { name: "10:00:00", exact: true }).click();
-    await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).playbackRate)).toBe(1);
-    await expect(selectedSpeed).toHaveText("1×");
+    await expect.poll(() => page.locator("video").evaluate((v) => (v as HTMLVideoElement).playbackRate)).toBe(2);
+    await expect(selectedSpeed).toHaveText("2×");
   });
 });
 
