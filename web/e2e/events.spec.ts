@@ -1126,6 +1126,9 @@ test("Events timeline keyboard selects and clears a window and jumps to events",
   await mockEvents(page, { events: [tlPerson, tlVan, tlCar] });
   await page.goto("/aerie/#/events");
   await expect(page.getByText("3 events", { exact: true })).toBeVisible();
+  // The timeline fetches the day separately from the table; wait for its
+  // markers before keyboard jumps depend on them.
+  await expect(page.locator(".review-marker")).toHaveCount(3);
   const timeline = page.getByRole("slider", { name: "Events timeline" });
   await timeline.focus();
   await expect(timeline).toHaveAttribute("aria-valuemin", String(timelineDayStart));

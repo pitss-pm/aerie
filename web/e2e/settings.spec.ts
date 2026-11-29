@@ -1006,14 +1006,14 @@ test.describe("Safari playback rate", () => {
     await page.goto("/aerie/#/settings?page=ui");
 
     const general = card(page, "General Settings");
-    await expect(general.getByText("2x")).toBeVisible();
+    await expect(general.getByTitle("2x")).toBeVisible();
     await page.getByRole("combobox", { name: "Default Playback Rate" }).click();
     const options = page.locator(".ant-select-item-option");
     await expect(options).toHaveCount(3);
     await expect(options).toHaveText(["0.5x", "1x", "2x"]);
     await page.locator(".ant-select-item-option-content").filter({ hasText: /^0\.5x$/ }).click();
     expect(await page.evaluate(() => localStorage.getItem("playbackRate"))).toBe("0.5");
-    await expect(general.getByText("0.5x")).toBeVisible();
+    await expect(general.getByTitle("0.5x")).toBeVisible();
   });
 });
 
