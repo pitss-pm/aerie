@@ -11,21 +11,27 @@ them and pick up a device's cameras when that device dies.
 Aerie is a cloud-first, self-hosted NVR written in Go.
 See [NOTICE](NOTICE) for license details.
 
+```text
+┌───────────────────────────── Aerie UI  (/aerie/) ─────────────────────────────┐
+│  Live · Events · Playback · Review · Detection · System · Mesh · Settings       │
+│  fixed rail · header · bottom status bar · light / dark / system · phone ready │
+└──────────────────────────────────────┬────────────────────────────────────────┘
+                                       │ HTTP + WebSocket (/api, /live/mse, /vod, /ws)
+┌──────────────────────────────────────▼────────────────────────────────────────┐
+│ node (phone, Pi, server)                                                       │
+│  camera pool ─► source ─► TS segmenter ─► RAM ring ─► uploader ────────────────┼──► S3 / R2 / B2 /
+│  detection: motion ─► detector ─► tracker ─► events     (memory governor)     │    Drive / WebDAV /
+│  embedded UI + API: live MSE, playback VOD, events, settings, discovery, mesh  │    Azure / disk
+└──────────────────────────────────────▲────────────────────────────────────────┘
+                                       │ signed UDP heartbeats (multicast + gossip)
+                                       ▼
+                     other nodes + Android phones: same deterministic placement,
+                     no leader; cameras move on failure or join
 ```
- cameras (RTSP / HTTP / anything ffmpeg reads)
-     │
-     ▼
-┌──────────── node (phone, Pi, server) ─────────────┐      ┌───────────────┐
-│ source ─► TS segmenter ─► RAM ring ─► uploader ───┼────► │ S3 / R2 / B2 / │
-│ (native RTSP    (cuts on       (memory     (retry, │      │ MinIO / GCS /  │
-│  or ffmpeg pipe) keyframes)    governor)   backoff)│      │ HTTP PUT       │
-│                          │                         │      └───────────────┘
-│                          └─► API: live view, stats │
-└──────────────▲────────────────────────────────────┘
-               │ signed UDP heartbeats (multicast + unicast gossip)
-               ▼
-        other nodes: same deterministic placement, no leader
-```
+
+New here? [INSTALLATION.md](INSTALLATION.md) covers building from source,
+Docker, a homeserver deployment, upgrading and troubleshooting. The full
+architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
 
 ## What it does
 
@@ -92,6 +98,9 @@ In another terminal, put the printed `pool:` into a config and run:
 AERIE_CONFIG="$(cat my-config.yml)" ./bin/aerie
 ```
 
+Open <http://localhost:5080/aerie/> for the Aerie UI (Live, Events,
+Playback, Review, Detection, System, Mesh, Settings).
+
 ```bash
 curl -s localhost:5080/api/stats | jq .memory
 ```
@@ -100,7 +109,8 @@ curl -s localhost:5080/api/stats | jq .memory
 ffplay http://localhost:5080/api/cameras/cam0/live.ts
 ```
 
-For a real deployment, start from [config/config.example.yml](config/config.example.yml).
+For a real deployment, start from [config/config.example.yml](config/config.example.yml)
+and follow [INSTALLATION.md](INSTALLATION.md).
 
 ## Configuration in brief
 
@@ -124,19 +134,132 @@ Objects land at
 `<prefix>/<camera>/YYYY/MM/DD/HH/<UTC start>_<node>_<seq>.ts`, with the
 camera, node, start, end and keyframe flag as object metadata.
 
-## extended API and web UI
+## Interface
 
-Aerie can also serve the NVR API and static UI. With `nvr.config` and `nvr.ui_dir`
-set it reads an NVR `config.yml` and serves the static web UI with live view.
+Aerie's UI is a TypeScript app (Vite, React 19, Ant Design) in [`web/`](web/),
+served at `/aerie/` and embedded into the Go binary. `make web` builds it into
+`web/dist` (generated output, not committed). It has eight screens with
+deep-linkable URLs, a shared seekable timeline, light/dark/system themes,
+phone layouts and a fixed bottom status bar on every page.
+
+| Screen | Route | What it does |
+|---|---|---|
+| **Live** | `/` | Camera wall with search and filters, still previews while idle, MSE live streams, deep-linkable expanded view, context menu, stream stats, snapshot, zoom/pan, PiP and fullscreen |
+| **Events** | `/events` | Server-paged event browser with filters, sorts, table/grid/summary views, seekable event clips, live updates and detail drawer |
+| **Playback** | `/playback` | Day recordings with shared timeline, hour strip, seek-aware HLS/MSE player, keyboard shortcuts, fullscreen, clip download |
+| **Review** | `/review` | Rolling last 24 h or chosen day, motion/event timeline, Motion mode, multi-select, detail drawer with clip/download links |
+| **Detection** | `/detection` | Detection control center: master switch, per-type and per-camera switches, pipeline stages, live activity tiles and recent detections |
+| **System** | `/system` | Node health, memory/upload/archive/buffer cards, sparklines, cameras, mesh summary, storage, logs |
+| **Mesh** | `/mesh` | Mesh summary, wire map, node cards with charts, links, cameras, queues and uploads |
+| **Settings** | `/settings` | Cameras and discovery, storage, memory, features summary, UI preferences and read-only read-only views |
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/live-light.png" alt="Live screen"></td>
+    <td><img src="docs/screenshots/events-list.png" alt="Events screen"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/playback-playing.png" alt="Playback screen"></td>
+    <td><img src="docs/screenshots/review-day.png" alt="Review screen"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/detection-overview.png" alt="Detection screen"></td>
+    <td><img src="docs/screenshots/system-overview.png" alt="System screen"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/mesh-overview.png" alt="Mesh screen"></td>
+    <td><img src="docs/screenshots/settings-storage.png" alt="Settings screen"></td>
+  </tr>
+</table>
+
+Shell, theming and mobile: [light](docs/screenshots/shell-light-1440.png)
+· [dark](docs/screenshots/shell-dark-1440.png)
+· [phone](docs/screenshots/live-mobile.png).
+See [docs/UI.md](docs/UI.md) for routing, shell, theming, settings coverage and
+every screenshot, and [docs/FEATURES.md](docs/FEATURES.md) for reference
+status.
+
+## System design
+
+```mermaid
+flowchart LR
+  subgraph UI["Aerie UI (/aerie/)"]
+    Shell["Shell: rail, header, status bar, theme"]
+    Pages["Live · Events · Playback · Review ·<br/>Detection · System · Mesh · Settings"]
+    Timeline["Shared timeline + media players<br/>(MSE live, HLS VOD, stills)"]
+    Shell --> Pages --> Timeline
+  end
+
+  subgraph Node["Aerie node (Go binary)"]
+    API["HTTP API + auth + embedded UI"]
+    NVR["NVR layer<br/>recordings, VOD, events, settings, discovery"]
+    Detect["Detection<br/>motion → detector → tracker → events"]
+    Core["Node core<br/>reconcile · camera runners · RAM rings ·<br/>memory governor · priority uploader"]
+    API --> NVR --> Detect --> Core
+    NVR --> Core
+  end
+
+  Cameras["Cameras<br/>RTSP / HTTP / ffmpeg"]
+  Storage["Storage<br/>S3 / Drive / WebDAV / Azure / disk"]
+  Peers["Other nodes + Android phones<br/>UDP 7946 mesh"]
+
+  UI -- "JSON API + WebSocket /live/mse + HLS /vod" --> Node
+  Core -- "RTSP / ffmpeg pipe" --> Cameras
+  Core -- "HTTPS uploads" --> Storage
+  Node <-- "signed heartbeats + gossip" --> Peers
+```
+
+- **Frontend.** React 19 + TypeScript + Ant Design v6, Vite build embedded in
+  the binary, `HashRouter` routes under `/aerie/`. Pages keep view state in the
+  URL hash query; a shared `usePolling` hook handles serial/visibility-aware
+  polling; one shared seekable timeline powers Events, Playback and Review;
+  one `api()` layer handles errors and single-flight login redirects; a theme
+  provider applies slate/teal tokens and WCAG AA contrast in light and dark.
+- **Backend.** A single Go binary (`cmd/aerie`) with `internal/node`
+  orchestrating camera runners, TS segmenter, RAM rings, memory governor and
+  storage uploader; `internal/api` exposes REST, WebSockets, live MSE, HLS
+  VOD, events, settings and the embedded UI; `internal/nvr` reads the optional
+  camera config (`nvr.config`); `internal/detect`, `motion`, `track`
+  and `event` form the detection pipeline. See
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+  [docs/DETECTION.md](docs/DETECTION.md).
+- **Mesh.** Leaderless UDP mesh (`internal/mesh`): HMAC-SHA256 signed
+  heartbeats over multicast plus static peers and gossip, replay protection,
+  failure/join timing, deterministic weighted rendezvous placement with
+  bounded load (`internal/placement`), make-before-break handoff, and
+  AES-256-GCM encrypted pool sync over `GET /mesh/pool`. No leader or
+  election; Android phones can join with the same secret.
+- **Storage and retention.** Segments are cut on keyframes, held in RAM per
+  camera hot window/pending limit, uploaded by priority with retry/backoff,
+  and moved to the configured backend; retention can delete by age, total
+  size, free space and quiet days. `internal/live` serves live MSE/stills and
+  `internal/archive` serves VOD playback and clips.
+- **Detection and settings.** Detection has a master switch, per-type switches
+  (`motion` + model labels), stage switches (motion analysis, tracking,
+  events) and per-camera switches, persisted through
+  `GET/PUT /api/aerie/settings/extras` and shown on the Detection page; see
+  [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for sequence diagrams,
+  failure model and deployment topology.
+
+## Extended API and static pages
+
+Aerie reads an optional camera configuration (`nvr.config`) for
+cameras, zones, labels and model defaults. When `nvr.ui_dir` is set, that
+static directory is served at `/`; Aerie's own UI is always at `/aerie/`.
+`/aerie/settings` and `/aerie/mesh` remain served as lightweight static pages.
 [docs/FEATURES.md](docs/FEATURES.md) lists what works and what does not yet.
 
-## Web UI
+## Documentation
 
-Aerie's own UI is a TypeScript app (Vite, React 19, Ant Design) in
-[`web/`](web/), served at `/aerie/`. `make web` builds it into `web/dist`
-(generated output, not committed), which `web/web.go` embeds in the binary;
-`make build` and the Dockerfiles run that build first. See
-[docs/UI.md](docs/UI.md) for the pages, routing and theming.
+| Document | Contents |
+|---|---|
+| [INSTALLATION.md](INSTALLATION.md) | build from source, Docker, homeserver deployment, upgrading, tests, troubleshooting |
+| [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | frontend/backend architecture, detection pipeline, mesh, request flows, persistence and failure model |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Go packages, data path, memory governor, mesh details |
+| [docs/DETECTION.md](docs/DETECTION.md) | motion, detector, tracker, events and detection API/settings |
+| [docs/STORAGE.md](docs/STORAGE.md) | storage backends and retention |
+| [docs/UI.md](docs/UI.md) | screens, shell, routing, theming, settings and screenshots |
+| [docs/FEATURES.md](docs/FEATURES.md) | feature status and known limits |
 
 ## API
 
@@ -217,7 +340,7 @@ in-memory S3:
 - Mesh members' clocks must agree within 60s (heartbeats outside that are
   rejected as possible replays).
 - Features are being implemented in Go one by one; see
-  [docs/FEATURES.md](docs/FEATURES.md). Object detection, events and MQTT are
-  among those still missing.
+  [docs/FEATURES.md](docs/FEATURES.md). Object detection models, MQTT and some
+  integrations are among those still missing.
 - The Android app scaffold and the Docker image have not been built in
   this repository's CI yet. The Go code cross-compiles for `android/arm64`.
