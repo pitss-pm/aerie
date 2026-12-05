@@ -40,7 +40,7 @@ type Config struct {
 var inherited = []string{"audio", "birdseye", "detect", "face_recognition", "ffmpeg", "genai", "live", "lpr",
 	"motion", "notifications", "objects", "record", "review", "snapshots", "timestamp_style"}
 
-// envRef reads Aerie's {AERIE_*} references.
+// envRef reads Aerie's {AERIE_*} environment references.
 var envRef = regexp.MustCompile(`\{AERIE_[A-Za-z0-9_]+\}`)
 
 // Parse resolves an NVR config.yml.

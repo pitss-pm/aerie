@@ -27,10 +27,7 @@
             }
             return null;
           };
-          mode =
-            parse(localStorage.getItem("aerie-ui-theme")) ||
-            parse(localStorage.getItem("aerie-ui-theme")) ||
-            "system";
+          mode = parse(localStorage.getItem("aerie-ui-theme")) || "system";
         } catch (e) {}
         var dark =
           mode === "dark" ||

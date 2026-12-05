@@ -75,15 +75,15 @@ describe("parseStoredTheme", () => {
 });
 
 describe("storedTheme", () => {
-  it("prefers aerie-ui-theme, then the aerie-ui-theme JSON, then system", () => {
+  it("reads aerie-ui-theme as plain mode or JSON and falls back to system", () => {
     expect(storedTheme()).toBe("system");
     localStorage.setItem("aerie-ui-theme", JSON.stringify({ theme: "dark", colorScheme: "blue" }));
     expect(storedTheme()).toBe("dark");
     localStorage.setItem("aerie-ui-theme", "light");
     expect(storedTheme()).toBe("light");
-    // An invalid aerie value falls through to the alternate key.
+    // An invalid value falls back to the system preference.
     localStorage.setItem("aerie-ui-theme", "nonsense");
-    expect(storedTheme()).toBe("dark");
+    expect(storedTheme()).toBe("system");
   });
 
   it("does not throw when localStorage is unavailable", () => {
@@ -110,7 +110,7 @@ describe("ThemeProvider", () => {
     expect(document.documentElement.style.colorScheme).toBe("light");
   });
 
-  it("honours the alternate JSON key on first load", () => {
+  it("honours a stored JSON theme value on first load", () => {
     stubSystem(false);
     localStorage.setItem("aerie-ui-theme", JSON.stringify({ theme: "dark", colorScheme: "default" }));
     render(<ThemeProvider><Probe /></ThemeProvider>);
@@ -182,7 +182,6 @@ describe("index.html pre-paint theme", () => {
     expect(indexHtml).toContain('name="theme-color"');
     expect(indexHtml).toContain('content="#f4f6f9"');
     expect(indexHtml).toContain('content="#0b1220"');
-    expect(indexHtml).toContain('localStorage.getItem("aerie-ui-theme")');
     expect(indexHtml).toContain('localStorage.getItem("aerie-ui-theme")');
     expect(indexHtml).toContain("JSON.parse");
     expect(indexHtml).toContain("dataset.theme");

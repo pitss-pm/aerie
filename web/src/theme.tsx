@@ -1,16 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ConfigProvider, theme as antd } from "antd";
 
-// Theme is light, dark or what the system says. The static UI's key is still
-// read, so both UIs agree on the theme; the static UI stores JSON
-// ({"theme":"dark","colorScheme":"..."}) under aerie-ui-theme, while Aerie
-// writes the plain mode under aerie-ui-theme for the static pages to read.
+// Theme is light, dark or what the system says, stored under aerie-ui-theme
+// as a plain mode or a JSON object ({"theme":"dark","colorScheme":"..."}).
+// The static pages read the same key.
 export type Mode = "light" | "dark" | "system";
 type Theme = { mode: Mode; setMode: (mode: Mode) => void; dark: boolean };
 
 const Ctx = createContext<Theme>({ mode: "system", setMode: () => {}, dark: false });
 export const THEME_KEY = "aerie-ui-theme";
-export const ALT_THEME_KEY = "aerie-ui-theme";
 
 function safeGet(key: string): string | null {
   try {
@@ -48,7 +46,7 @@ export function parseStoredTheme(raw: string | null | undefined): Mode | null {
 }
 
 export function storedTheme(): Mode {
-  return parseStoredTheme(safeGet(THEME_KEY)) || parseStoredTheme(safeGet(ALT_THEME_KEY)) || "system";
+  return parseStoredTheme(safeGet(THEME_KEY)) || "system";
 }
 
 function systemDark(): boolean {
