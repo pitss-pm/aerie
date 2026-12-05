@@ -59,7 +59,7 @@ test.describe("static navigation and redirects", () => {
     await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   });
 
-  test("static pages honour the JSON aerie-ui-theme value", async ({ page }) => {
+  test("static pages honour a JSON aerie-ui-theme value", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("aerie-ui-theme", JSON.stringify({ theme: "dark", colorScheme: "blue" }));
     });
@@ -149,7 +149,7 @@ test.describe("theme anti-flash and interop", () => {
     await context.close();
   });
 
-  test("the JSON aerie-ui-theme value is honoured", async ({ page }) => {
+  test("a JSON aerie-ui-theme value is honoured", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("aerie-ui-theme", JSON.stringify({ theme: "dark", colorScheme: "blue" }));
     });

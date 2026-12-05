@@ -1,7 +1,8 @@
-# NVR feature
+# Feature status
 
-Aerie is a cloud-first, self-hosted NVR written in Go, with recordings held
-in memory and stored in the cloud. The API has 108 routes.
+Aerie is a cloud-first, self-hosted NVR written in Go, with
+recordings held in memory and stored in the cloud.
+The API has 108 routes.
 It is implemented entirely in Go.
 
 Anything not implemented answers `501`, or an empty list where the truthful answer
@@ -14,10 +15,10 @@ is "none". Switches that are not implemented show as off.
 | Web UI | Aerie's own React + Ant Design UI at `/aerie/` with eight screens (Live, Events, Playback, Review, Detection, System, Mesh, Settings), a fixed 52px rail (drawer under 992px), opaque header, theme menu (Light/Dark/System with pre-paint anti-FOUC and JSON theme interop), sign-out control, styled 404/ErrorBoundary and a fixed 32px bottom status bar. The static UI still runs unmodified from `nvr.ui_dir` at `/`. Palette is the approved new-UI slate + teal, an accepted divergence from the blue (`#4d6ef5`/`#257de0`): filled controls use the contrast-corrected teal `#0f766e` (white text ≥5.4:1) and `#14b8a6` stays the decorative accent; status bar state colours, secondary/placeholder text and tags clear WCAG AA in light and dark |
 | Sign in | one `admin` user, password = `api.token`; `POST /api/login` and `GET /api/logout` are registered by `EnableAerie` so standalone token-protected nodes work; `/login` serves configured `login.html` when `nvr.ui_dir` has one, otherwise the embedded `web/login.html` (which accepts only same-origin local `next` paths and falls back to `/aerie/`); Settings and Debug 401s share `redirectToLogin()` and keep `?next=`; users and roles not started |
 | Live view | MSE (H.264, H.265) from memory; MPEG-1 fallback through ffmpeg; no audio or WebRTC |
-| Stats, system page | camera fps and memory. Aerie adds a status bar on every page with storage, memory, disk free, totals, CPU, network, disk traffic and mesh nodes (2s serial visible-only poll, exact live labels/titles/links, red error fallback and health indicator), a React System screen (`/aerie/#/system`) and a Mesh screen (`/aerie/#/mesh`) plus the static `/aerie/mesh`. The System page shows node status and overview, memory/upload/archive/buffer cards, resource history sparklines, cameras (active recorder and Off/Moving/Recording state, queue failures, per-camera FPS history), mesh summary, storage with quota share and Other/Unused rows, local-timezone recording days and logs. `/api/stats` answers shape with only camera/process FPS populated: detectors, processes, GPU/NPU, temperatures, embeddings and per-camera CPU are empty, `/api/logs/*` is a placeholder and `/api/ffprobe` is not implemented. On standalone nodes without `nvr.config` the extended endpoints are off and the page says so |
+| Stats, system page | camera fps and memory. Aerie adds a status bar on every page with storage, memory, disk free, totals, CPU, network, disk traffic and mesh nodes (2s serial visible-only poll, exact live labels/titles/links, red error fallback and health indicator), a React System screen (`/aerie/#/system`) and a Mesh screen (`/aerie/#/mesh`) plus the static `/aerie/mesh`. The System page shows node status and overview, memory/upload/archive/buffer cards, resource history sparklines, cameras (active recorder and Off/Moving/Recording state, queue failures, per-camera FPS history), mesh summary, storage with quota share and Other/Unused rows, local-timezone recording days and logs. `/api/stats` answers the extended shape with only camera/process FPS populated: detectors, processes, GPU/NPU, temperatures, embeddings and per-camera CPU are empty, `/api/logs/*` is a placeholder and `/api/ffprobe` is not implemented. On standalone nodes without `nvr.config` the extended endpoints are off and the page says so |
 | Recording | Aerie's memory buffer and cloud upload |
 | Playback, history, calendar, downloads | implemented, from memory and from `s3`, `gdrive` or `disk`; the Playback page covers deep links, DST-aware hours, shared timeline, seek-aware MSE playback, keyboard shortcuts, fullscreen, per-camera hour event counts and MP4 clip download; previews/thumbnails, exports and audio are not started |
-| Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). `active_objects` mode needs object detection |
+| Retention | by age, total size and free space, set in the UI or the configuration; video without motion can go sooner (`quiet_days`). The `active_objects` mode needs object detection |
 | Motion detection | implemented, gives the same boxes as the golden fixture; kept with each recording, drives the live grid and timeline. Changing it in the UI (motion tuner, mask editor) and drawing boxes are not started |
 | Object detection and tracking | not started |
 | Events, snapshots | kept in memory, with camera/label/zone/sub-label/score/media/time filters, sorting, `offset`/`limit` paging and `X-Total-Count` on `/api/events`, filtered `/api/events/summary`, `/api/sub_labels`, and seekable HLS VOD event clips; the Review page covers events, filters, timeline, Motion mode, previews, deep links and bulk delete. Review severity counts, reviewed state (`/api/review*`), exports and explore search are not started |
@@ -96,7 +97,7 @@ The new UI at `/aerie/#/settings` now reaches all of them with URL deep links
 
 ```yaml
 nvr:
-  config: /nvr.yml   # an NVR config.yml
+  config: /nvr.yml       # a camera config.yml
   ui_dir: /ui            # a built static web directory
 ```
 
@@ -118,4 +119,4 @@ explicit documented scope divergence (see `docs/UI.md`). The teal/slate
 palette is an accepted intentional divergence from the blue.
 
 `internal/nvr/defaults.json` and `testdata/golden.json` were written by
-Aerie's configuration model (MIT, see LICENSE).
+The configuration model (MIT, see LICENSE).

@@ -1,24 +1,23 @@
 # Detection and events
 
 Aerie follows what moves and keeps each followed object as an **event**,
-written in Go. The pipeline is the same shape as
-the standard pipeline:
+written in Go as a four-stage pipeline:
 
 ```
 picture ─► motion boxes ─► detector ─► tracker ─► event
            (motion/)       (detect/)    (track/)   (event/)
 ```
 
-- **Motion** (`internal/motion`) finds the boxes that changed, as the NVR's
-  improved motion detector does. It is the gate: the expensive work only runs
+- **Motion** (`internal/motion`) finds the boxes that changed, matching the
+  motion detector. It is the gate: the expensive work only runs
   when something moves.
 - **Detection** (`internal/detect`) turns a picture into objects. A `Model`
   is pluggable: it takes an NCHW float picture and returns raw tensors, which
   are decoded from YOLO v5/v8 output, filtered and merged by NMS. When no
   model is set up, the motion boxes themselves are the detections, labelled
   `motion`, so tracking and events work without any model.
-- **Tracking** (`internal/track`) matches detections to tracks with the NVR's
-  distance (shift of the bottom centre relative to the size, plus the change
+- **Tracking** (`internal/track`) matches detections to tracks with the
+  distance calculation (shift of the bottom centre relative to the size, plus the change
   in width and height), estimates each box edge with a two-state Kalman
   filter, gives every track a random ID, and marks a box that stays in place
   as stationary.
@@ -29,7 +28,7 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
 
 ## API
 
-support, on the node's API port:
+Extended API, on the node's API port:
 
 | Route | What |
 |---|---|
@@ -42,7 +41,7 @@ support, on the node's API port:
 | `DELETE /api/events/{id}` | drop the event, keep the recordings |
 
 The websocket (`/ws`) pushes `new`, `update` and `end` messages on the
-`events` topic, as the UI expects.
+`events` topic, as the static UI expects.
 
 ## Settings
 

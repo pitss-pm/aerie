@@ -6,7 +6,7 @@
 <title>Mesh - Aerie</title>
 <link rel="icon" href="/aerie/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/aerie/style.css">
-<script>(function(){var m="system";try{var p=function(r){if(!r)return null;var t=String(r).trim();if(t==="light"||t==="dark"||t==="system")return t;if(t.charAt(0)==="{"){try{var v=JSON.parse(t);if(v&&(v.theme==="light"||v.theme==="dark"||v.theme==="system"))return v.theme}catch(e){}}return null};m=p(localStorage.getItem("aerie-ui-theme"))||p(localStorage.getItem("aerie-ui-theme"))||"system"}catch(e){}var d=m==="dark"||(m==="system"&&typeof matchMedia==="function"&&matchMedia("(prefers-color-scheme:dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light"})();</script>
+<script>(function(){var m="system";try{var p=function(r){if(!r)return null;var t=String(r).trim();if(t==="light"||t==="dark"||t==="system")return t;if(t.charAt(0)==="{"){try{var v=JSON.parse(t);if(v&&(v.theme==="light"||v.theme==="dark"||v.theme==="system"))return v.theme}catch(e){}}return null};m=p(localStorage.getItem("aerie-ui-theme"))||"system"}catch(e){}var d=m==="dark"||(m==="system"&&typeof matchMedia==="function"&&matchMedia("(prefers-color-scheme:dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light"})();</script>
 <style>
 .summary { display:flex; flex-wrap:wrap; gap:8px 28px; margin-bottom:16px; } .summary div { color:var(--dim); font-size:14px; } .summary b { display:block; color:var(--text); font-size:22px; line-height:1.25; font-weight:600; }
 #map { position:relative; padding:12px; overflow:hidden; } #map svg { display:block; width:100%; }

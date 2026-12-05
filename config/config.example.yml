@@ -1,7 +1,7 @@
 # Aerie configuration example.
 #
-# Values may reference environment variables as {AERIE_NAME}; the same
-# {AERIE_*} form is still read, so secrets can stay in this file.
+# Values may reference environment variables as {AERIE_NAME}, so secrets can
+# stay in this file.
 #
 # Aerie writes to local storage only if you set node.settings_file or choose
 # the disk storage. This file can come from a read-only

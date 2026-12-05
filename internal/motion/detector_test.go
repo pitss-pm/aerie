@@ -26,7 +26,7 @@ func defaults(w, h int, mask ...string) config.MotionConfig {
 	return c
 }
 
-// scene draws the same pictures as golden.py.
+// scene draws the same pictures as the reference generator did.
 func scene(yield func([]byte) bool) {
 	const w, h, n = 320, 180, 140
 	s := uint32(1)
