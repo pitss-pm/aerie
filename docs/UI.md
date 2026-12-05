@@ -1,8 +1,8 @@
 # UI
 
 Aerie's own web UI is the TypeScript app in `web/src`. It is served by the
-same Go binary as the API, under `/aerie/`. A node with an NVR
-configuration can also serve the static UI at `/` from `nvr.ui_dir`; Aerie's
+same Go binary as the API, under `/aerie/`. A node with a static
+configuration can also serve a static UI at `/` from `nvr.ui_dir`; Aerie's
 React app is always at `/aerie/`.
 
 ## Stack
@@ -119,7 +119,7 @@ the UI in a Node stage before the Go binary.
   `#f5f5f5`; dark `#4ade80`, `#fbbf24` and `#eb6263` on `#111a2b`.
 - **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
   `EnableAerie`, so a standalone token-protected node has them even without an
-  NVR config. `/login` serves the configured `login.html` from
+  camera config. `/login` serves a `login.html` from
   `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
   (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
   401/429 errors, honours a safe local `?next=` path, and links back to

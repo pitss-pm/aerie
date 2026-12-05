@@ -8,9 +8,6 @@ the device: no recording directory, no database, no cache, no temp files. Phones
 same network form a **leaderless mesh**: they share the camera pool between
 them and pick up a device's cameras when that device dies.
 
-Aerie is a cloud-first, self-hosted NVR written in Go. See [NOTICE](NOTICE) for
-license details.
-
 ```text
 ┌───────────────────────────── Aerie UI  (/aerie/) ─────────────────────────────┐
 │  Live · Events · Playback · Review · Detection · System · Mesh · Settings       │

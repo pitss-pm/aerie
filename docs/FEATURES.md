@@ -1,9 +1,8 @@
 # Feature status
 
 Aerie is a cloud-first, self-hosted NVR written in Go, with
-recordings held in memory and stored in the cloud.
-The API has 108 routes.
-It is implemented entirely in Go.
+recordings held in memory and stored in the
+cloud. The API has 108 routes.
 
 Anything not implemented answers `501`, or an empty list where the truthful answer
 is "none". Switches that are not implemented show as off.
@@ -119,4 +118,4 @@ explicit documented scope divergence (see `docs/UI.md`). The teal/slate
 palette is an accepted intentional divergence from the blue.
 
 `internal/nvr/defaults.json` and `testdata/golden.json` were written by
-The configuration model (MIT, see LICENSE).
+The camera configuration model (MIT, see LICENSE).
