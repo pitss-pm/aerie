@@ -1,7 +1,10 @@
 package node
 
 import (
+	"errors"
 	"log/slog"
+	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -285,5 +288,143 @@ func TestExtrasRestartAndPersist(t *testing.T) {
 	if e == nil || e.EnabledOn() || e.MotionOn() || !e.DetectionOn() || !e.EventsOn() ||
 		!e.TypeOn("person") || e.CameraOn("yard") {
 		t.Fatalf("extras were not persisted: %+v", e)
+	}
+}
+
+// Sensitivity thresholds filter small motion boxes before tracking: a box
+// under the configured share or pixel area starts no event, while the
+// defaults still let it through.
+func TestSensitivityThresholdsFilterDetections(t *testing.T) {
+	const w, h = 160, 120
+	frame := motionFrame(w, h)
+	// 20x20 = 400 pixels of 19200, a 2.08% share.
+	small := []motion.Box{{X1: 20, Y1: 20, X2: 40, Y2: 40}}
+	feed := func(n *Node, at time.Time, count int) {
+		for i := range count {
+			n.detected("yard", at.Add(time.Duration(i)*100*time.Millisecond), frame, w, h, small)
+		}
+	}
+
+	// Default share (0.1%) keeps the small box.
+	n := testNodeWith(t, "")
+	feed(n, time.Now(), 2)
+	if l := n.Events().List(event.Filter{}); len(l) != 1 {
+		t.Fatalf("default sensitivity dropped the small box: %+v", l)
+	}
+
+	// Raising the minimum share to 5% drops it before tracking.
+	n = testNodeWith(t, "")
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{DetectionMinShare: 0.05}}); err != nil {
+		t.Fatal(err)
+	}
+	feed(n, time.Now(), 3)
+	if l := n.Events().List(event.Filter{}); len(l) != 0 {
+		t.Fatalf("raised share kept %d events: %+v", len(l), l)
+	}
+
+	// Raising the minimum detection area above 400 pixels also drops it.
+	n = testNodeWith(t, "")
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{DetectionMinArea: 1000}}); err != nil {
+		t.Fatal(err)
+	}
+	feed(n, time.Now(), 3)
+	if l := n.Events().List(event.Filter{}); len(l) != 0 {
+		t.Fatalf("raised min area kept %d events: %+v", len(l), l)
+	}
+
+	// A non-zero sensitivity min area overrides the camera's detection.min_area.
+	cfg, err := config.Parse([]byte("node: {id: n}\npool: {cameras: {yard: {url: \"rtsp://x/1\", motion: {enabled: true}, detection: {min_area: 5000}}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err = New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{DetectionMinArea: 10}}); err != nil {
+		t.Fatal(err)
+	}
+	feed(n, time.Now(), 2)
+	if l := n.Events().List(event.Filter{}); len(l) != 1 {
+		t.Fatalf("sensitivity min area did not override camera min area: %+v", l)
+	}
+}
+
+// Motion threshold and contour area changes reconnect cameras; detection box
+// share and min area changes do not. Invalid values are rejected without
+// changing or saving anything.
+func TestSensitivityRestartsAndValidation(t *testing.T) {
+	file := t.TempDir() + "/settings.yml"
+	n := testNodeWith(t, ", settings_file: "+file)
+
+	attachFakeRunner(n, "yard")
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{MotionThreshold: 50}}); err != nil {
+		t.Fatal(err)
+	}
+	if n.hasRunner("yard") || n.Extras().Sensitivity.MotionThreshold != 50 {
+		t.Fatalf("threshold change did not restart or store: %+v", n.Extras())
+	}
+
+	// Share and min area changes need no reconnect.
+	attachFakeRunner(n, "yard")
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{
+		MotionThreshold: 50, DetectionMinShare: 0.005, DetectionMinArea: 250,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !n.hasRunner("yard") {
+		t.Fatal("detection box threshold change restarted cameras")
+	}
+	if got := n.Extras().Sensitivity; got.DetectionMinShare != 0.005 || got.DetectionMinArea != 250 {
+		t.Fatalf("box thresholds not stored: %+v", got)
+	}
+
+	attachFakeRunner(n, "yard")
+	if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{
+		MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 250,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if n.hasRunner("yard") || n.Extras().Sensitivity.MotionArea != 40 {
+		t.Fatalf("motion area change did not restart or store: %+v", n.Extras())
+	}
+
+	// Persisted sensitivity survives a settings read.
+	got, err := config.ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || got.Extras.Sensitivity != (config.SensitivitySetting{
+		MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 250,
+	}) {
+		t.Fatalf("sensitivity not persisted: %+v", got.Extras)
+	}
+
+	// Invalid values are BadSetting errors and leave the saved extras alone.
+	before := n.Extras()
+	attachFakeRunner(n, "yard")
+	for _, s := range []config.SensitivitySetting{
+		{MotionThreshold: 300},
+		{MotionThreshold: -1},
+		{MotionArea: 10001},
+		{DetectionMinShare: 1.5},
+		{DetectionMinShare: math.NaN()},
+		{DetectionMinArea: 1000001},
+	} {
+		err := n.SetExtras(config.ExtraSetting{Sensitivity: s})
+		var badSetting BadSetting
+		if !errors.As(err, &badSetting) {
+			t.Fatalf("invalid sensitivity %+v: got %v, want BadSetting", s, err)
+		}
+		if !reflect.DeepEqual(n.Extras(), before) || !n.hasRunner("yard") {
+			t.Fatalf("invalid sensitivity %+v changed state: %+v", s, n.Extras())
+		}
+	}
+	got, err = config.ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || got.Extras.Sensitivity != before.Sensitivity {
+		t.Fatalf("invalid sensitivity overwrote saved settings: %+v", got.Extras)
 	}
 }

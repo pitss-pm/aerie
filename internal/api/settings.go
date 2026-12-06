@@ -149,6 +149,32 @@ type cameraForm struct {
 	MaxPending int64   `json:"max_pending"`
 }
 
+type sensitivityForm struct {
+	MotionThreshold   int     `json:"motion_threshold"`
+	MotionArea        int     `json:"motion_contour_area"`
+	DetectionMinShare float64 `json:"detection_min_share"`
+	DetectionMinArea  int     `json:"detection_min_area"`
+}
+
+func (f sensitivityForm) setting() config.SensitivitySetting {
+	return config.SensitivitySetting{
+		MotionThreshold:   f.MotionThreshold,
+		MotionArea:        f.MotionArea,
+		DetectionMinShare: f.DetectionMinShare,
+		DetectionMinArea:  f.DetectionMinArea,
+	}
+}
+
+func sensitivityFormOf(s config.SensitivitySetting) sensitivityForm {
+	e := s.Effective()
+	return sensitivityForm{
+		MotionThreshold:   e.MotionThreshold,
+		MotionArea:        e.MotionArea,
+		DetectionMinShare: e.DetectionMinShare,
+		DetectionMinArea:  e.DetectionMinArea,
+	}
+}
+
 type cameraUse struct {
 	cameraForm
 	Here            bool  `json:"here"`
@@ -229,12 +255,13 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
 		"extras": map[string]any{
-			"enabled":   extras.EnabledOn(),
-			"motion":    extras.MotionOn(),
-			"detection": extras.DetectionOn(),
-			"events":    extras.EventsOn(),
-			"types":     boolMap(extras.Types),
-			"cameras":   boolMap(extras.Cameras),
+			"enabled":     extras.EnabledOn(),
+			"motion":      extras.MotionOn(),
+			"detection":   extras.DetectionOn(),
+			"events":      extras.EventsOn(),
+			"types":       boolMap(extras.Types),
+			"cameras":     boolMap(extras.Cameras),
+			"sensitivity": sensitivityFormOf(extras.Sensitivity),
 		},
 	})
 }
@@ -310,22 +337,28 @@ func (a *nvrAPI) putRecording(w http.ResponseWriter, r *http.Request) {
 }
 
 // putExtras switches optional work off or on, to save CPU. The master
-// detection switch, per-type and per-camera maps are optional so older
-// clients that only send motion, detection and events keep working.
+// detection switch, per-type and per-camera maps and the sensitivity block
+// are optional so older clients that only send motion, detection and events
+// keep working; an omitted sensitivity block means the defaults.
 func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Enabled   *bool           `json:"enabled"`
-		Motion    *bool           `json:"motion"`
-		Detection *bool           `json:"detection"`
-		Events    *bool           `json:"events"`
-		Types     map[string]bool `json:"types"`
-		Cameras   map[string]bool `json:"cameras"`
+		Enabled     *bool            `json:"enabled"`
+		Motion      *bool            `json:"motion"`
+		Detection   *bool            `json:"detection"`
+		Events      *bool            `json:"events"`
+		Types       map[string]bool  `json:"types"`
+		Cameras     map[string]bool  `json:"cameras"`
+		Sensitivity *sensitivityForm `json:"sensitivity"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
 		return
 	}
+	sens := config.SensitivitySetting{}
+	if f.Sensitivity != nil {
+		sens = f.Sensitivity.setting()
+	}
 	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Enabled: f.Enabled, Motion: f.Motion,
-		Detection: f.Detection, Events: f.Events, Types: f.Types, Cameras: f.Cameras}))
+		Detection: f.Detection, Events: f.Events, Types: f.Types, Cameras: f.Cameras, Sensitivity: sens}))
 }
 
 func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {

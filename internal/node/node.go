@@ -390,7 +390,9 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
 	if n.motionAnalysis(name, cam) {
 		if n.hasFFmpeg {
-			r.motion, r.detector = n.motion, motion.NewDetector(cam.Motion)
+			// The mask is checked on the original config; threshold and
+			// contour area may be overridden by the Detection page.
+			r.motion, r.detector = n.motion, motion.NewDetector(n.Extras().Sensitivity.ApplyMotion(cam.Motion))
 		} else {
 			n.log.Warn("no ffmpeg on this node, so no motion detection", "camera", name)
 		}
