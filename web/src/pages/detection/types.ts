@@ -1,6 +1,13 @@
 // Shapes the Detection page reads from the node API.
 import type { Event as ApiEvent } from "../../types";
 
+export type Sensitivity = {
+  motion_threshold?: number;
+  motion_contour_area?: number;
+  detection_min_share?: number;
+  detection_min_area?: number;
+};
+
 export type ExtrasData = {
   enabled?: boolean;
   motion?: boolean;
@@ -8,6 +15,7 @@ export type ExtrasData = {
   events?: boolean;
   types?: Record<string, boolean> | null;
   cameras?: Record<string, boolean> | null;
+  sensitivity?: Sensitivity | null;
 };
 
 export type DetectionSettings = {
@@ -51,6 +59,23 @@ export type ActivityData = {
   fetchedAt: number;
 };
 
+// SensitivityDraft holds what the controls display: sizes are a percent of
+// the picture so people do not have to type fractions like 0.001.
+export type SensitivityDraft = {
+  motion_threshold: number;
+  motion_contour_area: number;
+  detection_min_size_pct: number;
+  detection_min_area: number;
+};
+
+// SensitivityPayload is the API shape: detection_min_share is a 0..1 share.
+export type SensitivityPayload = {
+  motion_threshold: number;
+  motion_contour_area: number;
+  detection_min_share: number;
+  detection_min_area: number;
+};
+
 // Draft is the editable state of the Detection controls.
 export type Draft = {
   enabled: boolean;
@@ -59,6 +84,7 @@ export type Draft = {
   events: boolean;
   types: Record<string, boolean>;
   cameras: Record<string, boolean>;
+  sensitivity: SensitivityDraft;
 };
 
 // ExtrasPayload is the PUT /api/aerie/settings/extras body.
@@ -69,6 +95,7 @@ export type ExtrasPayload = {
   events: boolean;
   types: Record<string, boolean>;
   cameras: Record<string, boolean>;
+  sensitivity: SensitivityPayload;
 };
 
 export type Feedback = { kind: "ok" | "error" | "info" | "warning"; text: string };

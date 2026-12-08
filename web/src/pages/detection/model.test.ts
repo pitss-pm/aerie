@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  SENSITIVITY_DEFAULTS,
+  SENSITIVITY_PRESETS,
   aggregateActivity,
   cameraNamesFrom,
   cameraTitle,
+  clampSensitivityValue,
   countEnabled,
   draftFrom,
   latestByCamera,
@@ -10,7 +13,13 @@ import {
   payloadFrom,
   sameBoolMap,
   sameDraft,
+  sameMotionSensitivity,
   scoreLabel,
+  sensitivityDraftFrom,
+  sensitivityPayloadFrom,
+  sensitivityPresetKey,
+  sensitivityPresetLabel,
+  sensitivityPresetValues,
   timeAgo,
   typeHelp,
   typeKeysFrom,
@@ -74,7 +83,7 @@ describe("draft and payload", () => {
   const typeKeys = ["motion", "person", "car"];
   const cameras = ["front", "drive"];
 
-  it("treats missing values as on and explicit false as off", () => {
+  it("treats missing values as on and explicit false as off, with default sensitivity", () => {
     expect(draftFrom(undefined, typeKeys, cameras)).toEqual({
       enabled: true,
       motion: true,
@@ -82,6 +91,7 @@ describe("draft and payload", () => {
       events: true,
       types: { motion: true, person: true, car: true },
       cameras: { front: true, drive: true },
+      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 },
     });
     const draft = draftFrom(
       {
@@ -102,6 +112,7 @@ describe("draft and payload", () => {
       events: false,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: false },
+      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 },
     });
   });
 
@@ -115,8 +126,9 @@ describe("draft and payload", () => {
       events: true,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: true },
+      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
     });
-    expect(Object.keys(payload)).toEqual(["enabled", "motion", "detection", "events", "types", "cameras"]);
+    expect(Object.keys(payload)).toEqual(["enabled", "motion", "detection", "events", "types", "cameras", "sensitivity"]);
     expect(Object.keys(payload.types)).toEqual(typeKeys);
     expect(Object.keys(payload.cameras)).toEqual(cameras);
   });
@@ -128,9 +140,86 @@ describe("draft and payload", () => {
     expect(sameDraft(a, { ...a, events: false })).toBe(false);
     expect(sameDraft(a, { ...a, types: { ...a.types, car: false } })).toBe(false);
     expect(sameDraft(a, { ...a, cameras: { ...a.cameras, drive: false } })).toBe(false);
+    expect(sameDraft(a, { ...a, sensitivity: { ...a.sensitivity, motion_threshold: 50 } })).toBe(false);
     expect(sameBoolMap({ a: true }, { a: true })).toBe(true);
     expect(sameBoolMap({ a: true }, { a: true, b: true })).toBe(false);
     expect(countEnabled({ a: true, b: false, c: true }, ["a", "b", "c"])).toBe(2);
+  });
+
+  it("round-trips sensitivity between displayed percent and API share", () => {
+    const draft = sensitivityDraftFrom({
+      motion_threshold: 50,
+      motion_contour_area: 40,
+      detection_min_share: 0.003,
+      detection_min_area: 120,
+    });
+    expect(draft).toEqual({
+      motion_threshold: 50,
+      motion_contour_area: 40,
+      detection_min_size_pct: 0.3,
+      detection_min_area: 120,
+    });
+    expect(sensitivityPayloadFrom(draft)).toEqual({
+      motion_threshold: 50,
+      motion_contour_area: 40,
+      detection_min_share: 0.003,
+      detection_min_area: 120,
+    });
+    // 0.05% in the UI is 0.0005 as an API share, and 0.5% is 0.005.
+    expect(sensitivityPayloadFrom({ ...draft, detection_min_size_pct: 0.05 }).detection_min_share).toBe(0.0005);
+    expect(sensitivityPayloadFrom({ ...draft, detection_min_size_pct: 0.5 }).detection_min_share).toBe(0.005);
+    expect(sensitivityDraftFrom({ detection_min_share: 0.0005 }).detection_min_size_pct).toBe(0.05);
+    // Missing or zero values fall back to effective defaults.
+    expect(sensitivityDraftFrom(undefined)).toEqual(SENSITIVITY_DEFAULTS);
+    expect(sensitivityDraftFrom({ motion_threshold: 0, motion_contour_area: 0, detection_min_share: 0 })).toEqual(
+      SENSITIVITY_DEFAULTS,
+    );
+    // A payload through draftFrom and payloadFrom is stable.
+    const extras = { sensitivity: { motion_threshold: 55, motion_contour_area: 25, detection_min_share: 0.0075, detection_min_area: 250 } };
+    const roundTrip = payloadFrom(draftFrom(extras, typeKeys, cameras), typeKeys, cameras);
+    expect(roundTrip.sensitivity).toEqual(extras.sensitivity);
+  });
+
+  it("clamps sensitivity values to the control ranges and precision", () => {
+    expect(clampSensitivityValue("motion_threshold", 0)).toBe(1);
+    expect(clampSensitivityValue("motion_threshold", 999)).toBe(255);
+    expect(clampSensitivityValue("motion_threshold", 31.6)).toBe(32);
+    expect(clampSensitivityValue("motion_contour_area", 0)).toBe(1);
+    expect(clampSensitivityValue("motion_contour_area", 5000)).toBe(1000);
+    expect(clampSensitivityValue("detection_min_size_pct", 0)).toBe(0.01);
+    expect(clampSensitivityValue("detection_min_size_pct", 0.333)).toBe(0.33);
+    expect(clampSensitivityValue("detection_min_size_pct", 50)).toBe(20);
+    expect(clampSensitivityValue("detection_min_area", -5)).toBe(0);
+    expect(clampSensitivityValue("detection_min_area", 500000)).toBe(100000);
+    expect(clampSensitivityValue("detection_min_area", Number.NaN)).toBe(0);
+    // Payload clamps too, so a hand-edited draft cannot send invalid values.
+    expect(sensitivityPayloadFrom({ motion_threshold: -1, motion_contour_area: 0, detection_min_size_pct: 99, detection_min_area: -20 })).toEqual({
+      motion_threshold: 1,
+      motion_contour_area: 1,
+      detection_min_share: 0.2,
+      detection_min_area: 0,
+    });
+  });
+
+  it("recognises the sensitivity presets and falls back to Custom", () => {
+    expect(SENSITIVITY_PRESETS.map((p) => [p.key, p.label, p.values])).toEqual([
+      ["high", "High sensitivity", { motion_threshold: 20, motion_contour_area: 5, detection_min_size_pct: 0.05, detection_min_area: 0 }],
+      ["balanced", "Balanced", { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 }],
+      ["low", "Low sensitivity", { motion_threshold: 50, motion_contour_area: 40, detection_min_size_pct: 0.5, detection_min_area: 0 }],
+    ]);
+    for (const preset of SENSITIVITY_PRESETS) {
+      expect(sensitivityPresetKey(preset.values)).toBe(preset.key);
+      expect(sensitivityPresetLabel(preset.values)).toBe(preset.label);
+      expect(sensitivityPresetValues(preset.key)).toEqual(preset.values);
+      // Returned values are copies, so editing a draft cannot mutate a preset.
+      sensitivityPresetValues(preset.key).motion_threshold = 99;
+      expect(preset.values.motion_threshold).not.toBe(99);
+    }
+    const custom = { ...SENSITIVITY_DEFAULTS, detection_min_size_pct: 1.5 };
+    expect(sensitivityPresetKey(custom)).toBe("custom");
+    expect(sensitivityPresetLabel(custom)).toBe("Custom");
+    expect(sameMotionSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, detection_min_area: 500 })).toBe(true);
+    expect(sameMotionSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, motion_contour_area: 20 })).toBe(false);
   });
 
   it("writes clear type titles, help and camera titles", () => {

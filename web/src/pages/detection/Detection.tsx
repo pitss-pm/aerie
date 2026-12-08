@@ -3,7 +3,7 @@
 // live activity from the events API. Edits are a draft until Save changes;
 // the Detection controls live in one PUT /api/aerie/settings/extras body.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Alert, Button, Skeleton, Switch } from "antd";
+import { Alert, Button, InputNumber, Skeleton, Slider, Switch } from "antd";
 import {
   AimOutlined,
   CheckCircleOutlined,
@@ -12,6 +12,7 @@ import {
   ReloadOutlined,
   SaveOutlined,
   ScanOutlined,
+  SlidersOutlined,
   TagsOutlined,
   ThunderboltOutlined,
   UndoOutlined,
@@ -21,23 +22,84 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import ActivityDashboard, { EventThumb } from "./ActivityPanels";
 import {
+  SENSITIVITY_LIMITS,
+  SENSITIVITY_PRESETS,
   cameraNamesFrom,
   cameraTitle,
+  clampSensitivityValue,
   countEnabled,
   draftFrom,
   latestByCamera,
   payloadFrom,
   sameBoolMap,
   sameDraft,
+  sameMotionSensitivity,
+  sensitivityPresetKey,
+  sensitivityPresetLabel,
+  sensitivityPresetValues,
   typeHelp,
   typeKeysFrom,
   typeTitle,
 } from "./model";
 import { useDetectionActivity, useDetectionSettings, useLabelTypes } from "./useDetection";
-import type { DetectionSettings, Draft, Feedback } from "./types";
+import type { DetectionSettings, Draft, Feedback, SensitivityDraft } from "./types";
 import "./detection.css";
 
 type ActivityQuery = ReturnType<typeof useDetectionActivity>;
+
+type SensitivityControl = {
+  key: keyof SensitivityDraft;
+  id: string;
+  label: string;
+  help: string;
+  range: string;
+  format: (v: number) => string;
+  minLabel: string;
+  maxLabel: string;
+};
+
+const SENSITIVITY_CONTROLS: SensitivityControl[] = [
+  {
+    key: "motion_threshold",
+    id: "sensitivity-motion-threshold",
+    label: "Motion threshold",
+    help: "Pixel brightness change needed to count as motion. Lower = more sensitive.",
+    range: "1–255",
+    format: (v) => `${v}`,
+    minLabel: "1 · more sensitive",
+    maxLabel: "255 · less sensitive",
+  },
+  {
+    key: "motion_contour_area",
+    id: "sensitivity-motion-area",
+    label: "Minimum motion area",
+    help: "Smallest changed patch at the analysis height. Higher ignores small flickers and sensor noise.",
+    range: "1–1000",
+    format: (v) => `${v}`,
+    minLabel: "1",
+    maxLabel: "1000",
+  },
+  {
+    key: "detection_min_size_pct",
+    id: "sensitivity-min-size",
+    label: "Minimum detection size",
+    help: "Smallest detected box as a share of the picture. Higher filters small moving noise before tracking/events.",
+    range: "0.01–20%",
+    format: (v) => `${v}%`,
+    minLabel: "0.01%",
+    maxLabel: "20%",
+  },
+  {
+    key: "detection_min_area",
+    id: "sensitivity-min-area",
+    label: "Minimum detection area",
+    help: "Smallest box in analysed pixels (0 uses the size share only).",
+    range: "0–100,000 px",
+    format: (v) => `${v} px`,
+    minLabel: "0 px",
+    maxLabel: "100000 px",
+  },
+];
 
 function useDocumentTitle() {
   // Restores the shell title on unmount; StrictMode remounts end on the
@@ -165,6 +227,30 @@ function DetectionForm({
     setFeedback(undefined);
   };
 
+  const setSensitivity = (field: keyof SensitivityDraft, raw: number | null) => {
+    if (raw === null || typeof raw !== "number") return;
+    const value = clampSensitivityValue(field, raw);
+    setDraft((d) => ({ ...d, sensitivity: { ...d.sensitivity, [field]: value } }));
+    setFeedback(undefined);
+  };
+
+  // Restores the displayed number after a field was left empty.
+  const syncSensitivity = (field: keyof SensitivityDraft) => {
+    setDraft((d) => ({
+      ...d,
+      sensitivity: { ...d.sensitivity, [field]: clampSensitivityValue(field, d.sensitivity[field]) },
+    }));
+  };
+
+  const applyPreset = (key: "high" | "balanced" | "low") => {
+    const sensitivity = sensitivityPresetValues(key);
+    setDraft((d) => ({ ...d, sensitivity }));
+    setFeedback(undefined);
+  };
+
+  const sensitivityPreset = sensitivityPresetKey(draft.sensitivity);
+  const sensitivityName = sensitivityPresetLabel(draft.sensitivity);
+
   // Warn before a full page unload drops an unsaved draft.
   useEffect(() => {
     if (!dirty) return;
@@ -200,6 +286,8 @@ function DetectionForm({
         text += draft.enabled ? " Cameras reconnect and detection starts again." : " Cameras reconnect; detection is off.";
       } else if (!sameBoolMap(saved.cameras, draft.cameras)) {
         text += " Cameras reconnect for the camera change.";
+      } else if (!sameMotionSensitivity(saved.sensitivity, draft.sensitivity)) {
+        text += " Motion sensitivity changes reconnect cameras.";
       }
       setFeedback({ kind: "ok", text });
     } catch (err) {
@@ -350,6 +438,113 @@ function DetectionForm({
         />
 
         <fieldset className="detection-fieldset" disabled={masterOff}>
+          <section
+            className={`detection-section detection-sensitivity-section${masterOff ? " is-disabled" : ""}`}
+            aria-labelledby="detection-sensitivity-title"
+          >
+            <div className="detection-section-head">
+              <div>
+                <h2 id="detection-sensitivity-title" className="detection-section-title">
+                  <span className="detection-section-icon" aria-hidden="true">
+                    <SlidersOutlined />
+                  </span>
+                  Sensitivity
+                </h2>
+                <p className="detection-section-sub">
+                  Lower values are more sensitive. Raise them to ignore small flickers from sensor noise, rain or
+                  night-time lighting so fewer false motion events are kept. Changing motion threshold or minimum motion
+                  area reconnects cameras.
+                </p>
+              </div>
+              <span
+                className={`detection-section-chip detection-sensitivity-chip${sensitivityPreset === "custom" ? " is-custom" : ""}`}
+              >
+                {sensitivityName}
+              </span>
+            </div>
+            <div className="detection-sensitivity-presets" role="group" aria-label="Sensitivity presets">
+              {SENSITIVITY_PRESETS.map((preset) => {
+                const active = sensitivityPreset === preset.key;
+                return (
+                  <Button
+                    key={preset.key}
+                    className={`detection-preset-btn${active ? " is-active" : ""}`}
+                    type="default"
+                    aria-pressed={active}
+                    data-preset={preset.key}
+                    onClick={() => applyPreset(preset.key)}
+                    disabled={locked}
+                  >
+                    <span className="detection-preset-copy">
+                      <span className="detection-preset-label">{preset.label}</span>
+                      <span className="detection-preset-hint">{preset.hint}</span>
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+            <div className="detection-sensitivity-grid">
+              {SENSITIVITY_CONTROLS.map((control) => {
+                const lim = SENSITIVITY_LIMITS[control.key];
+                const value = draft.sensitivity[control.key];
+                const helpId = `${control.id}-help`;
+                return (
+                  <article
+                    key={control.key}
+                    className={`detection-sensitivity-card detection-card${locked ? " is-disabled" : ""}`}
+                    aria-label={control.label}
+                  >
+                    <div className="detection-sensitivity-top">
+                      <label htmlFor={control.id} className="detection-sensitivity-label">
+                        {control.label}
+                      </label>
+                      <span className="detection-sensitivity-range" aria-hidden="true">
+                        {control.range}
+                      </span>
+                    </div>
+                    <p id={helpId} className="detection-sensitivity-help">
+                      {control.help}
+                    </p>
+                    <div className="detection-sensitivity-controls">
+                      <div className="detection-sensitivity-slider-wrap">
+                        <Slider
+                          className="detection-sensitivity-slider"
+                          min={lim.min}
+                          max={lim.max}
+                          step={lim.step}
+                          value={value}
+                          onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
+                          disabled={locked}
+                          tooltip={{ formatter: (v) => control.format(v ?? 0) }}
+                          ariaLabelForHandle={control.label}
+                          ariaDescribedByForHandle={helpId}
+                        />
+                        <div className="detection-sensitivity-scale" aria-hidden="true">
+                          <span>{control.minLabel}</span>
+                          <span>{control.maxLabel}</span>
+                        </div>
+                      </div>
+                      <InputNumber
+                        id={control.id}
+                        className="detection-sensitivity-input"
+                        min={lim.min}
+                        max={lim.max}
+                        step={lim.step}
+                        precision={lim.precision}
+                        value={value}
+                        suffix={lim.suffix}
+                        onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
+                        onBlur={() => syncSensitivity(control.key)}
+                        disabled={locked}
+                        aria-describedby={helpId}
+                      />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
           <section
             className={`detection-section detection-types-section${masterOff ? " is-disabled" : ""}`}
             aria-labelledby="detection-types-title"
