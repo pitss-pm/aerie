@@ -51,6 +51,22 @@ In the web UI, detection settings live on the **Detection** page
 - **Enable detection** - master switch. Off stops motion analysis, tracked
   objects and events; recordings and uploads continue. Child switches are
   disabled while it is off and keep their values.
+- **Sensitivity** - presets (High sensitivity, Balanced, Low sensitivity) plus
+  four exact thresholds. Lower values are more sensitive; higher values ignore
+  small flickers from sensor noise, rain or night lighting, so fewer false
+  motion events are kept. Zero or missing values mean the defaults.
+  - `motion_threshold` (Motion threshold, 1–255): pixel brightness change
+    needed to count as motion. Default 30; higher = less sensitive.
+  - `motion_contour_area` (Minimum motion area, 1–10000 at the analysis frame
+    height): smallest changed patch kept. Default 10; higher ignores small
+    noise.
+  - `detection_min_share` (Minimum detection size, 0–1 share of the picture,
+    shown as a percent in the UI, e.g. 0.3% = 0.003): smallest detected motion
+    box before tracking/events. Default 0.001 (0.1%); higher filters small
+    moving noise.
+  - `detection_min_area` (Minimum detection area, 0–1000000 analysed pixels):
+    smallest box kept. 0 uses the camera's `detection.min_area` and the size
+    share only.
 - **Detection types** - built-in "Motion detection" (labelled `motion`) plus
   one card for each label from `GET /api/labels`. Missing labels stay on;
   only an explicit false drops detections with that label before tracking.
@@ -64,17 +80,27 @@ In the web UI, detection settings live on the **Detection** page
   `/api/aerie/overview` (5 s serial poll, paused while hidden).
 
 The page keeps a draft until **Save changes** (`PUT /api/aerie/settings/extras`
-with `enabled`, `motion`, `detection`, `events`, `types` and `cameras`), with
-**Reset**, a dirty indicator and a `beforeunload` warning. A missing value
-means on, so older payloads that only send `motion`, `detection` and `events`
-keep working. Changing the master switch, motion analysis or a camera's
-switch reconnects cameras; type-only changes do not. Settings › Features keeps
-the "What these settings add up to" summary and links to the Detection page
-with a read-only status summary.
+with `enabled`, `motion`, `detection`, `events`, `types`, `cameras` and
+`sensitivity`), with **Reset**, a dirty indicator and a `beforeunload` warning.
+`sensitivity` is `{motion_threshold, motion_contour_area, detection_min_share,
+detection_min_area}`. A missing value means on and a missing `sensitivity`
+block (or zero fields) keeps the defaults, so older payloads that only send
+`motion`, `detection` and `events` keep working. Invalid sensitivity ranges
+are rejected with HTTP 400 and nothing is saved or applied. Changing the
+master switch, motion analysis, a camera's switch or the motion sensitivity
+(motion threshold or minimum motion area) reconnects cameras; type-only
+changes and detection box thresholds (minimum detection size or area) do not.
+`GET /api/aerie/settings` returns the effective sensitivity values in
+`extras.sensitivity`. Settings › Features keeps the "What these settings add
+up to" summary and links to the Detection page with a read-only status
+summary.
 
-Each camera can also set `detection.enabled` and `detection.events` in the
-configuration, and limits in its settings: how many events are kept and for
-how long. Lowering a memory limit uploads what is waiting first.
+Each camera can also set `motion.threshold`, `motion.contour_area`,
+`detection.enabled`, `detection.events` and `detection.min_area` in the
+configuration; non-zero sensitivity values from the Detection page override
+the motion threshold/contour area and detection minimum area. Per-camera
+limits in settings control how many events are kept and for how long.
+Lowering a memory limit uploads what is waiting first.
 
 ## Not implemented yet
 

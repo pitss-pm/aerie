@@ -375,6 +375,7 @@ README Android section for details.
 | `/aerie/` returns `503` and says the UI is not built | run `make web` (or `npm ci && npm run build` in `web/`) before building the binary; `web/dist/index.html` must exist at build time |
 | `401` from the API or the UI redirects to `/login` | `api.token` is set; sign in as `admin` with the token, or send `Authorization: Bearer <token>` |
 | No motion analysis or events | ffmpeg must be on `PATH` (or `node.ffmpeg_path`); check Settings → Features/Detection, and the Detection page master/type/camera switches |
+| Too many motion events / events without real motion | open the Detection page and raise Sensitivity thresholds (choose **Low sensitivity** or raise Motion threshold, Minimum motion area, Minimum detection size or Minimum detection area). Higher values ignore small flickers from sensor noise, rain or night lighting; motion threshold and area changes reconnect cameras |
 | Settings changes revert after restart | set `node.settings_file` to a writable path (in Docker, a mounted state directory owned by UID `65534`) |
 | Mesh does not see other nodes | same `mesh.secret`, UDP `7946` open, multicast allowed on the interface; otherwise set `mesh.multicast: "off"` and add `mesh.peers: ["host:7946"]` |
 | Container exits or cannot record to disk | never write inside the read-only root; mount `node.disks` and `node.settings_file` directories |

@@ -36,7 +36,7 @@ React app is always at `/aerie/`.
 | `src/pages/Review.tsx` | Review: rolling Last 24 Hours or a chosen day, filters, timeline, event cards, Motion mode, detail drawer, share/deep links, multi-select and bulk delete. Components live in `src/components/review/`, polling in `src/hooks/useReviewDay.ts`, pure helpers in `src/lib/review.ts`. |
 | `src/pages/System.tsx` | Node status, health, overview metrics/charts, cameras, mesh, storage and logs. |
 | `src/pages/mesh/Mesh.tsx` | Mesh overview: summary, wire map, node cards, links/cameras/queues/uploads tables. |
-| `src/pages/detection/*` | Detection control center: master switch, detection types, pipeline stages, per-camera detection and live activity. Data hooks in `useDetection.ts`, pure draft/activity model in `model.ts`, panels in `ActivityPanels.tsx`, styles in `detection.css`. |
+| `src/pages/detection/*` | Detection control center: master switch, sensitivity presets/thresholds, detection types, pipeline stages, per-camera detection and live activity. Data hooks in `useDetection.ts`, pure draft/activity/sensitivity model in `model.ts`, panels in `ActivityPanels.tsx`, styles in `detection.css`. |
 | `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings; Features links to the Detection page). |
 | `src/hooks/usePolling.ts` | Loads once and polls every N ms (0 = once); optional `serial` (wait for settlement, no overlap) and `pauseWhenHidden` (skip while hidden, refresh at once when visible); keeps the last value while reloading. |
 | `src/hooks/useSystemOverview.ts` | Overview types (`Overview`, `OverviewNode`, `NodeLoad`, ...) and a 5s overview poll used by System. |
@@ -145,7 +145,7 @@ The React app uses `HashRouter`, so the route lives in the URL fragment
 | `/events` | Events |
 | `/playback` | Playback |
 | `/review` | Review |
-| `/detection` | Detection (master switch, detection types, stages, per-camera detection and live activity) |
+| `/detection` | Detection (master switch, sensitivity, detection types, stages, per-camera detection and live activity) |
 | `/system` | System (`?view=overview\|cameras\|mesh\|storage\|logs`) |
 | `/mesh` | Mesh |
 | `/settings` | Settings (`?tab=cameras\|storage\|memory\|features`; deep-link handling lives in the Settings page) |
@@ -332,16 +332,23 @@ static routes stay available:
   feed with thumbnails show honest loading, empty and error/retry states.
   Edits are a draft until Save changes: the master "Enable detection" switch
   (off shows a callout and disables child controls while preserving their
-  values), built-in "Motion detection" plus one card per `/api/labels` label,
-  the three stages ("Analyse video for motion", "Follow what moves", "Keep
+  values), a **Sensitivity** section with High sensitivity / Balanced / Low
+  sensitivity presets (plus a "Custom" chip when edited) and four
+  slider + number controls for Motion threshold, Minimum motion area, Minimum
+  detection size (% of picture, stored as a 0–1 share) and Minimum detection
+  area, built-in "Motion detection" plus one card per `/api/labels` label, the
+  three stages ("Analyse video for motion", "Follow what moves", "Keep
   events") with contextual warnings, and per-camera switches from
   `settings.cameras` (with honest recent event counts and thumbnails). Reset
   restores saved values; `beforeunload` warns when dirty; `persistent ===
   false` shows the restart notice. Save sends
   `PUT /api/aerie/settings/extras` with
-  `{enabled, motion, detection, events, types, cameras}` (every displayed
-  type and camera key with a boolean) and reloads settings; a type-only change
-  does not reconnect cameras, while master, motion and per-camera changes do.
+  `{enabled, motion, detection, events, types, cameras, sensitivity}` (every
+  displayed type and camera key with a boolean, and
+  `sensitivity: {motion_threshold, motion_contour_area, detection_min_share,
+  detection_min_area}`) and reloads settings; type-only and detection box
+  threshold changes do not reconnect cameras, while master, motion,
+  per-camera and motion sensitivity (threshold/contour area) changes do.
   `document.title` is "Detection - Aerie" while mounted.
 - **Settings** has Cameras, Storage, Memory and Features tabs talking to the
   node's JSON API plus client UI preferences and read-only views of the
@@ -571,8 +578,8 @@ raw "Not Found"/"404 page not found". All other JSON writes still need
 | Review | `GET /api/preview/{camera}/start/{start}/end/{end}`, `GET /api/events/{id}/clip.mp4`, `snapshot.jpg`, `thumbnail.jpg` |
 | System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Mesh | `GET /api/aerie/overview` (2s) |
-| Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, types, cameras}`) |
-| Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras` (`enabled`/`motion`/`detection`/`events` plus optional `types`/`cameras` maps; `GET` extras returns both maps as objects), `/cameras` |
+| Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, types, cameras, sensitivity}`) |
+| Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras` (`enabled`/`motion`/`detection`/`events` plus optional `types`/`cameras` maps and `sensitivity` block; `GET` extras returns both maps as objects and effective `sensitivity` values), `/cameras` |
 | Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
 All JSON requests go through `api()` in `api.ts` except the Settings client

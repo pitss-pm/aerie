@@ -98,9 +98,11 @@ flowchart TB
 - **Settings and Detection.** Settings has Aerie tabs (Cameras, Storage,
   Memory, Features), client UI preferences (localStorage), and read-only or
   capability-gated views for the remaining read-only views. The
-  Detection page owns the master detection switch, per-type switches
-  (`motion` plus `/api/labels`), stage switches (motion/tracking/events) and
-  per-camera switches; it saves through `PUT /api/aerie/settings/extras`.
+  Detection page owns the master detection switch, sensitivity thresholds
+  (motion threshold, motion contour area, minimum detection box share and
+  area, with presets), per-type switches (`motion` plus `/api/labels`), stage
+  switches (motion/tracking/events) and per-camera switches; it saves through
+  `PUT /api/aerie/settings/extras`.
 - **Theming.** `theme.tsx` resolves `aerie-ui-theme` then the JSON
   theme key, follows `prefers-color-scheme` in `system` mode, sets
   `data-theme`/`color-scheme` before paint, and overrides Ant Design tokens so
@@ -187,7 +189,7 @@ flowchart TB
   responses set cache and frame policy (`no-store` index, immutable hashed
   assets, `X-Frame-Options: SAMEORIGIN`).
 - **Settings and Detection APIs.** `GET/PUT /api/aerie/settings/extras`
-  carries `{enabled, motion, detection, events, types, cameras}`:
+  carries `{enabled, motion, detection, events, types, cameras, sensitivity}`:
   - `enabled` — master detection switch; when off, motion analysis, tracking
     and event creation stop, recordings/uploads continue.
   - `motion` — run ffmpeg motion analysis per camera.
@@ -197,6 +199,14 @@ flowchart TB
     `/api/labels`); explicit `false` drops that label before tracking.
   - `cameras` — per-camera detection switches; explicit `false` skips motion
     analysis and detection for that camera.
+  - `sensitivity` — optional `{motion_threshold, motion_contour_area,
+    detection_min_share, detection_min_area}`. Zero or missing values keep
+    the defaults (30, 10, 0.001, camera `detection.min_area`). The motion
+    threshold/contour area override the camera motion config in the detector
+    (`SetExtras` validates ranges, returns 400 on invalid values and restarts
+    cameras when they change); `detection_min_share` is the smallest motion
+    box share kept as a detection and `detection_min_area` overrides the
+    detector minimum area without restarting cameras.
   Changes are persisted, and master/motion/camera changes restart cameras so
   the ffmpeg analysis pipeline is created or torn down consistently.
 
@@ -308,9 +318,10 @@ flowchart LR
 - **Playback/Review/Events:** shared timeline driven by recordings, motion
   bins and event spans; the URL hash query holds camera/day/range/filter;
   VOD playlists are seek-aware (load only nearby fragments).
-- **Detection:** master/type/camera switches saved in node settings; events
-  surfaced through REST/WS; per-type switches filter detections before
-  tracking.
+- **Detection:** master/type/camera/sensitivity settings saved in node
+  settings; events surfaced through REST/WS; per-type switches filter
+  detections before tracking and sensitivity thresholds filter motion boxes
+  before and inside detection.
 - **Mesh:** placement reconciles continuously; changes hand off
   make-before-break; the pool syncs with encryption.
 
