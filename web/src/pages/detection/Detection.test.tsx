@@ -227,10 +227,12 @@ describe("Detection page", () => {
     expect(within(mixRows[1]).getByText("4")).toBeInTheDocument();
     expect(screen.getByText("Across kept events")).toBeInTheDocument();
 
-    // Controls: labels, types, stages and cameras with clear accessible names.
+    // Controls: labels, sensitivity, types, stages and cameras with clear accessible names.
+    expect(screen.getByRole("heading", { level: 2, name: "Sensitivity" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Detection types" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Detection stages" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Detection by camera" })).toBeInTheDocument();
+    expect(screen.getByText("Balanced", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
     const switches = screen.getAllByRole("switch");
     expect(switches.map((s) => s.getAttribute("aria-label"))).toEqual([
       "Enable detection",
@@ -338,6 +340,7 @@ describe("Detection page", () => {
         events: true,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
+        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
       },
     });
     expect(await screen.findByText("Saved. Cameras reconnect; detection is off.")).toBeInTheDocument();
@@ -400,6 +403,7 @@ describe("Detection page", () => {
         events: false,
         types: { motion: true, person: true, car: false },
         cameras: { front_yard: true, drive: false },
+        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
       },
     });
     expect(await screen.findByText("Saved. Cameras reconnect without motion analysis.")).toBeInTheDocument();
@@ -439,6 +443,7 @@ describe("Detection page", () => {
       events: true,
       types: { motion: false },
       cameras: { front_yard: true, drive: true },
+      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
     });
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
   });
@@ -588,6 +593,153 @@ describe("Detection page", () => {
     fireEvent.error(img);
     await waitFor(() => expect(firstRow.querySelector("img")).toBeNull());
     expect(firstRow.querySelector(".detection-thumb-fallback")).toBeInTheDocument();
+  });
+
+  it("applies sensitivity presets, saves the percent as a share and resets", async () => {
+    const user = userEvent.setup();
+    const state = makeState();
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("switch", { name: "Enable detection" });
+
+    const presets = screen.getByRole("group", { name: "Sensitivity presets" });
+    const high = within(presets).getByRole("button", { name: /High sensitivity/ });
+    const balanced = within(presets).getByRole("button", { name: /Balanced/ });
+    const low = within(presets).getByRole("button", { name: /Low sensitivity/ });
+    expect(balanced).toHaveAttribute("aria-pressed", "true");
+    expect(high).toHaveAttribute("aria-pressed", "false");
+    expect(low).toHaveAttribute("aria-pressed", "false");
+
+    const threshold = screen.getByLabelText("Motion threshold", { selector: "input" });
+    const area = screen.getByLabelText("Minimum motion area", { selector: "input" });
+    const size = screen.getByLabelText("Minimum detection size", { selector: "input" });
+    const minArea = screen.getByLabelText("Minimum detection area", { selector: "input" });
+    expect(threshold).toHaveValue("30");
+    expect(area).toHaveValue("10");
+    expect(minArea).toHaveValue("0");
+    expect(size).toHaveValue("0.10");
+    expect(screen.getAllByRole("slider")).toHaveLength(4);
+    expect(screen.getByRole("slider", { name: "Motion threshold" })).toHaveAttribute("aria-valuenow", "30");
+
+    // Applying Low sensitivity updates all four controls and marks the draft dirty.
+    await user.click(low);
+    expect(low).toHaveAttribute("aria-pressed", "true");
+    expect(balanced).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText("Low sensitivity", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(threshold).toHaveValue("50");
+    expect(area).toHaveValue("40");
+    expect(size).toHaveValue("0.50");
+    expect(minArea).toHaveValue("0");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({
+      sensitivity: { motion_threshold: 50, motion_contour_area: 40, detection_min_share: 0.005, detection_min_area: 0 },
+    });
+    expect(await screen.findByText("Saved. Motion sensitivity changes reconnect cameras.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+    expect(low).toHaveAttribute("aria-pressed", "true");
+
+    // Changing one field switches the chip to Custom; Reset restores the saved preset.
+    fireEvent.change(threshold, { target: { value: "65" } });
+    await waitFor(() => expect(threshold).toHaveValue("65"));
+    expect(screen.getByText("Custom", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(threshold).toHaveValue("50");
+    expect(screen.getByText("Low sensitivity", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(screen.getByText("Changes reset to the saved values.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  });
+
+  it("disables sensitivity controls when the master switch is off and preserves values", async () => {
+    const user = userEvent.setup();
+    const state = makeState();
+    mockApi(state);
+    renderDetection();
+    const master = await screen.findByRole("switch", { name: "Enable detection" });
+    await user.click(screen.getByRole("button", { name: /High sensitivity/ }));
+    const threshold = screen.getByLabelText("Motion threshold", { selector: "input" });
+    expect(threshold).toHaveValue("20");
+    expect(screen.getByRole("slider", { name: "Motion threshold" })).toHaveAttribute("aria-valuenow", "20");
+
+    await user.click(master);
+    for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area"]) {
+      expect(screen.getByLabelText(label, { selector: "input" })).toBeDisabled();
+    }
+    expect(threshold).toHaveValue("20");
+
+    await user.click(master);
+    for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
+      expect(screen.getByRole("button", { name })).toBeEnabled();
+    }
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area"]) {
+      expect(screen.getByLabelText(label, { selector: "input" })).toBeEnabled();
+    }
+    expect(threshold).toHaveValue("20");
+    expect(screen.getByText("High sensitivity", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+  });
+
+  it("loads saved sensitivity from the API and clamps edits before saving", async () => {
+    const user = userEvent.setup();
+    const state = makeState({
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          types: {},
+          cameras: {},
+          sensitivity: {
+            motion_threshold: 60,
+            motion_contour_area: 30,
+            detection_min_share: 0.003,
+            detection_min_area: 150,
+          },
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("switch", { name: "Enable detection" });
+
+    const threshold = screen.getByLabelText("Motion threshold", { selector: "input" });
+    const area = screen.getByLabelText("Minimum motion area", { selector: "input" });
+    const size = screen.getByLabelText("Minimum detection size", { selector: "input" });
+    const minArea = screen.getByLabelText("Minimum detection area", { selector: "input" });
+    expect(threshold).toHaveValue("60");
+    expect(area).toHaveValue("30");
+    expect(size).toHaveValue("0.30");
+    expect(minArea).toHaveValue("150");
+    expect(screen.getByText("Custom", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    fireEvent.change(threshold, { target: { value: "999" } });
+    fireEvent.blur(threshold);
+    await waitFor(() => expect(threshold).toHaveValue("255"));
+    fireEvent.change(size, { target: { value: "0.333" } });
+    fireEvent.blur(size);
+    await waitFor(() => expect(size).toHaveValue("0.33"));
+    fireEvent.change(minArea, { target: { value: "-40" } });
+    fireEvent.blur(minArea);
+    await waitFor(() => expect(minArea).toHaveValue("0"));
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({
+      sensitivity: { motion_threshold: 255, motion_contour_area: 30, detection_min_share: 0.0033, detection_min_area: 0 },
+    });
+    expect(await screen.findByText("Saved. Motion sensitivity changes reconnect cameras.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
   });
 
   it("warns before leaving with unsaved changes", async () => {

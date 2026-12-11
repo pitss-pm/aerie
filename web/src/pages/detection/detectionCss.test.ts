@@ -94,6 +94,8 @@ describe("detection page palette and contrast", () => {
       }
       expect(contrast(t.accentStrong, t.card), `${theme} accent on card`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(t.accentStrong, t.accentSoft), `${theme} accent on soft`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t.dim, t.accentSoft), `${theme} dim on soft`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t.ink, t.accentSoft), `${theme} ink on soft`).toBeGreaterThanOrEqual(4.5);
     }
   });
 
@@ -172,13 +174,34 @@ describe("detection page motion, focus and responsiveness", () => {
     expect(css).toMatch(/\.detection-fieldset:disabled \.detection-type-icon\s*\{[^}]*color:\s*var\(--d-dim\)/s);
   });
 
+  it("styles the sensitivity presets, cards, sliders and inputs from the palette", () => {
+    expect(css).toMatch(/\.detection-section-chip\s*\{[^}]*color:\s*var\(--d-dim\)/s);
+    expect(css).toMatch(/\.detection-sensitivity-chip\.is-custom\s*\{[^}]*color:\s*var\(--d-live-fg\)[^}]*background:\s*var\(--d-live-bg\)/s);
+    expect(css).toMatch(/\.detection-sensitivity-presets\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-preset-btn\s*\{[^}]*color:\s*var\(--d-ink\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-preset-btn\.is-active\s*\{[^}]*color:\s*var\(--d-accent-strong\)[^}]*background:\s*var\(--d-accent-soft\)/s);
+    expect(css).toMatch(/\.detection-fieldset:disabled \.detection-preset-btn,\s*\.detection-page \.detection-preset-btn:disabled\s*\{[^}]*border-style:\s*dashed/s);
+    expect(css).toMatch(/\.detection-sensitivity-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.detection-sensitivity-label\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+    expect(css).toMatch(/\.detection-sensitivity-help\s*\{[^}]*color:\s*var\(--d-dim\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-sensitivity-input\s*\{[^}]*color:\s*var\(--d-ink\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-sensitivity-slider \.ant-slider-track\s*\{[^}]*background:\s*linear-gradient\(90deg,\s*var\(--d-accent-strong\),\s*var\(--d-accent\)\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-sensitivity-slider \.ant-slider-handle::after\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--d-accent-strong\)/s);
+    expect(css).toMatch(/\.detection-page \.detection-preset-btn:focus-visible,\s*\.detection-page \.detection-sensitivity-input:focus-visible,\s*\.detection-page \.detection-sensitivity-slider \.ant-slider-handle:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--d-focus\)/s);
+    expect(css).toMatch(/\.detection-fieldset:disabled \.detection-section\s*\{[^}]*background:\s*var\(--d-panel\)/s);
+  });
+
   it("stacks the dashboard, pipeline and cards at tablet and phone widths without overflow", () => {
     expect(css).toMatch(/\.detection-page\s*\{[^}]*min-width:\s*0/s);
     expect(css).toMatch(/@media \(max-width: 1100px\)[\s\S]*\.detection-dashboard\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
     expect(css).toMatch(/@media \(max-width: 860px\)[\s\S]*\.detection-pipeline\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/@media \(max-width: 860px\)[\s\S]*\.detection-sensitivity-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
     expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.detection-type-grid,\s*\.detection-camera-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.detection-sensitivity-presets\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
     expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.detection-hero\s*\{[^}]*padding:\s*16px/);
     expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.detection-pipe-detail\s*\{[^}]*flex-basis:\s*100%/);
+    expect(css).toMatch(/@media \(max-width: 420px\)[\s\S]*\.detection-sensitivity-controls\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/@media \(max-width: 420px\)[\s\S]*\.detection-page \.detection-sensitivity-input\s*\{[^}]*width:\s*100%/);
     // Long words and camera names may wrap instead of pushing cards wide.
     expect(css).toMatch(/\.detection-type-title\s*\{[^}]*overflow-wrap:\s*anywhere/s);
     expect(css).toMatch(/\.detection-camera-name\s*\{[^}]*overflow-wrap:\s*anywhere/s);

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +124,83 @@ func TestExtrasSwitchesAndPersistence(t *testing.T) {
 	if got.Extras == nil || !got.Extras.EnabledOn() || !got.Extras.MotionOn() || got.Extras.DetectionOn() ||
 		!got.Extras.EventsOn() || !got.Extras.TypeOn("person") || !got.Extras.CameraOn("yard") {
 		t.Fatalf("old extras did not keep defaults: %+v", got.Extras)
+	}
+	if got.Extras.Sensitivity != (SensitivitySetting{}) {
+		t.Fatalf("old extras gained sensitivity settings: %+v", got.Extras.Sensitivity)
+	}
+}
+
+func TestSensitivitySetting(t *testing.T) {
+	var zero SensitivitySetting
+	if err := zero.Validate(); err != nil {
+		t.Fatalf("zero sensitivity must be valid: %v", err)
+	}
+	if eff := zero.Effective(); eff.MotionThreshold != 30 || eff.MotionArea != 10 || eff.DetectionMinShare != 0.001 || eff.DetectionMinArea != 0 {
+		t.Fatalf("defaults: %+v", eff)
+	}
+
+	set := SensitivitySetting{MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 120}
+	if err := set.Validate(); err != nil {
+		t.Fatalf("valid sensitivity rejected: %v", err)
+	}
+	if eff := set.Effective(); eff != set {
+		t.Fatalf("effective changed stored values: %+v", eff)
+	}
+
+	bad := []struct {
+		name string
+		s    SensitivitySetting
+	}{
+		{"threshold negative", SensitivitySetting{MotionThreshold: -1}},
+		{"threshold too high", SensitivitySetting{MotionThreshold: 256}},
+		{"motion area negative", SensitivitySetting{MotionArea: -1}},
+		{"motion area too high", SensitivitySetting{MotionArea: 10001}},
+		{"share negative", SensitivitySetting{DetectionMinShare: -0.1}},
+		{"share above one", SensitivitySetting{DetectionMinShare: 1.1}},
+		{"min area negative", SensitivitySetting{DetectionMinArea: -1}},
+		{"min area too high", SensitivitySetting{DetectionMinArea: 1000001}},
+	}
+	for _, tc := range bad {
+		if err := tc.s.Validate(); err == nil {
+			t.Errorf("%s: accepted %+v", tc.name, tc.s)
+		}
+	}
+	// Boundary values are accepted.
+	for _, ok := range []SensitivitySetting{
+		{MotionThreshold: 1, MotionArea: 1, DetectionMinShare: 1e-9, DetectionMinArea: 0},
+		{MotionThreshold: 255, MotionArea: 10000, DetectionMinShare: 1, DetectionMinArea: 1000000},
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Errorf("boundary rejected %+v: %v", ok, err)
+		}
+	}
+
+	motion := MotionConfig{Threshold: 12, ContourArea: 7, FPS: 5}
+	got := set.ApplyMotion(motion)
+	if got.Threshold != 50 || got.ContourArea != 40 || got.FPS != 5 {
+		t.Fatalf("apply overrides: %+v", got)
+	}
+	if motion.Threshold != 12 || motion.ContourArea != 7 {
+		t.Fatalf("apply mutated its input: %+v", motion)
+	}
+	if got := zero.ApplyMotion(motion); !reflect.DeepEqual(got, motion) {
+		t.Fatalf("zero sensitivity changed motion config: %+v", got)
+	}
+	if got := (SensitivitySetting{MotionThreshold: 55}).ApplyMotion(motion); got.Threshold != 55 || got.ContourArea != 7 {
+		t.Fatalf("partial override: %+v", got)
+	}
+
+	// Sensitivity round-trips through the settings file under extras.
+	file := filepath.Join(t.TempDir(), "settings.yml")
+	e := ExtraSetting{Sensitivity: set}
+	if err := (Settings{Extras: &e}).Write(file); err != nil {
+		t.Fatal(err)
+	}
+	read, err := ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Extras == nil || read.Extras.Sensitivity != set {
+		t.Fatalf("sensitivity did not round-trip: %+v", read.Extras)
 	}
 }

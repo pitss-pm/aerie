@@ -46,6 +46,71 @@ type ExtraSetting struct {
 	Types map[string]bool `yaml:"types,omitempty"`
 	// Cameras switches detection off for single cameras; missing cameras are on.
 	Cameras map[string]bool `yaml:"cameras,omitempty"`
+	// Sensitivity tunes how readily motion and detection produce events.
+	Sensitivity SensitivitySetting `yaml:"sensitivity,omitempty"`
+}
+
+// SensitivitySetting holds the detection page's sensitivity thresholds. A
+// zero value means the camera or config default, so older settings files and
+// payloads keep their previous behaviour.
+type SensitivitySetting struct {
+	// MotionThreshold is how much a pixel must change, 1 to 255. Higher
+	// values are less sensitive; 0 uses the camera default (30).
+	MotionThreshold int `yaml:"motion_threshold,omitempty"`
+	// MotionArea is the smallest changed patch kept, 1 to 10000, in pixels
+	// at the analysis frame height. Higher values ignore small noise; 0 uses
+	// the camera default (10).
+	MotionArea int `yaml:"motion_contour_area,omitempty"`
+	// DetectionMinShare is the smallest motion box kept as a share of the
+	// picture, 0 to 1. Higher values drop small flickers; 0 uses the default
+	// (0.001, a tenth of a percent).
+	DetectionMinShare float64 `yaml:"detection_min_share,omitempty"`
+	// DetectionMinArea is the smallest detection box in analysed pixels, 0
+	// to 1000000. When 0 the camera's own detection.min_area applies.
+	DetectionMinArea int `yaml:"detection_min_area,omitempty"`
+}
+
+// Effective returns the stored sensitivity with unset values filled from the
+// defaults, so 0 and its default mean the same thing.
+func (s SensitivitySetting) Effective() SensitivitySetting {
+	if s.MotionThreshold == 0 {
+		s.MotionThreshold = 30
+	}
+	if s.MotionArea == 0 {
+		s.MotionArea = 10
+	}
+	if s.DetectionMinShare == 0 {
+		s.DetectionMinShare = 0.001
+	}
+	return s
+}
+
+// Validate checks the ranges accepted by the Detection page. Zero is always
+// valid and selects the default.
+func (s SensitivitySetting) Validate() error {
+	switch {
+	case s.MotionThreshold < 0 || s.MotionThreshold > 255:
+		return errors.New("Motion threshold must be 1 to 255.")
+	case s.MotionArea < 0 || s.MotionArea > 10000:
+		return errors.New("Minimum motion area must be 1 to 10000.")
+	case !(s.DetectionMinShare >= 0 && s.DetectionMinShare <= 1):
+		return errors.New("Minimum detection size must be 0 to 1.")
+	case s.DetectionMinArea < 0 || s.DetectionMinArea > 1000000:
+		return errors.New("Minimum detection area must be 0 to 1000000.")
+	}
+	return nil
+}
+
+// ApplyMotion returns a copy of M with the threshold and contour area
+// overridden where the sensitivity sets them.
+func (s SensitivitySetting) ApplyMotion(m MotionConfig) MotionConfig {
+	if s.MotionThreshold != 0 {
+		m.Threshold = s.MotionThreshold
+	}
+	if s.MotionArea != 0 {
+		m.ContourArea = s.MotionArea
+	}
+	return m
 }
 
 // EnabledOn tells whether detection as a whole is switched on.

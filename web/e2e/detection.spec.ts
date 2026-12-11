@@ -331,6 +331,7 @@ test("master switch off shows the callout, disables children, resets and saves t
         events: true,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
+        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
       },
     },
   ]);
@@ -376,9 +377,99 @@ test("type, stage and camera changes show warnings and save with every displayed
         events: false,
         types: { motion: true, person: true, car: false },
         cameras: { front_yard: true, drive: false },
+        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
       },
     },
   ]);
+});
+
+test("sensitivity presets and custom thresholds save the percent as a share", async ({ page }) => {
+  const state = makeState();
+  await mockApi(page, state);
+  await openDetection(page);
+
+  await expect(page.getByRole("heading", { level: 2, name: "Sensitivity" })).toBeVisible();
+  const chip = page.locator(".detection-sensitivity-chip");
+  await expect(chip).toHaveText("Balanced");
+  const high = page.getByRole("button", { name: /High sensitivity/ });
+  const balanced = page.getByRole("button", { name: /Balanced/ });
+  const low = page.getByRole("button", { name: /Low sensitivity/ });
+  await expect(balanced).toHaveAttribute("aria-pressed", "true");
+
+  const threshold = page.locator("#sensitivity-motion-threshold");
+  const area = page.locator("#sensitivity-motion-area");
+  const size = page.locator("#sensitivity-min-size");
+  const minArea = page.locator("#sensitivity-min-area");
+  await expect(threshold).toHaveValue("30");
+  await expect(area).toHaveValue("10");
+  await expect(size).toHaveValue("0.10");
+  await expect(minArea).toHaveValue("0");
+
+  // Low sensitivity raises motion thresholds and the minimum detection size.
+  await low.click();
+  await expect(low).toHaveAttribute("aria-pressed", "true");
+  await expect(high).toHaveAttribute("aria-pressed", "false");
+  await expect(chip).toHaveText("Low sensitivity");
+  await expect(threshold).toHaveValue("50");
+  await expect(area).toHaveValue("40");
+  await expect(size).toHaveValue("0.50");
+  await expect(minArea).toHaveValue("0");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved. Motion sensitivity changes reconnect cameras.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect(chip).toHaveText("Low sensitivity");
+  expect(state.requests.filter((r) => r.method === "PUT")).toEqual([
+    {
+      method: "PUT",
+      path: "/api/aerie/settings/extras",
+      body: {
+        enabled: true,
+        motion: true,
+        detection: true,
+        events: true,
+        types: { motion: true, person: true, car: true },
+        cameras: { front_yard: true, drive: true },
+        sensitivity: { motion_threshold: 50, motion_contour_area: 40, detection_min_share: 0.005, detection_min_area: 0 },
+      },
+    },
+  ]);
+
+  // Editing one field marks the preset as Custom; Reset restores the saved preset.
+  await threshold.fill("65");
+  await threshold.blur();
+  await expect(chip).toHaveText("Custom");
+  await expect(page.getByRole("button", { name: "Reset" })).toBeEnabled();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(chip).toHaveText("Low sensitivity");
+  await expect(threshold).toHaveValue("50");
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+  // A custom change saves as the same share and keeps the other values.
+  await threshold.fill("65");
+  await threshold.blur();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved. Motion sensitivity changes reconnect cameras.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  const puts = state.requests.filter((r) => r.method === "PUT");
+  expect(puts).toHaveLength(2);
+  expect(puts[1].body.sensitivity).toEqual({
+    motion_threshold: 65,
+    motion_contour_area: 40,
+    detection_min_share: 0.005,
+    detection_min_area: 0,
+  });
+
+  // Master off disables the sensitivity controls while keeping their values.
+  await page.getByRole("switch", { name: "Enable detection" }).click();
+  for (const button of [high, balanced, low]) await expect(button).toBeDisabled();
+  for (const field of [threshold, area, size, minArea]) await expect(field).toBeDisabled();
+  await expect(threshold).toHaveValue("65");
+  await page.getByRole("switch", { name: "Enable detection" }).click();
+  for (const button of [high, balanced, low]) await expect(button).toBeEnabled();
+  for (const field of [threshold, area, size, minArea]) await expect(field).toBeEnabled();
+  await expect(threshold).toHaveValue("65");
 });
 
 test("activity errors are honest with retry, and an empty suite shows empty states", async ({ page }) => {

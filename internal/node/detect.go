@@ -55,9 +55,13 @@ func (n *Node) motionAnalysis(name string, cam config.CameraConfig) bool {
 
 // SetExtras switches optional work on or off and keeps it. Motion runs in the
 // camera's process, so cameras reconnect when motion, the master detection
-// switch or a camera's own switch changes; type filters alone do not restart
-// anything.
+// switch, a camera's own switch or the motion sensitivity changes; type
+// filters and the detection box thresholds alone do not restart anything.
+// Invalid sensitivity values are rejected before anything is stored or saved.
 func (n *Node) SetExtras(e config.ExtraSetting) error {
+	if err := e.Sensitivity.Validate(); err != nil {
+		return bad("%s", err)
+	}
 	n.extrasMu.Lock()
 	was := n.extras
 	n.extras = e
@@ -85,13 +89,17 @@ func (n *Node) SetExtras(e config.ExtraSetting) error {
 				changed[name] = true
 			}
 		}
-		if len(changed) > 0 {
+		wasSens, nowSens := was.Sensitivity.Effective(), e.Sensitivity.Effective()
+		switch {
+		case len(changed) > 0:
 			names := make([]string, 0, len(changed))
 			for name := range changed {
 				names = append(names, name)
 			}
 			sort.Strings(names)
 			n.restartCameras("detection for " + strings.Join(names, ", ") + " was switched " + onOff[e.CameraOn(names[0])])
+		case wasSens.MotionThreshold != nowSens.MotionThreshold || wasSens.MotionArea != nowSens.MotionArea:
+			n.restartCameras("motion sensitivity changed")
 		}
 	}
 	return nil
@@ -126,8 +134,10 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	}
 	n.events.SetLimits(cam.Detection.Keep, cam.Detection.Retain.D())
 
-	// Motion boxes are objects as they are: the threshold is for a model's scores.
-	m := &detect.MotionModel{W: w, H: h, Threshold: 0.001}
+	// Motion boxes are objects as they are: the threshold is the smallest
+	// share of the picture a motion box may cover to become a detection.
+	sens := extras.Sensitivity.Effective()
+	m := &detect.MotionModel{W: w, H: h, Threshold: sens.DetectionMinShare}
 	for _, b := range boxes {
 		m.Boxes = append(m.Boxes, detect.Box{X1: b.X1, Y1: b.Y1, X2: b.X2, Y2: b.Y2})
 	}
@@ -135,7 +145,11 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	for _, l := range cam.Detection.Labels {
 		keep[l] = true
 	}
-	r := &detect.Runner{Model: m, IoU: 0.45, MinArea: cam.Detection.MinArea, Keep: keep}
+	minArea := cam.Detection.MinArea
+	if sens.DetectionMinArea > 0 {
+		minArea = sens.DetectionMinArea
+	}
+	r := &detect.Runner{Model: m, IoU: 0.45, MinArea: minArea, Keep: keep}
 	dets, err := r.Detect(context.Background(), detect.Frame{W: w, H: h, Y: frame[:w*h]})
 	if err != nil {
 		return
