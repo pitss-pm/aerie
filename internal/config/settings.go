@@ -42,10 +42,14 @@ type ExtraSetting struct {
 	Detection *bool `yaml:"detection,omitempty"`
 	// Events keeps what detection found as events.
 	Events *bool `yaml:"events,omitempty"`
+	// People switches the people counter on; it is off unless set to true.
+	People *bool `yaml:"people,omitempty"`
 	// Types switches single detection labels off; missing labels are on.
 	Types map[string]bool `yaml:"types,omitempty"`
 	// Cameras switches detection off for single cameras; missing cameras are on.
 	Cameras map[string]bool `yaml:"cameras,omitempty"`
+	// Groups combines the people counts of several cameras under one name.
+	Groups map[string][]string `yaml:"groups,omitempty"`
 	// Sensitivity tunes how readily motion and detection produce events.
 	Sensitivity SensitivitySetting `yaml:"sensitivity,omitempty"`
 }
@@ -68,6 +72,15 @@ type SensitivitySetting struct {
 	// DetectionMinArea is the smallest detection box in analysed pixels, 0
 	// to 1000000. When 0 the camera's own detection.min_area applies.
 	DetectionMinArea int `yaml:"detection_min_area,omitempty"`
+	// FaceMinSize is the smallest face looked for, in pixels, 8 to 1000. 0
+	// uses the default (24).
+	FaceMinSize int `yaml:"face_min_size,omitempty"`
+	// PeopleMinSimilarity is how alike two faces must be to count as the
+	// same person, 0 to 1. Higher is stricter; 0 uses the default (0.70).
+	PeopleMinSimilarity float64 `yaml:"people_min_similarity,omitempty"`
+	// PeopleWindowSeconds is how long a face counts toward the people
+	// counter, in seconds, 1 to 3600. 0 uses the default (30).
+	PeopleWindowSeconds int `yaml:"people_window_seconds,omitempty"`
 }
 
 // Effective returns the stored sensitivity with unset values filled from the
@@ -81,6 +94,15 @@ func (s SensitivitySetting) Effective() SensitivitySetting {
 	}
 	if s.DetectionMinShare == 0 {
 		s.DetectionMinShare = 0.001
+	}
+	if s.FaceMinSize == 0 {
+		s.FaceMinSize = 24
+	}
+	if s.PeopleMinSimilarity == 0 {
+		s.PeopleMinSimilarity = 0.70
+	}
+	if s.PeopleWindowSeconds == 0 {
+		s.PeopleWindowSeconds = 30
 	}
 	return s
 }
@@ -97,6 +119,12 @@ func (s SensitivitySetting) Validate() error {
 		return errors.New("Minimum detection size must be 0 to 1.")
 	case s.DetectionMinArea < 0 || s.DetectionMinArea > 1000000:
 		return errors.New("Minimum detection area must be 0 to 1000000.")
+	case s.FaceMinSize != 0 && (s.FaceMinSize < 8 || s.FaceMinSize > 1000):
+		return errors.New("Face size must be 0 or 8 to 1000 pixels.")
+	case !(s.PeopleMinSimilarity >= 0 && s.PeopleMinSimilarity <= 1):
+		return errors.New("People match similarity must be 0 to 1.")
+	case s.PeopleWindowSeconds != 0 && (s.PeopleWindowSeconds < 1 || s.PeopleWindowSeconds > 3600):
+		return errors.New("People time window must be 0 or 1 to 3600 seconds.")
 	}
 	return nil
 }
@@ -124,6 +152,10 @@ func (e ExtraSetting) DetectionOn() bool { return e.Detection == nil || *e.Detec
 
 // EventsOn tells whether detections are kept as events.
 func (e ExtraSetting) EventsOn() bool { return e.Events == nil || *e.Events }
+
+// PeopleOn tells whether the people counter is switched on. It is off unless
+// people is explicitly set to true, so new and older installs default off.
+func (e ExtraSetting) PeopleOn() bool { return e.People != nil && *e.People }
 
 // TypeOn tells whether detections with this label are kept. A label that is
 // not listed stays on; only an explicit false switches it off.

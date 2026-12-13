@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"aerie/internal/config"
 	"aerie/internal/detect"
@@ -53,15 +54,61 @@ func (n *Node) motionAnalysis(name string, cam config.CameraConfig) bool {
 	return cam.Motion.On() && n.MotionOn() && n.DetectionEnabledOn() && n.CameraDetectionOn(name)
 }
 
+// normalizeGroups checks the camera groups of the extras settings: group
+// names are trimmed and must be 1 to 64 characters, camera names must be
+// non-empty and exist in the pool, and repeated cameras are listed once. The
+// result is never nil, so callers can store and serve it as an empty object.
+func normalizeGroups(groups map[string][]string, pool map[string]config.CameraConfig) (map[string][]string, error) {
+	out := map[string][]string{}
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if n := utf8.RuneCountInString(name); n == 0 || n > 64 {
+			return nil, bad("A camera group name must be 1 to 64 characters.")
+		}
+		if _, dup := out[name]; dup {
+			return nil, bad("The camera group %q is listed more than once.", name)
+		}
+		seen := map[string]bool{}
+		clean := make([]string, 0, len(groups[raw]))
+		for _, cam := range groups[raw] {
+			if strings.TrimSpace(cam) == "" {
+				return nil, bad("Camera group %q has an empty camera name.", name)
+			}
+			if _, ok := pool[cam]; !ok {
+				return nil, bad("Camera group %q names camera %q, which is not in the pool.", name, cam)
+			}
+			if seen[cam] {
+				continue
+			}
+			seen[cam] = true
+			clean = append(clean, cam)
+		}
+		out[name] = clean
+	}
+	return out, nil
+}
+
 // SetExtras switches optional work on or off and keeps it. Motion runs in the
 // camera's process, so cameras reconnect when motion, the master detection
 // switch, a camera's own switch or the motion sensitivity changes; type
-// filters and the detection box thresholds alone do not restart anything.
-// Invalid sensitivity values are rejected before anything is stored or saved.
+// filters, the detection box thresholds, the people counter, camera groups
+// and face sensitivity alone do not restart anything.
+// Invalid sensitivity values or camera groups are rejected before anything
+// is stored or saved.
 func (n *Node) SetExtras(e config.ExtraSetting) error {
 	if err := e.Sensitivity.Validate(); err != nil {
 		return bad("%s", err)
 	}
+	groups, err := normalizeGroups(e.Groups, n.Pool().Cameras)
+	if err != nil {
+		return err
+	}
+	e.Groups = groups
 	n.extrasMu.Lock()
 	was := n.extras
 	n.extras = e
@@ -168,11 +215,17 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 		case track.Started:
 			e := n.events.Start(camera, change.Track)
 			n.events.SetPicture(e.ID, picture(frame, w, h, change.Track.Box, 1), nil)
+			n.faceMark(e.ID, at)
+			n.enqueueFace(camera, e.ID, at, frame, w, h)
 		case track.Updated:
-			n.events.Update(change.Track)
+			e, ok := n.events.Update(change.Track)
+			if ok && n.faceDue(e.ID, at) {
+				n.enqueueFace(camera, e.ID, at, frame, w, h)
+			}
 		case track.Ended:
 			e, ok := n.events.End(change.Track)
 			if !ok {
+				n.faceForget(change.Track.ID)
 				continue
 			}
 			box := change.Track.Box
@@ -183,6 +236,8 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 				has = has || rec.End.After(start)
 			}
 			n.events.SetClip(e.ID, has, start, end)
+			n.faceForget(e.ID)
+			n.enqueueFace(camera, e.ID, at, frame, w, h)
 		}
 	}
 }

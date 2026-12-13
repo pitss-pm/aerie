@@ -268,6 +268,71 @@ func TestListPageAndServerFilters(t *testing.T) {
 	}
 }
 
+// Faces are merged per person keeping the best score and strongest first;
+// old copies stay unchanged, renaming updates them and deleting removes them.
+func TestFacesOnEvents(t *testing.T) {
+	s := New(10, 24*time.Hour)
+	s.now = func() time.Time { return testBase.Add(time.Minute) }
+	s.Start("yard", trk("e1", "motion", 0, detect.Box{X1: 1, Y1: 1, X2: 9, Y2: 9}, 0.5))
+	s.Start("door", trk("e2", "motion", 1, detect.Box{X1: 1, Y1: 1, X2: 9, Y2: 9}, 0.5))
+
+	before, _ := s.Get("e1")
+	if len(before.Faces) != 0 {
+		t.Fatalf("new event has faces: %+v", before.Faces)
+	}
+	if !s.MergeFaces("e1", []Face{{PersonID: "p_a", Score: 0.75}, {PersonID: "p_b", Score: 0.9}}) {
+		t.Fatal("merge failed")
+	}
+	// Lower score does not replace the best; name/known still refresh.
+	s.MergeFaces("e1", []Face{{PersonID: "p_a", Name: "Alice", Known: true, Score: 0.6}})
+	s.MergeFaces("e2", []Face{{PersonID: "p_b", Score: 0.8}})
+	e, _ := s.Get("e1")
+	if len(e.Faces) != 2 || e.Faces[0].PersonID != "p_b" || e.Faces[0].Score != 0.9 ||
+		e.Faces[1].PersonID != "p_a" || e.Faces[1].Score != 0.75 || e.Faces[1].Name != "Alice" || !e.Faces[1].Known {
+		t.Fatalf("merged faces: %+v", e.Faces)
+	}
+	if len(before.Faces) != 0 {
+		t.Fatalf("earlier copy changed: %+v", before.Faces)
+	}
+	if s.MergeFaces("missing", []Face{{PersonID: "p_a"}}) {
+		t.Fatal("merge on missing event succeeded")
+	}
+
+	// Face filters combine with the other filters.
+	ids := func(f Filter) string {
+		var out string
+		for _, e := range s.List(f) {
+			out += e.ID
+		}
+		return out
+	}
+	if got := ids(Filter{Face: "p_a"}); got != "e1" {
+		t.Fatalf("face filter p_a: %q", got)
+	}
+	if got := ids(Filter{Face: "p_b"}); got != "e2e1" {
+		t.Fatalf("face filter p_b: %q", got)
+	}
+	if got := ids(Filter{Face: "p_b", Cameras: []string{"door"}}); got != "e2" {
+		t.Fatalf("face + camera filter: %q", got)
+	}
+	if got := ids(Filter{Face: "p_none"}); got != "" {
+		t.Fatalf("unknown face filter: %q", got)
+	}
+
+	s.RenamePerson("p_b", "Bob", true)
+	e2, _ := s.Get("e2")
+	if len(e2.Faces) != 1 || e2.Faces[0].Name != "Bob" || !e2.Faces[0].Known {
+		t.Fatalf("rename on events: %+v", e2.Faces)
+	}
+	s.RemovePerson("p_b")
+	if e, _ := s.Get("e1"); len(e.Faces) != 1 || e.Faces[0].PersonID != "p_a" {
+		t.Fatalf("remove from e1: %+v", e.Faces)
+	}
+	if e, _ := s.Get("e2"); len(e.Faces) != 0 || e.Faces != nil {
+		t.Fatalf("remove from e2 should clear faces: %+v", e.Faces)
+	}
+}
+
 // Every method may run at once on different events; the race detector checks
 // that the locking is complete.
 func TestConcurrentAccess(t *testing.T) {
