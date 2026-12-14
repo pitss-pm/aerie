@@ -23,8 +23,10 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
   as stationary.
 - **Events** (`internal/event`) keep each track from start to end: score (the
   median of the last ten), top score, box, zones entered, a thumbnail and
-  snapshot as JPEG, and the range of the recording. They live in memory and
-  the oldest go first, as video does.
+  snapshot as JPEG, the range of the recording, and any matched faces
+  (`faces`: person id, name, known flag, match score) with an optional `face`
+  filter. Faces and the people counter are described in
+  [docs/FACES.md](FACES.md).
 
 ## API
 
@@ -32,8 +34,8 @@ Extended API, on the node's API port:
 
 | Route | What |
 |---|---|
-| `GET /api/events` | list, newest first: `cameras`, `labels`, `zones`, `after`, `before`, `limit` |
-| `GET /api/events/summary` | counts per day, camera, label and zones |
+| `GET /api/events` | list, newest first: `cameras`, `labels`, `zones`, `face` (person id), `after`, `before`, `limit` |
+| `GET /api/events/summary` | counts per day, camera, label and zones (`face` narrows to one person) |
 | `GET /api/events/{id}` | one event |
 | `GET /api/events/{id}/thumbnail.jpg` | the object |
 | `GET /api/events/{id}/snapshot.jpg` | the picture around it |
@@ -78,18 +80,42 @@ In the web UI, detection settings live on the **Detection** page
 - **Live activity** - summary tiles, pipeline flow, label mix and a recent
   detections feed from `/api/events`, `/api/events/summary` and
   `/api/aerie/overview` (5 s serial poll, paused while hidden).
+- **People counter, camera groups and faces** - in the same
+  `extras` block, `people` switches the people counter on (default off;
+  observations are still recorded while off), `groups` maps a group name to
+  camera names (trimmed 1-64 character names, unique cameras known in the
+  pool), and `sensitivity` adds:
+  - `face_min_size` (8-1000 px, default 24): smallest face detected.
+  - `people_min_similarity` (0-1, default 0.70): cosine similarity needed to
+    call two faces the same person; higher is stricter.
+  - `people_window_seconds` (1-3600, default 30): how long a face
+    observation counts toward the people counter.
+
+  `GET /api/aerie/settings` always includes the effective values plus
+  `people` and `groups` (`{}` when empty). Changing people, groups or the
+  face thresholds does not reconnect cameras; only motion threshold/area
+  and the switches do. Group validation failures return HTTP 400 with a
+  message and change nothing. `GET /api/aerie/people` returns per-camera and
+  per-group counts (`enabled: false` with empty `cameras`/`groups` while
+  off), `GET /api/aerie/faces` lists known and unknown people, and
+  `/api/aerie/faces/{id}` serves a person's live cameras and recordings; the
+  full contract and the pure-Go face pipeline are in
+  [docs/FACES.md](FACES.md).
 
 The page keeps a draft until **Save changes** (`PUT /api/aerie/settings/extras`
-with `enabled`, `motion`, `detection`, `events`, `types`, `cameras` and
-`sensitivity`), with **Reset**, a dirty indicator and a `beforeunload` warning.
+with `enabled`, `motion`, `detection`, `events`, `people`, `types`, `cameras`,
+`groups` and `sensitivity`), with **Reset**, a dirty indicator and a `beforeunload` warning.
 `sensitivity` is `{motion_threshold, motion_contour_area, detection_min_share,
-detection_min_area}`. A missing value means on and a missing `sensitivity`
-block (or zero fields) keeps the defaults, so older payloads that only send
-`motion`, `detection` and `events` keep working. Invalid sensitivity ranges
+detection_min_area, face_min_size, people_min_similarity,
+people_window_seconds}`. A missing value means on for the switches, a missing
+`sensitivity` block (or zero fields) keeps the defaults, and a missing
+`people` is off, so older payloads that only send `motion`, `detection` and
+`events` keep working. Invalid sensitivity ranges and invalid camera groups
 are rejected with HTTP 400 and nothing is saved or applied. Changing the
 master switch, motion analysis, a camera's switch or the motion sensitivity
 (motion threshold or minimum motion area) reconnects cameras; type-only
-changes and detection box thresholds (minimum detection size or area) do not.
+changes, detection box thresholds (minimum detection size or area), the
+people counter, camera groups and face sensitivity do not.
 `GET /api/aerie/settings` returns the effective sensitivity values in
 `extras.sensitivity`. Settings › Features keeps the "What these settings add
 up to" summary and links to the Detection page with a read-only status
@@ -109,3 +135,7 @@ Lowering a memory limit uploads what is waiting first.
   ready for YOLO output.
 - Zones from the configuration are not drawn on events yet.
 - Review items, saved clips and the explore/search pages.
+- Face recognition uses the pure-Go cascade and patch embedding described in
+  [docs/FACES.md](FACES.md); neural face embeddings, multi-node people counts
+  and cross-camera identity tracking beyond similarity clustering are not
+  implemented.
