@@ -91,6 +91,7 @@ func (a *nvrAPI) eventFilter(r *http.Request) event.Filter {
 		Labels:    splitList(q.Get("labels")),
 		Zones:     splitList(q.Get("zones")),
 		SubLabels: firstList(q.Get("sub_labels"), q.Get("sub_label"), q.Get("subLabels")),
+		Face:      strings.TrimSpace(q.Get("face")),
 	}
 	if v := splitList(q.Get("camera")); len(v) > 0 {
 		f.Cameras = append(f.Cameras, v...)

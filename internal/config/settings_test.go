@@ -1,6 +1,7 @@
 package config
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -139,12 +140,48 @@ func TestSensitivitySetting(t *testing.T) {
 		t.Fatalf("defaults: %+v", eff)
 	}
 
-	set := SensitivitySetting{MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 120}
+	set := SensitivitySetting{MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 120,
+		FaceMinSize: 40, PeopleMinSimilarity: 0.8, PeopleWindowSeconds: 45}
 	if err := set.Validate(); err != nil {
 		t.Fatalf("valid sensitivity rejected: %v", err)
 	}
 	if eff := set.Effective(); eff != set {
 		t.Fatalf("effective changed stored values: %+v", eff)
+	}
+
+	// New people/face thresholds default when unset and validate their ranges.
+	def := zero.Effective()
+	if def.FaceMinSize != 24 || def.PeopleMinSimilarity != 0.70 || def.PeopleWindowSeconds != 30 {
+		t.Fatalf("face defaults: %+v", def)
+	}
+	if eff := (SensitivitySetting{FaceMinSize: 8, PeopleMinSimilarity: 0.01, PeopleWindowSeconds: 1}).Effective(); eff.FaceMinSize != 8 ||
+		eff.PeopleMinSimilarity != 0.01 || eff.PeopleWindowSeconds != 1 {
+		t.Fatalf("explicit face settings overridden: %+v", eff)
+	}
+	for _, ok := range []SensitivitySetting{
+		{FaceMinSize: 8, PeopleMinSimilarity: 0, PeopleWindowSeconds: 0},
+		{FaceMinSize: 1000, PeopleMinSimilarity: 1, PeopleWindowSeconds: 3600},
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Errorf("face boundary rejected %+v: %v", ok, err)
+		}
+	}
+	for _, badS := range []SensitivitySetting{
+		{FaceMinSize: -1}, {FaceMinSize: 7}, {FaceMinSize: 1001},
+		{PeopleMinSimilarity: -0.01}, {PeopleMinSimilarity: 1.01}, {PeopleMinSimilarity: math.NaN()},
+		{PeopleWindowSeconds: -1}, {PeopleWindowSeconds: 3601},
+	} {
+		if err := badS.Validate(); err == nil {
+			t.Errorf("invalid face setting accepted: %+v", badS)
+		}
+	}
+	var noPeople ExtraSetting
+	if noPeople.PeopleOn() {
+		t.Fatal("people counter must default off")
+	}
+	offPeople, onPeople := false, true
+	if (ExtraSetting{People: &offPeople}).PeopleOn() || !(ExtraSetting{People: &onPeople}).PeopleOn() {
+		t.Fatal("people switch does not follow its pointer")
 	}
 
 	bad := []struct {
@@ -192,7 +229,7 @@ func TestSensitivitySetting(t *testing.T) {
 
 	// Sensitivity round-trips through the settings file under extras.
 	file := filepath.Join(t.TempDir(), "settings.yml")
-	e := ExtraSetting{Sensitivity: set}
+	e := ExtraSetting{People: &onPeople, Groups: map[string][]string{"outside": {"yard", "door"}}, Sensitivity: set}
 	if err := (Settings{Extras: &e}).Write(file); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +237,8 @@ func TestSensitivitySetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Extras == nil || read.Extras.Sensitivity != set {
+	if read.Extras == nil || read.Extras.Sensitivity != set || !read.Extras.PeopleOn() ||
+		!reflect.DeepEqual(read.Extras.Groups, map[string][]string{"outside": {"yard", "door"}}) {
 		t.Fatalf("sensitivity did not round-trip: %+v", read.Extras)
 	}
 }

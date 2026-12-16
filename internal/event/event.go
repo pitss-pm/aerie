@@ -14,6 +14,14 @@ import (
 	"aerie/internal/track"
 )
 
+// Face is a person matched in an event's picture.
+type Face struct {
+	PersonID string  `json:"person_id"`
+	Name     string  `json:"name"`
+	Known    bool    `json:"known"`
+	Score    float64 `json:"score"`
+}
+
 // Event is one tracked object.
 type Event struct {
 	ID            string   `json:"id"`
@@ -33,6 +41,9 @@ type Event struct {
 	EnteredZones  []string `json:"entered_zones"`
 	HasClip       bool     `json:"has_clip"`
 	HasSnapshot   bool     `json:"has_snapshot"`
+	// Faces are the people matched in the event's picture, strongest match
+	// first. It is omitted when nobody was matched.
+	Faces []Face `json:"faces,omitempty"`
 
 	// Thumbnail is a small JPEG of the object, Snapshot the whole picture.
 	Thumbnail []byte `json:"-"`
@@ -67,6 +78,7 @@ type Filter struct {
 	Labels      []string
 	Zones       []string
 	SubLabels   []string
+	Face        string  // only events with a face matched to this person
 	After       float64 // start time, seconds
 	Before      float64
 	MinScore    *float64 // top score, 0..1
@@ -94,6 +106,9 @@ func (f Filter) keep(e Event) bool {
 		if e.SubLabel == nil || !slices.Contains(f.SubLabels, *e.SubLabel) {
 			return false
 		}
+	}
+	if f.Face != "" && !slices.ContainsFunc(e.Faces, func(x Face) bool { return x.PersonID == f.Face }) {
+		return false
 	}
 	if f.After > 0 && e.StartTime < f.After || f.Before > 0 && e.StartTime > f.Before {
 		return false
@@ -300,6 +315,77 @@ func (s *Store) SetClip(id string, has bool, start, end time.Time) {
 	defer s.mu.Unlock()
 	if e := s.events[id]; e != nil {
 		e.HasClip, e.ClipStart, e.ClipEnd = has, start, end
+	}
+}
+
+// MergeFaces adds or updates the people matched in an event's picture,
+// keeping the best score per person, strongest match first. The faces slice
+// is replaced rather than edited in place, so copies already handed to
+// readers stay valid.
+func (s *Store) MergeFaces(id string, faces []Face) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.events[id]
+	if e == nil {
+		return false
+	}
+	next := append([]Face(nil), e.Faces...)
+	for _, f := range faces {
+		i := slices.IndexFunc(next, func(x Face) bool { return x.PersonID == f.PersonID })
+		if i < 0 {
+			next = append(next, f)
+			continue
+		}
+		if f.Score > next[i].Score {
+			next[i].Score = f.Score
+		}
+		next[i].Name, next[i].Known = f.Name, f.Known
+	}
+	slices.SortStableFunc(next, func(a, b Face) int {
+		if a.Score != b.Score {
+			if a.Score > b.Score {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.PersonID, b.PersonID)
+	})
+	e.Faces = next
+	return true
+}
+
+// RenamePerson updates the name and known flag on every event showing a
+// person, after the face library was renamed.
+func (s *Store) RenamePerson(id, name string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.events {
+		if !slices.ContainsFunc(e.Faces, func(x Face) bool { return x.PersonID == id }) {
+			continue
+		}
+		next := append([]Face(nil), e.Faces...)
+		for i := range next {
+			if next[i].PersonID == id {
+				next[i].Name, next[i].Known = name, known
+			}
+		}
+		e.Faces = next
+	}
+}
+
+// RemovePerson drops a deleted person from every event's faces.
+func (s *Store) RemovePerson(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.events {
+		if len(e.Faces) == 0 {
+			continue
+		}
+		next := slices.DeleteFunc(append([]Face(nil), e.Faces...), func(x Face) bool { return x.PersonID == id })
+		if len(next) == 0 {
+			next = nil
+		}
+		e.Faces = next
 	}
 }
 

@@ -25,6 +25,7 @@ import (
 	"aerie/internal/buffer"
 	"aerie/internal/config"
 	"aerie/internal/event"
+	"aerie/internal/faces"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
@@ -77,6 +78,12 @@ type Node struct {
 	extrasMu sync.Mutex
 	extras   config.ExtraSetting
 
+	// Face library and the worker that matches faces from event frames.
+	faceLib  *faces.Library
+	faceQ    chan faceJob
+	faceMu   sync.Mutex
+	faceLast map[string]time.Time
+
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
 }
@@ -124,6 +131,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.store.OnSegmentClosed(up.Enqueue)
 	n.sys = sysload.New()
 	n.events = event.New(500, 24*time.Hour)
+	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
 	n.motion = motion.NewTracker(log)
 	n.motion.OnFrame(n.detected)
