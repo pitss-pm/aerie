@@ -62,7 +62,7 @@ func TestMatchesGolden(t *testing.T) {
 	var d []string
 	diff("", want, got, &d)
 	if len(d) > 0 {
-		t.Fatalf("%d differences from the NVR:\n%s", len(d), strings.Join(d, "\n"))
+		t.Fatalf("%d differences from the golden document:\n%s", len(d), strings.Join(d, "\n"))
 	}
 }
 

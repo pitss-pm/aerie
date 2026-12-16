@@ -803,7 +803,7 @@ export function savePlaybackMuted(muted: boolean): void {
 
 // --- Timeline clock adapter -------------------------------------------------
 // The shared timeline formats its labels in the browser's 24 hour clock. This
-// converter redos those strings ("HH:mm" or "HH:mm:ss") into the configured
+// converter formats those strings ("HH:mm" or "HH:mm:ss") in the configured
 // clock and timezone for Playback's timeline adapter; it returns null when the
 // timeline's own formatting already matches.
 

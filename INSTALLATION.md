@@ -1,8 +1,10 @@
 # Installation and deployment
 
-Aerie is a single Go binary with the TypeScript web UI embedded in it. A node
-records cameras into a RAM ring buffer and uploads video to cloud or network
-storage; several nodes can form a leaderless mesh and share the camera pool.
+Aerie is a cloud-first, self-hosted NVR distributed as a single Go binary with
+the TypeScript web UI embedded in it. A node records cameras into a RAM ring
+buffer and uploads video to cloud or network storage; several nodes can form a
+leaderless mesh and share the camera pool. Face detection, the face library,
+people tracking/counting and camera groups are built in.
 
 This guide covers building from source, running locally, Docker, a
 homeserver deployment, upgrading, tests and troubleshooting. For how the
@@ -117,7 +119,7 @@ The main sections are:
 | `discovery` | automatic camera discovery on the camera network |
 | `api` | listen address and API token |
 | `pool` | storage backend and the cameras to record |
-| `nvr` | optional camera configuration (`nvr.config`) and an optional static UI directory served at `/` (`nvr.ui_dir`) |
+| `nvr` | optional NVR configuration (`nvr.config`) and an optional static UI directory served at `/` (`nvr.ui_dir`) |
 
 Important settings:
 
@@ -137,10 +139,10 @@ Important settings:
   container can stay read-only).
 - **`node.disks`** — directories the web UI may record to when storage type
   is `disk`.
-- **`nvr.config`** — optional camera configuration file (cameras,
-  zones, labels, standard-style options). Leave `nvr.ui_dir` unset to serve
-  only Aerie's embedded UI at `/aerie/`; when `nvr.ui_dir` is set, that
-  directory is served at `/` and Aerie's UI remains at `/aerie/`.
+- **`nvr.config`** — optional NVR configuration file (cameras, zones, labels
+  and model defaults). Leave `nvr.ui_dir` unset to serve only Aerie's embedded
+  UI at `/aerie/`; when `nvr.ui_dir` is set, that directory is served at `/`
+  and Aerie's UI remains at `/aerie/`.
 - **`pool.storage`** — `s3` (AWS, R2, B2, MinIO, GCS), `gdrive`, `onedrive`,
   `dropbox`, `webdav`, `azure`, `http` or `discard`. See
   [docs/STORAGE.md](docs/STORAGE.md).
@@ -152,9 +154,9 @@ Important settings:
 | `/aerie/` | Aerie's own web UI (the binary embeds `web/dist`) |
 | `/` | only when `nvr.ui_dir` is set: that directory's static UI; otherwise use `/aerie/` |
 | `/login` | sign-in page (when `api.token` is set); `POST /api/login`, `GET /api/logout` |
-| `/aerie/settings`, `/aerie/mesh` | static pages; `/aerie/#/settings` and `/aerie/#/mesh` are the React UI |
+| `/aerie/settings`, `/aerie/mesh` | lightweight static pages; `/aerie/#/settings` and `/aerie/#/mesh` are the main app screens |
 
-The new UI has eight screens: **Live**, **Events**, **Playback**, **Review**,
+The main UI has eight screens: **Live**, **Events**, **Playback**, **Review**,
 **Detection**, **System**, **Mesh** and **Settings**. It is responsive
 (phone drawer), supports light/dark/system themes, and keeps the bottom
 status bar on every page. See [docs/UI.md](docs/UI.md) for details and
@@ -381,7 +383,7 @@ README Android section for details.
 | Container exits or cannot record to disk | never write inside the read-only root; mount `node.disks` and `node.settings_file` directories |
 | Camera source keeps reconnecting | check the camera URL/credentials, RTSP reachability; try `source: ffmpeg` if the native RTSP reader cannot decode the stream |
 | `memory.min` pressure at start | lower `memory.min`/`reserve`, raise the container limit, or let `strict_min` stay off |
-| Wrong clock or timezone in the UI | set `ui.timezone` / `ui.time_format` in the camera config; the UI follows those settings |
+| Wrong clock or timezone in the UI | set `ui.timezone` / `ui.time_format` in `nvr.config`; the UI follows those settings |
 
 ## Security notes
 

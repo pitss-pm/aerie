@@ -175,7 +175,7 @@ describe("PlaybackTimeline", () => {
     expect(screen.getByRole("tooltip")).toHaveTextContent("02:00:00 · No recording");
   });
 
-  it("redos labels and aria text into the configured 12 hour clock", () => {
+  it("formats labels and aria text in the configured 12 hour clock", () => {
     const cursor = from + 10 * 3600 + 600;
     const { track } = setup({
       clock: { hour12: true },
@@ -192,7 +192,7 @@ describe("PlaybackTimeline", () => {
     expect(screen.getByText("12:00 PM")).toBeInTheDocument();
   });
 
-  it("redos timeline times into the configured timezone", () => {
+  it("formats timeline times in the configured timezone", () => {
     const cursor = from + 10 * 3600 + 600;
     const clock = { hour12: false, timezone: "UTC" };
     setup({ clock, cursor });

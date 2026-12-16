@@ -1,5 +1,4 @@
-// Browser-only UI preferences stored in localStorage with the same keys and
-// defaults the static UI settings page uses: autoLiveView (true),
+// Browser-only UI preferences stored in localStorage: autoLiveView (true),
 // alertVideos (true), playbackRate (1) and weekStartsOn (Sunday = 0).
 // Values are JSON encoded, and unreadable storage falls back to the default.
 
@@ -95,9 +94,8 @@ export const writeAlertVideos = (value: boolean) => writeRaw(KEYS.alertVideos, v
 export const writeDefaultPlaybackRate = (value: number) => writeRaw(KEYS.playbackRate, value);
 export const writeWeekStartsOn = (value: WeekStart) => writeRaw(KEYS.weekStartsOn, value);
 
-// Best-effort removal of keys the static UI stores in the browser's shared
-// IndexedDB database (idb-keyval's "keyval-store"), so clearing works on an
-// origin that also hosted that UI before. Silently skipped when IndexedDB is
+// Best-effort removal of keys stored in the browser's shared IndexedDB
+// database (idb-keyval's "keyval-store"). Silently skipped when IndexedDB is
 // unavailable.
 function clearIndexedDb(matches: (key: string) => boolean): Promise<number> {
   return new Promise((resolve) => {

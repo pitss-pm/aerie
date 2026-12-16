@@ -32,7 +32,7 @@ type Props = {
   onEventActivate?: (event: TimelineEvent) => void;
   loading?: boolean;
   emptyMessage?: string;
-  /** Config clock; when it differs from the shared timeline's 24h browser clock the labels are rewritten. */
+  /** Config clock; when it differs from the shared timeline's 24h browser clock the labels are converted. */
   clock?: PlaybackClock;
   /** Called when a pointer drag on the timeline starts moving the cursor (scrubbing) and when it ends. */
   onScrubbing?: (active: boolean, time: number | null) => void;

@@ -1,5 +1,5 @@
 // useSystemDetails polls the optional system endpoints. Each one is allowed to
-// fail on its own (an older node or a node without the extended API), and the
+// fail on its own (for example a node without the extended API), and the
 // page shows what is missing honestly instead of failing as a whole. Requests
 // carry a timeout so one hung endpoint cannot keep the rest of the page
 // waiting: every answer is published as soon as it settles.
@@ -48,7 +48,7 @@ export type SystemDetails = {
   // False when the node answers 404 for the extended endpoints or serves
   // Aerie's own status shape at /api/stats instead of extended stats.
   statsApiAvailable?: boolean;
-  statsError?: string;
+  statsApiError?: string;
 };
 
 export const STATS_API_OFF = "Not available – extended stats API is off on this node.";
@@ -166,10 +166,10 @@ export async function loadDetails(options: DetailsOptions = {}): Promise<SystemD
   const statsWrongShape = rawStats.ok && !isNvrStats(rawStats.value);
   if (isNotFound(version) || statsWrongShape) {
     details.statsApiAvailable = false;
-    details.statsError = STATS_API_OFF;
+    details.statsApiError = STATS_API_OFF;
     emit?.({
       statsApiAvailable: false,
-      statsError: STATS_API_OFF,
+      statsApiError: STATS_API_OFF,
       version: undefined,
       versionError: undefined,
       stats: undefined,
@@ -194,7 +194,7 @@ export async function loadDetails(options: DetailsOptions = {}): Promise<SystemD
   else details.statsError = STATS_API_OFF;
   emit?.({
     statsApiAvailable: true,
-    statsError: undefined,
+    statsApiError: undefined,
     version: details.version,
     versionError: details.versionError,
     stats: details.stats,

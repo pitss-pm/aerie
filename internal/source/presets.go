@@ -8,8 +8,8 @@ import (
 	"aerie/internal/config"
 )
 
-// Input presets follow the standard presets (assuming
-// libavformat >= 59, i.e. ffmpeg 5 or newer).
+// Input presets for ffmpeg (assuming libavformat >= 59, i.e. ffmpeg 5 or
+// newer).
 func inputPresets() map[string][]string {
 	ua := []string{"-user_agent", "FFmpeg Aerie/" + Version}
 	return map[string][]string{

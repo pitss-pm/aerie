@@ -1,5 +1,4 @@
-// Package motion implements the motion detector
-// (improved_motion.py): it compares each picture with a slowly
+// Package motion detects motion: it compares each picture with a slowly
 // moving average and boxes the areas that differ.
 package motion
 

@@ -8,19 +8,18 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
            (motion/)       (detect/)    (track/)   (event/)
 ```
 
-- **Motion** (`internal/motion`) finds the boxes that changed, matching the
-  motion detector. It is the gate: the expensive work only runs
-  when something moves.
+- **Motion** (`internal/motion`) finds the boxes that changed. It is the gate:
+  the expensive work only runs when something moves.
 - **Detection** (`internal/detect`) turns a picture into objects. A `Model`
   is pluggable: it takes an NCHW float picture and returns raw tensors, which
   are decoded from YOLO v5/v8 output, filtered and merged by NMS. When no
   model is set up, the motion boxes themselves are the detections, labelled
   `motion`, so tracking and events work without any model.
-- **Tracking** (`internal/track`) matches detections to tracks with the
-  distance calculation (shift of the bottom centre relative to the size, plus the change
-  in width and height), estimates each box edge with a two-state Kalman
-  filter, gives every track a random ID, and marks a box that stays in place
-  as stationary.
+- **Tracking** (`internal/track`) matches detections to tracks using a
+  distance based on the shift of the bottom centre relative to the size, plus
+  the change in width and height; it estimates each box edge with a two-state
+  Kalman filter, gives every track a random ID, and marks a box that stays in
+  place as stationary.
 - **Events** (`internal/event`) keep each track from start to end: score (the
   median of the last ten), top score, box, zones entered, a thumbnail and
   snapshot as JPEG, the range of the recording, and any matched faces
@@ -30,7 +29,7 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
 
 ## API
 
-Extended API, on the node's API port:
+Events API, on the node's API port:
 
 | Route | What |
 |---|---|
@@ -43,7 +42,7 @@ Extended API, on the node's API port:
 | `DELETE /api/events/{id}` | drop the event, keep the recordings |
 
 The websocket (`/ws`) pushes `new`, `update` and `end` messages on the
-`events` topic, as the static UI expects.
+`events` topic, as the web UI expects.
 
 ## Settings
 

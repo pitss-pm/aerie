@@ -1,12 +1,21 @@
-# Aerie
+# Aerie — cloud-first, self-hosted NVR
 
 <img src="web/logo.svg" alt="Aerie" width="110">
 
-Aerie records network cameras **into memory** and uploads them to **cloud
-storage**. Unless you choose a local disk as the storage, it keeps nothing on
-the device: no recording directory, no database, no cache, no temp files. Phones, Raspberry Pis and servers on the
-same network form a **leaderless mesh**: they share the camera pool between
-them and pick up a device's cameras when that device dies.
+Aerie is a **cloud-first, self-hosted network video recorder (NVR)**. It
+records network cameras **into memory** and uploads them straight to **cloud
+or network storage**. Unless you choose a local disk as the storage, it keeps
+nothing on the device: no recording directory, no database, no cache, no temp
+files. Phones, Raspberry Pis and servers on the same network form a
+**leaderless mesh**: they share the camera pool between them and pick up a
+device's cameras when that device dies.
+
+Aerie also detects and tracks people: a pure-Go face pipeline builds a **face
+library** of known and unknown people, **people counting** works per camera
+and per **camera group** (off by default), and tracked motion becomes events
+with snapshots and clips. Live view, events, playback, review, detection
+controls and mesh management all live in one mobile-ready web UI, with an
+Android app alongside.
 
 ```text
 ┌───────────────────────────── Aerie UI  (/aerie/) ─────────────────────────────┐
@@ -32,6 +41,20 @@ architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
 
 ## What it does
 
+- **Cloud-first storage.** Recording uploads directly to S3 (AWS, R2, B2,
+  MinIO, GCS), Google Drive, OneDrive, Dropbox, WebDAV, Azure Blob, HTTP or a
+  local disk; playback and retention work from S3, Google Drive and local
+  disk. The local disk is only the storage type you opt into; everything else
+  goes from camera socket to RAM to the cloud.
+- **Face detection, face library and people counting.** Event pictures are
+  scanned with a pure-Go face pipeline; detected faces are embedded, clustered
+  into known and unknown people, linked to events, and listed and managed
+  through the face library API. The people counter reports who is currently
+  seen per camera and per camera group (off by default; observations are still
+  recorded). See [docs/FACES.md](docs/FACES.md).
+- **Camera groups.** Group cameras by location (for example `outside: [yard,
+  door]`) to get combined people counts and one-click camera-group filters in
+  Events and Review.
 - **Finds more cameras.** With `discovery.auto` (or Settings > Cameras),
   devices on the cameras' subnet that use the same RTSP software, port and
   path, and send H.264 or H.265, are added and recorded with the same
@@ -148,7 +171,7 @@ phone layouts and a fixed bottom status bar on every page.
 | **Detection** | `/detection` | Detection control center: master switch, per-type and per-camera switches, pipeline stages, live activity tiles and recent detections |
 | **System** | `/system` | Node health, memory/upload/archive/buffer cards, sparklines, cameras, mesh summary, storage, logs |
 | **Mesh** | `/mesh` | Mesh summary, wire map, node cards with charts, links, cameras, queues and uploads |
-| **Settings** | `/settings` | Cameras and discovery, storage, memory, features summary, UI preferences and read-only read-only views |
+| **Settings** | `/settings` | Cameras and discovery, storage, memory, features summary, UI preferences and read-only configuration views |
 
 <table>
   <tr>
@@ -173,8 +196,8 @@ Shell, theming and mobile: [light](docs/screenshots/shell-light-1440.png)
 · [dark](docs/screenshots/shell-dark-1440.png)
 · [phone](docs/screenshots/live-mobile.png).
 See [docs/UI.md](docs/UI.md) for routing, shell, theming, settings coverage and
-every screenshot, and [docs/FEATURES.md](docs/FEATURES.md) for reference
-status.
+every screenshot, and [docs/FEATURES.md](docs/FEATURES.md) for feature status and
+known limits.
 
 ## System design
 
@@ -216,8 +239,9 @@ flowchart LR
   orchestrating camera runners, TS segmenter, RAM rings, memory governor and
   storage uploader; `internal/api` exposes REST, WebSockets, live MSE, HLS
   VOD, events, settings and the embedded UI; `internal/nvr` reads the optional
-  camera config (`nvr.config`); `internal/detect`, `motion`, `track`
-  and `event` form the detection pipeline. See
+  NVR config (`nvr.config`); `internal/detect`, `motion`, `track` and `event`
+  form the detection pipeline, with `internal/faces` for face detection, the
+  face library and people observations. See
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
   [docs/DETECTION.md](docs/DETECTION.md).
 - **Mesh.** Leaderless UDP mesh (`internal/mesh`): HMAC-SHA256 signed
@@ -233,18 +257,19 @@ flowchart LR
   `internal/archive` serves VOD playback and clips.
 - **Detection and settings.** Detection has a master switch, per-type switches
   (`motion` + model labels), stage switches (motion analysis, tracking,
-  events) and per-camera switches, persisted through
+  events), per-camera switches, camera groups and the people counter,
+  persisted through
   `GET/PUT /api/aerie/settings/extras` and shown on the Detection page; see
   [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for sequence diagrams,
   failure model and deployment topology.
 
-## Extended API and static pages
+## Optional NVR config and static UI
 
-Aerie reads an optional camera configuration (`nvr.config`) for
-cameras, zones, labels and model defaults. When `nvr.ui_dir` is set, that
-static directory is served at `/`; Aerie's own UI is always at `/aerie/`.
-`/aerie/settings` and `/aerie/mesh` remain served as lightweight static pages.
-[docs/FEATURES.md](docs/FEATURES.md) lists what works and what does not yet.
+Aerie can read an optional NVR configuration (`nvr.config`) for cameras,
+zones, labels and model defaults. When `nvr.ui_dir` is set, that static
+directory is served at `/`; Aerie's own UI is always at `/aerie/`.
+`/aerie/settings` and `/aerie/mesh` are served as lightweight static pages.
+[docs/FEATURES.md](docs/FEATURES.md) lists the feature status and known limits.
 
 ## Documentation
 
@@ -336,8 +361,8 @@ in-memory S3:
   two nodes briefly upload the same camera, under different object keys.
 - Mesh members' clocks must agree within 60s (heartbeats outside that are
   rejected as possible replays).
-- Features are being implemented in Go one by one; see
-  [docs/FEATURES.md](docs/FEATURES.md). Object detection models, MQTT and some
-  integrations are among those still missing.
+- Object detection models, MQTT, web push and some integrations are not
+  implemented yet; see [docs/FEATURES.md](docs/FEATURES.md) for the feature
+  status and known limits.
 - The Android app scaffold and the Docker image have not been built in
   this repository's CI yet. The Go code cross-compiles for `android/arm64`.

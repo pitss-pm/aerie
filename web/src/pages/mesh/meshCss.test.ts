@@ -19,8 +19,8 @@ function contrast(fg: string, bg: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-// The Mesh palette keeps CPU and storage bars blue and memory teal, like the
-// static page, in both themes.
+// The Mesh palette keeps CPU and storage bars blue and memory teal in both
+// themes.
 describe("mesh palette", () => {
   const block = (selector: string) => {
     const start = css.indexOf(selector);

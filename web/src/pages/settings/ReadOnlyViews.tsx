@@ -54,7 +54,7 @@ export function EnrichmentsView({ config, configError, configErrorStatus, config
   return (
     <Card className="settings-section-card" title="Enrichments Settings">
       {configError && <ConfigError error={configError} status={configErrorStatus} onReload={reloadConfig} stale />}
-      <ReadOnlyNotice description="Aerie does not run semantic search, face recognition, bird classification, license-plate recognition or generated descriptions yet. These values are read from GET /api/config; changing them from the UI is not supported by the backend." />
+      <ReadOnlyNotice description="Aerie does not run semantic search, bird classification, license-plate recognition or generated descriptions yet. Face detection, the face library and people counting use Aerie's built-in Go pipeline (see docs/FACES.md). These values are read from GET /api/config; changing them from the UI is not supported by the backend." />
 
       <h4 className="settings-subsection-heading">Semantic Search</h4>
       <p className="settings-section-intro">
@@ -551,7 +551,7 @@ export function DebugView({ config, configError, configErrorStatus, configLoadin
 
       <h4 className="settings-subsection-heading">Live tracked objects</h4>
       <Typography.Text type="secondary">
-        Live tracked objects are not available: object detection is not implemented to Aerie yet.
+        Live tracked objects are not available: live object detection is not wired up yet.
       </Typography.Text>
     </Card>
   );

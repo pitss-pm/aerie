@@ -177,7 +177,7 @@ function CopyLinkButton({ url }: { url: string }) {
         return;
       }
     } catch {
-      /* fall through to the static copy path */
+      /* fall through to the fallback copy path */
     }
     setStatus(fallbackCopy() ? "copied" : "error");
   };

@@ -98,8 +98,7 @@ export default function RetentionCard({ data }: { data: RetentionData }) {
     setFeedback(undefined);
   }, [savedSnapshot, data.settings, cameras]);
 
-  // Live preview, debounced like the static page, always evaluated as if
-  // deletion were enabled.
+  // Live preview, debounced, always evaluated as if deletion were enabled.
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {

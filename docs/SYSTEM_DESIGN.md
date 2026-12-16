@@ -1,6 +1,6 @@
 # System design
 
-Aerie is a distributed NVR made of three cooperating parts:
+Aerie is a cloud-first, self-hosted NVR made of three cooperating parts:
 
 1. **Aerie UI** — a TypeScript / React 19 / Ant Design app in `web/`, served
    under `/aerie/` and embedded into the Go binary at build time.
@@ -10,6 +10,10 @@ Aerie is a distributed NVR made of three cooperating parts:
 3. **Mesh** — a leaderless UDP mesh that shares cameras between nodes and
    moves them when a node joins, leaves, runs low on battery or loses its
    network.
+
+Face detection, the face library, people tracking/counting (per camera and per
+camera group) and camera groups run inside the node backend; see
+[FACES.md](FACES.md).
 
 ```mermaid
 flowchart LR
@@ -77,7 +81,7 @@ flowchart TB
   header, internally scrolling content pane, and a fixed 32 px bottom status
   bar on every page. `HashRouter` keeps all routes under `/aerie/#/…`:
   `/` Live, `/events`, `/playback`, `/review`, `/detection`, `/system`,
-  `/mesh`, `/settings` (with static aliases redirecting to Settings tabs).
+  `/mesh`, `/settings` (with section redirects to Settings tabs).
 - **State and data.** Pages own their view state in the URL hash query
   (camera/day/range/filter/event/view) so reload, sharing and Back/Forward
   restore the view. `hooks/usePolling.ts` polls with stale-response guarding,
@@ -97,14 +101,14 @@ flowchart TB
   handlebar, keyboard controls and timezone/12 h `timeConfig` labels.
 - **Settings and Detection.** Settings has Aerie tabs (Cameras, Storage,
   Memory, Features), client UI preferences (localStorage), and read-only or
-  capability-gated views for the remaining read-only views. The
+  capability-gated views for the remaining configuration sections. The
   Detection page owns the master detection switch, sensitivity thresholds
   (motion threshold, motion contour area, minimum detection box share and
   area, with presets), per-type switches (`motion` plus `/api/labels`), stage
   switches (motion/tracking/events) and per-camera switches; it saves through
   `PUT /api/aerie/settings/extras`.
-- **Theming.** `theme.tsx` resolves `aerie-ui-theme` then the JSON
-  theme key, follows `prefers-color-scheme` in `system` mode, sets
+- **Theming.** `theme.tsx` resolves `aerie-ui-theme` (plain mode or JSON theme
+  value), follows `prefers-color-scheme` in `system` mode, sets
   `data-theme`/`color-scheme` before paint, and overrides Ant Design tokens so
   text, placeholders, tags, status bar values and filled controls meet WCAG
   AA in light and dark. Slate surfaces with teal accents (`#14b8a6`
@@ -140,7 +144,7 @@ flowchart TB
   end
 
   subgraph NVRPkg["internal/nvr + internal/api/nvr*.go"]
-    Conf["camera config + camera pool view"]
+    Conf["NVR config + camera pool view"]
     Live["live: MSE websocket, MPEG-TS, latest.jpg (internal/live)"]
     VOD["VOD/HLS playlists + clip muxing (internal/archive)"]
     Settings["settings/retention/discovery APIs"]
@@ -160,9 +164,8 @@ flowchart TB
   test cameras and an in-memory S3 for local development.
 - **Config.** `internal/config` loads YAML from a file, stdin, URL or
   `AERIE_CONFIG`, expands `{AERIE_*}` environment references, validates and
-  hashes the pool. `internal/nvr` reads the optional extended
-  configuration (`nvr.config`) and exposes normalized cameras, labels, zones
-  and settings. UI mutations saved through `node.settings_file` override the
+  hashes the pool. `internal/nvr` reads the optional NVR configuration
+  (`nvr.config`) and exposes normalized cameras, labels, zones and settings. UI mutations saved through `node.settings_file` override the
   configuration and are re-applied on start.
 - **Ingest and buffer.** Camera runners read RTSP natively or via ffmpeg,
   hand MPEG-TS bytes to `internal/tsseg`, which cuts self-contained segments
@@ -185,7 +188,7 @@ flowchart TB
 - **Auth and security headers.** When `api.token` is set, `/api/*` requires a
   bearer token or a signed session cookie; `POST /api/login` issues the
   cookie, `GET /api/logout` clears it, `/login` serves the sign-in page
-  (embedded fallback or configuration file when `nvr.ui_dir` has one). Static UI
+  (embedded fallback or a `login.html` from `nvr.ui_dir`). Static UI
   responses set cache and frame policy (`no-store` index, immutable hashed
   assets, `X-Frame-Options: SAMEORIGIN`).
 - **Settings and Detection APIs.** `GET/PUT /api/aerie/settings/extras`

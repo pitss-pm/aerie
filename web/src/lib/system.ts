@@ -138,9 +138,9 @@ export function ownerText(camera: CameraStatus, overview?: { owner?: string; act
   return recordingNode(camera, overview);
 }
 
-// cameraState follows the static mesh page: a disabled camera is off, a camera
-// active elsewhere while assigned to another node is moving, a camera with an
-// active recorder is recording, and a camera expected to run but with no active
+// cameraState describes a camera: a disabled camera is off, a camera active
+// elsewhere while assigned to another node is moving, a camera with an active
+// recorder is recording, and a camera expected to run but with no active
 // recorder is offline.
 export function cameraState(
   camera: CameraStatus,

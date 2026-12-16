@@ -617,7 +617,7 @@ test("System shows an honest empty standalone state when optional APIs are unsup
   await expect(page.getByText("solo", { exact: true })).toBeVisible();
   await expect(page.getByText("standalone").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mesh" })).toHaveCount(0);
-  await expect(page.getByText("extended stats API is off on this node", { exact: true })).toBeVisible();
+  await expect(page.getByText("Extended stats API is off on this node", { exact: true })).toBeVisible();
   await expect(page.getByText(/Not available – extended stats API is off/).first()).toBeVisible();
   await expect(page.getByText("404 page not found")).toHaveCount(0);
   await expect(page.getByText("Not supported", { exact: true })).toBeVisible();

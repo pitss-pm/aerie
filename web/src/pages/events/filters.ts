@@ -161,14 +161,14 @@ export function hashParam(hash: string, name: string): string | undefined {
   return value ? value : undefined;
 }
 
-// eventIdFromHash reads the open event, accepting the static id and event_id
-// aliases that /review and /explore links used.
+// eventIdFromHash reads the open event, accepting both the id and event_id
+// query aliases.
 export function eventIdFromHash(hash: string): string | undefined {
   return hashParam(hash, "event") ?? hashParam(hash, "event_id") ?? hashParam(hash, "id");
 }
 
 // filtersFromQuery reads the address bar parameters. Single-value synonyms
-// ("camera", "label", "zone") and static names are accepted too.
+// ("camera", "label", "zone") and short names are accepted too.
 export function filtersFromQuery(input: string | URLSearchParams): EventFilters {
   const p = typeof input === "string" ? new URLSearchParams(input.replace(/^\?/, "")) : input;
   const f = emptyFilters();

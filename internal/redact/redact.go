@@ -1,5 +1,4 @@
 // Package redact masks camera credentials before they reach logs or the API.
-// It mirrors the credential cleanup.
 package redact
 
 import (

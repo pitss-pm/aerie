@@ -18,10 +18,9 @@
   --bar-warn: #b45309;
   --rail-item-bg: #edf0f3;
   --rail-item-fg: #4c566c;
-  /* Approved new-UI design system: slate + teal. the static pages use blue
-     (#4d6ef5); keeping teal is an accepted divergence (docs/UI.md). Filled
-     interactive controls use the darker teal so white text clears AA
-     (5.47:1); #14b8a6 stays the decorative teal accent. */
+  /* Approved design system: slate + teal. Filled interactive controls use the
+     darker teal so white text clears AA (5.47:1); #14b8a6 stays the decorative
+     teal accent (docs/UI.md). */
   --rail-item-active-bg: #0f766e;
   --rail-item-active-hover: #115e59;
   --rail-item-active-fg: #ffffff;

@@ -22,7 +22,7 @@ afterEach(() => {
 });
 
 describe("uiPreferences", () => {
-  it("uses the standard defaults when nothing is stored", () => {
+  it("uses the default preferences when nothing is stored", () => {
     expect(readAutoLiveView()).toBe(true);
     expect(readAlertVideos()).toBe(true);
     expect(readDefaultPlaybackRate()).toBe(1);

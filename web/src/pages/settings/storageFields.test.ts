@@ -3,7 +3,7 @@ import { FIELDS, KINDS, MANAGED, NAMES, initialFields, kindNote } from "./storag
 import { makeSettings } from "./testData";
 
 describe("storage field map", () => {
-  it("keeps the static kinds, names and field order", () => {
+  it("keeps the supported kinds, names and field order", () => {
     expect(KINDS).toEqual(["gdrive", "onedrive", "dropbox", "s3", "webdav", "azure", "disk", "discard"]);
     expect(Object.keys(NAMES)).toEqual(KINDS);
     expect(NAMES.s3).toBe("S3 (AWS, MinIO, R2, B2…)");

@@ -1,6 +1,6 @@
 # Aerie needs no volumes: run it on a read-only root filesystem with no tmpfs.
-# It serves its own pages (web/) from the binary. To also serve the
-# web UI, set nvr.ui_dir and mount that folder at /ui.
+# It serves its own pages (web/) from the binary. To also serve a static web UI
+# directory, set nvr.ui_dir and mount that folder at /ui.
 #
 # Create config/config.yml first, for example from config/config.example.yml:
 #   cp config/config.example.yml config/config.yml

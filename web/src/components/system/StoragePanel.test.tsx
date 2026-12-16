@@ -158,12 +158,12 @@ describe("StoragePanel", () => {
     expect(screen.getByText("not reported")).toBeInTheDocument();
   });
 
-  it("shows the stats-off notice instead of a raw error for recording days", () => {
+  it("shows the extended-off notice instead of a raw error for recording days", () => {
     const details: SystemDetails = {
       history: [],
       recordingDays: [],
       statsApiAvailable: false,
-      statsError: "Not available – extended stats API is off on this node.",
+      statsApiError: "Not available – extended stats API is off on this node.",
     };
     render(<StoragePanel status={richStatus} overview={richOverview} details={details} />);
     expect(screen.getByText("Not available – extended stats API is off on this node.")).toBeInTheDocument();

@@ -24,8 +24,8 @@ export default function Mesh() {
   const { overview, tracking, error, loading, reloading, reload } = useMeshOverview();
   const now = Date.now();
 
-  // The tab title matches the static Mesh page, restoring the shell title on
-  // unmount. StrictMode remounts still end with the Mesh title because the
+  // The tab title is Mesh, restoring the shell title on unmount. StrictMode
+  // remounts still end with the Mesh title because the
   // effect runs again after its cleanup.
   useEffect(() => {
     const previous = document.title;

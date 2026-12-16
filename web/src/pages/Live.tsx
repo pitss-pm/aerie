@@ -203,7 +203,7 @@ export default function Live() {
     }
   };
 
-  // "f" toggles fullscreen, like the static UI. It stays out of the way
+  // "f" toggles fullscreen. It stays out of the way
   // while the expanded camera dialog is actually open; an unknown camera in
   // the URL keeps the wall shortcuts working.
   useEffect(() => {

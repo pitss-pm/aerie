@@ -940,7 +940,7 @@ test("saving the memory card keeps an unsaved recording draft", async ({ page })
   await expect(page.getByText("You have unsaved changes.")).toBeHidden();
 });
 
-test("static Settings fragments open the matching tab and normalise the URL", async ({ page }) => {
+test("section fragments open the matching Settings tab and normalise the URL", async ({ page }) => {
   const state: MockState = { settings: makeSettings(), retention: makeRetention(), discovery: makeDiscovery(), requests: [] };
   await mockApi(page, state);
 

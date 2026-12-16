@@ -708,7 +708,7 @@ describe("Events", () => {
     expect(window.location.hash).toBe("#/events");
   });
 
-  it("opens static event aliases and resolves camera groups from deep links", async () => {
+  it("opens event query aliases and resolves camera groups from deep links", async () => {
     setHash("#/events?event_id=ev-1");
     mockServer({ events: [person, car] });
     renderEvents();
@@ -723,7 +723,7 @@ describe("Events", () => {
     expect(window.location.hash).toBe("#/events?event=ev-2");
     cleanup();
 
-    // A static ?group= deep link resolves through the configured camera
+    // A ?group= deep link resolves through the configured camera
     // groups on the API and shows its chip immediately.
     window.history.replaceState(null, "", "/#/events?group=outside");
     const grouped = mockServer({

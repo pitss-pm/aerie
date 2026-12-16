@@ -1,9 +1,8 @@
 # UI
 
 Aerie's own web UI is the TypeScript app in `web/src`. It is served by the
-same Go binary as the API, under `/aerie/`. A node with a static
-configuration can also serve a static UI at `/` from `nvr.ui_dir`; Aerie's
-React app is always at `/aerie/`.
+same Go binary as the API, under `/aerie/`. A node with `nvr.ui_dir` set can
+also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 
 ## Stack
 
@@ -21,7 +20,7 @@ React app is always at `/aerie/`.
 | `web/index.html` | The Vite entry page: `#root`, `theme-color` metas and an inline pre-paint theme script, then `src/main.tsx`. |
 | `src/main.tsx` | Mounts the app: `ThemeProvider` → `HashRouter` → `App`. |
 | `src/App.tsx` | The shell: skip link, 52px icon rail (or hamburger + drawer under 992px), opaque 48px header with theme menu and sign out, scrolling content pane, routes, `ErrorBoundary`, `NotFound` and `StatusBar`. |
-| `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` and the static UI theme key (`ALT_THEME_KEY` in `theme.tsx`), follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`themeTokens()`: contrast-corrected primary teal `#0f766e`, accessible semantic colours, secondary/description/placeholder text tokens, slate surfaces, `Layout.headerHeight: 48`). |
+| `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` (plain mode or JSON theme value), follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`themeTokens()`: contrast-corrected primary teal `#0f766e`, accessible semantic colours, secondary/description/placeholder text tokens, slate surfaces, `Layout.headerHeight: 48`). |
 | `src/styles.css` | Shell CSS (frame, rail, header, drawer, skip link, theme menu, status bar, light/dark CSS variables, contrast-corrected status/tag colours) and page styles shared with Live. |
 | `src/hooks/useRouteLocationKey.ts`, `src/hooks/useDocumentTitle.ts` | Router location change key for pages that keep view state in the URL query (so in-app `Link` navigation resyncs them) and the StrictMode-safe per-page `document.title` hook. |
 | `src/components/StatusBar.tsx` | Fixed 32px bottom bar on every page: eight live items, right-side health indicator, 2s serial overview poll paused while hidden. |
@@ -40,13 +39,13 @@ React app is always at `/aerie/`.
 | `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings; Features links to the Detection page). |
 | `src/hooks/usePolling.ts` | Loads once and polls every N ms (0 = once); optional `serial` (wait for settlement, no overlap) and `pauseWhenHidden` (skip while hidden, refresh at once when visible); keeps the last value while reloading. |
 | `src/hooks/useSystemOverview.ts` | Overview types (`Overview`, `OverviewNode`, `NodeLoad`, ...) and a 5s overview poll used by System. |
-| `src/hooks/useSystemStatus.ts`, `useSystemDetails.ts`, `useSystemSeries.ts` | System page status/health, optional extended endpoints and chart series. |
+| `src/hooks/useSystemStatus.ts`, `useSystemDetails.ts`, `useSystemSeries.ts` | System page status/health, optional extended stats endpoints and chart series. |
 | `src/hooks/useLiveCameras.ts` | Cameras (10s) and overview figures (4s while cameras exist) for Live. |
 | `src/hooks/useMsePlayer.ts`, `useHlsPlayer.ts`, `useFullscreen.ts` | Media playback and fullscreen helpers. |
 | `src/hooks/usePlaybackDay.ts`, `useReviewDay.ts`, `useSystemView.ts` | Playback/Review day data and System URL-view state. |
 | `src/lib/format.ts`, `live.ts`, `review.ts`, `playback.ts`, `system.ts`, `spark.ts` | Display helpers and page logic. |
 | `src/components/*` | `MsePlayer`, `PlaybackPlayer`, `PlaybackTimeline`, `PlaybackHours`, `LiveCameraCard`, `LiveCameraModal`, `review/*`, `system/*`. |
-| `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when no configured `ui_dir` login page exists. |
+| `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when `nvr.ui_dir` has no `login.html`. |
 | `web/settings.html`, `web/mesh.html`, `web/menu.js`, `web/style.css`, `web/logo.svg` | Static HTML pages and assets served for `/aerie/settings` and `/aerie/mesh`. |
 | `vite.config.ts` | React plugin, `base: "/aerie/"`, build to `dist`. |
 | `tsconfig.json` | Strict TypeScript settings for `src`. |
@@ -93,8 +92,7 @@ the UI in a Node stage before the Go binary.
   and a check mark on the current mode.
 - **Sign out:** the header has a sign-out link to `/api/logout`, which clears
   the session cookie and 303s to `/login`.
-- **Status bar:** matches the deployed static `menu.js` bar, on
-  every page, in this exact order: Storage (`<name> <used> of <total> ↑
+- **Status bar:** on every page, in this exact order: Storage (`<name> <used> of <total> ↑
   <rate>` or `<name>: uploads failing` red; compact `<name> <pct>%`),
   Memory (`Mem <used>/<budget>`), Disk free (`Disk <free> free`, red under
   5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`), Net (`Net ↓
@@ -118,8 +116,8 @@ the UI in a Node stage before the Go binary.
   themes: light Healthy `#15803d`, warning `#b45309` and bad `#b91c1c` on
   `#f5f5f5`; dark `#4ade80`, `#fbbf24` and `#eb6263` on `#111a2b`.
 - **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
-  `EnableAerie`, so a standalone token-protected node has them even without an
-  camera config. `/login` serves a `login.html` from
+  `EnableAerie`, so a standalone token-protected node has them even without
+  `nvr.config`. `/login` serves a `login.html` from
   `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
   (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
   401/429 errors, honours a safe local `?next=` path, and links back to
@@ -130,7 +128,7 @@ the UI in a Node stage before the Go binary.
   `useSystemDetails`, `lib/live.ts`, the Settings client
   (`web/src/pages/settings/api.ts`) and Debug's direct `/api/version` fetch
   all share `redirectToLogin()` in `api.ts`, which redirects once to
-  `/login?next=<current path and hash>`. The static HTML pages
+  `/login?next=<current path and hash>`. The static pages
   (`/aerie/settings`, `/aerie/mesh`) redirect unauthenticated requests to
   `/login?next=<request path and query>` as well.
 
@@ -169,18 +167,18 @@ deduplicates the browser's `hashchange` event that follows the router update,
 so deep-linked events and in-flight fetches are not reset twice; without a
 router (unit tests) the same pages fall back to `hashchange`/`popstate`.
 
-static pages served under `/aerie/` (which load `menu.js`) point their status
-bar Storage and Memory links at `/aerie/#/settings?tab=storage` and
-`/aerie/#/settings?tab=memory`, so they open the React Settings tabs on a
-standalone node instead of a missing `/settings` page. static pages outside
-`/aerie/` keep `/settings#storage` and `/settings#memory`.
+Pages served by the static routes under `/aerie/` (which load `menu.js`) point
+their status bar Storage and Memory links at `/aerie/#/settings?tab=storage`
+and `/aerie/#/settings?tab=memory`, so they open the React Settings tabs on a
+standalone node instead of a missing `/settings` page. Pages served from
+`nvr.ui_dir` outside `/aerie/` keep `/settings#storage` and `/settings#memory`.
 
-static routes stay available:
+Static UI routes:
 
 | Server route | Behavior |
 |---|---|
-| `GET /aerie/settings` | static `web/settings.html` (session required when `api.token` is set; unauthenticated requests redirect to `/login?next=%2Faerie%2Fsettings` with any query kept), `no-store` + CSP `frame-ancestors 'self'`; back link → `/aerie/`. |
-| `GET /aerie/mesh` | static `web/mesh.html` (same auth/headers); back link → `/aerie/`. |
+| `GET /aerie/settings` | Static `web/settings.html` (session required when `api.token` is set; unauthenticated requests redirect to `/login?next=%2Faerie%2Fsettings` with any query kept), `no-store` + CSP `frame-ancestors 'self'`; back link → `/aerie/`. |
+| `GET /aerie/mesh` | Static `web/mesh.html` (same auth/headers); back link → `/aerie/`. |
 | `GET /aerie/storage` | `302` → `/aerie/#/settings?tab=storage` (the React Settings storage tab). |
 | `GET /aerie/menu.js`, `/aerie/style.css`, `/aerie/logo.svg` | Static page assets, `Cache-Control: no-cache`. |
 | `GET /aerie/` | Built React app (`web/dist`), `no-store` + `X-Frame-Options: SAMEORIGIN`; assets immutable. |
@@ -316,9 +314,9 @@ static routes stay available:
   rates from other mesh members are not attributed to this node. Missing
   overview counters read "overview unavailable" rather than a platform limit,
   and Camera FPS explains when no camera streams locally. Optional extended
-  endpoints are probed and each has its own 6 s timeout and settlement, so one
-  hung endpoint cannot block version, history, days, storage or logs; on a
-  standalone node without `nvr.config` the page shows one honest
+  stats endpoints are probed and each has its own 6 s timeout and settlement,
+  so one hung endpoint cannot block version, history, days, storage or logs;
+  on a standalone node without `nvr.config` the page shows one honest
   "Not available – extended stats API is off" notice instead of raw 404s.
 - **Mesh** shows the mesh overview from `/api/aerie/overview` every 2s:
   summary, wire map, node cards and links/cameras/queues/uploads tables.
@@ -351,50 +349,42 @@ static routes stay available:
   per-camera and motion sensitivity (threshold/contour area) changes do.
   `document.title` is "Detection - Aerie" while mounted.
 - **Settings** has Cameras, Storage, Memory and Features tabs talking to the
-  node's JSON API plus client UI preferences and read-only views of the
-  NVR config; the full view list is in the Settings section below. The
-  static page at `/aerie/settings` stays served unchanged for embedded
-  links.
+  node's JSON API plus client UI preferences and read-only views of the node
+  configuration; the full view list is in the Settings section below. The
+  static `/aerie/settings` page stays served unchanged for embedded links.
 - **NotFound** is the styled 404 inside the shell for unknown hash routes.
 
-## Scope decision: Faces, Explore and Export
+## Scope: faces, explore and export
 
-The deployed box at `10.10.10.2:5080` serves the **static UI** at `/`,
-which shows additional pages: **Explore** (`/explore`), **Export**
-(`/export`) and **Faces** (`/faces`, only when the NVR config enables
-`face_recognition`; the live box does). Aerie's backend has no face
-recognition or exports; `/api/faces` is a empty `{}` placeholder.
-Aerie's own React IA is deliberately the eight screens above (Live, Events,
-Playback, Review, Detection, System, Mesh, Settings) and does not include a
-dead Faces, Explore or Export screen. If face recognition / exports are implemented later,
-they should arrive with their real backend endpoints and screens; see
-`docs/FEATURES.md`.
+Aerie's UI is deliberately the eight screens above (Live, Events, Playback,
+Review, Detection, System, Mesh, Settings). Dedicated Faces, Explore and
+Export screens are not part of it yet. Face detection, the face library and
+people counting are implemented in the backend (`/api/aerie/faces`,
+`/api/aerie/people`; see [FACES.md](FACES.md)); `/api/faces` is an empty `{}`
+placeholder. If exports or dedicated screens are added later, they should
+arrive with their real backend endpoints and UI; see `docs/FEATURES.md`.
 
 ## Theming
 
 Theme is `light`, `dark` or `system`. `main.tsx` / `ThemeProvider` read
-`localStorage["aerie-ui-theme"]` first, then the static UI theme key
-(`ALT_THEME_KEY` in `theme.tsx`), then `prefers-color-scheme` in `system` mode. Both
-plain modes (`"dark"`) and the JSON value
-(`{"theme":"dark","colorScheme":"blue"}`) are accepted; storage access is
+`localStorage["aerie-ui-theme"]`, then `prefers-color-scheme` in `system` mode.
+Both plain modes (`"dark"`) and a JSON theme value such as
+`{"theme":"dark","colorScheme":"blue"}` are accepted; storage access is
 guarded so private mode/sandboxed frames do not throw. The chosen mode is
-written as a plain string to `aerie-ui-theme`, which the static pages read
-(their inline scripts parse both keys and JSON too). An inline script in
-`web/index.html` sets `data-theme` and `color-scheme` before the bundle loads
-to avoid a light flash, and `theme-color` metas exist for light/dark. In
+written as a plain string to `aerie-ui-theme`, which the static pages read as
+well (their inline scripts parse both plain and JSON values). An inline script
+in `web/index.html` sets `data-theme` and `color-scheme` before the bundle
+loads to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.
 
-The approved new-UI palette is **slate surfaces with Aerie teal**
-(`theme.tsx` `colorPrimary` and shell CSS variables). This is an accepted
-intentional divergence from the blue (`#4d6ef5` selected nav / `#257de0`
-blue accent); the shell does not switch back to blue. Filled interactive
-controls use the contrast-corrected teal `#0f766e` (5.47:1 with white text;
-dark active fills `#115e59`, 7.58:1) for the active rail/drawer link, skip
-link, Settings active tab, primary buttons, checked switches and the
-`Go to Live` empty-state link, so every filled control clears WCAG AA. The
-original `#14b8a6` remains the decorative teal accent (timeline, charts, hero
-lines). Focus rings are `#0f766e` on light surfaces and `#2dd4bf` on dark
-ones (≥3:1 non-text contrast).
+The palette is **slate surfaces with Aerie teal** (`theme.tsx` `colorPrimary`
+and shell CSS variables). Filled interactive controls use the
+contrast-corrected teal `#0f766e` (5.47:1 with white text; dark active fills
+`#115e59`, 7.58:1) for the active rail/drawer link, skip link, Settings active
+tab, primary buttons, checked switches and the `Go to Live` empty-state link,
+so every filled control clears WCAG AA. The teal `#14b8a6` remains the
+decorative accent (timeline, charts, hero lines). Focus rings are `#0f766e` on
+light surfaces and `#2dd4bf` on dark ones (≥3:1 non-text contrast).
 
 Semantic tokens are contrast-corrected in both themes: light `colorInfo
 #0369a1`, `colorSuccess #15803d`, `colorWarning #b45309`, `colorError
@@ -407,8 +397,8 @@ overrides give Ant Design's filled status and preset tags (`default`, `blue`,
 `geekblue`, `gold`, `orange`, `green`, `purple`, `success`, `processing`,
 `warning`, `error`) ≥4.5:1 text/background pairs in both themes. The status
 bar keeps the live red state, darkened for light surfaces (`#b91c1c`; dark
-keeps `#eb6263`). `docs/UI.md` used to say `#0aac8b`; the primary fill token
-is now `#0f766e` with `#14b8a6` retained as the decorative accent.
+keeps `#eb6263`). The primary fill token is `#0f766e` with `#14b8a6` as the
+decorative accent.
 
 ## Settings
 
@@ -438,12 +428,12 @@ unsaved-changes confirmation before leaving.
 | Notifications | `?page=notifications` | read-only notification config |
 | Plus | `?page=plus` | read-only service state and snapshot configuration |
 
-The static fragment bookmarks still work: `/aerie/#cameras`, `/aerie/#storage`,
+The section-fragment bookmarks still work: `/aerie/#cameras`, `/aerie/#storage`,
 `/aerie/#memory` and `/aerie/#features` redirect to the canonical Settings
 deep link (`#/settings?tab=memory`, etc.), and the trailing-fragment form
 `#/settings#features` is normalised to `#/settings?tab=features` on mount.
 A default `storage` view omits `tab` from the hash when the page writes it;
-the static `/aerie/storage` server redirect keeps `?tab=storage`. Every
+the `/aerie/storage` server redirect keeps `?tab=storage`. Every
 other view appears in the URL so reload and deep links keep the view. The
 four camera-scoped pages keep `?camera=<name>` and share a camera selector:
 once `GET /api/config` has loaded, a missing `?camera=` is filled with the
@@ -502,8 +492,8 @@ selection between the 13 sections.
 
 ### UI preferences (`?page=ui`)
 
-Stored only in this browser's `localStorage` with the same key names and
-JSON values (defaults from the static UI):
+Stored only in this browser's `localStorage` with these key names and JSON
+values (defaults shown):
 
 | Key | Default | Control |
 |---|---|---|

@@ -1,6 +1,6 @@
 // Formatting helpers shared by the Settings page. Sizes in the settings API
 // use decimal gigabytes (1e9) for storage quotas and binary megabytes for
-// memory limits, as the static page did.
+// memory limits.
 
 export const GB = 1e9;
 export const MB = 1 << 20;

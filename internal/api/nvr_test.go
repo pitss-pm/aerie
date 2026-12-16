@@ -129,8 +129,8 @@ func TestNVR(t *testing.T) {
 	}
 }
 
-// Aerie's own pages and API work without any NVR configuration; only the
-// extended API is added by EnableNVR.
+// Aerie's own pages and API work without an nvr.config; only the extended
+// NVR API is added by EnableNVR.
 func TestAeriePagesWithoutNVR(t *testing.T) {
 	cfg, err := config.Parse([]byte("node: {id: n}"))
 	if err != nil {
@@ -153,7 +153,7 @@ func TestAeriePagesWithoutNVR(t *testing.T) {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
 	}
-	// The read-only node facts are served without the NVR configuration,
+	// The read-only node facts are served without nvr.config,
 	// so the Settings read-only views work on a standalone node.
 	for p, want := range map[string]string{
 		"/api/version": "0.16.3-aerie",

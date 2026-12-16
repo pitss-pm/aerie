@@ -151,12 +151,12 @@ type DiscoveryConfig struct {
 	Networks []string `yaml:"networks,omitempty"`
 }
 
-// NVRConfig turns on the extended API and static web UI.
+// NVRConfig turns on the extended NVR API and the optional static web UI.
 type NVRConfig struct {
-	// Config is an NVR config.yml. Its cameras fill the pool when the
+	// Config is the path to an NVR config.yml. Its cameras fill the pool when the
 	// pool lists none.
 	Config string `yaml:"config"`
-	// UIDir is a built copy of the web UI.
+	// UIDir is a directory with a built static web UI, served at /.
 	UIDir string `yaml:"ui_dir"`
 }
 
@@ -358,8 +358,8 @@ type CameraConfig struct {
 // defaults are the standard ones.
 type MotionConfig struct {
 	Enabled *bool `yaml:"enabled,omitempty"`
-	// FPS, Width and Height are what the camera is analysed at (the NVR's
-	// detect section).
+	// FPS, Width and Height are what the camera is analysed at (the
+	// detect section of the config).
 	FPS    int `yaml:"fps,omitempty"`
 	Width  int `yaml:"width,omitempty"`
 	Height int `yaml:"height,omitempty"`
@@ -482,17 +482,17 @@ func (m MotionConfig) validate() error {
 	return nil
 }
 
-// FFmpegConfig mirrors the ffmpeg section.
+// FFmpegConfig is the ffmpeg section of an NVR config.
 type FFmpegConfig struct {
 	GlobalArgs StringOrList `yaml:"global_args"`
 	InputArgs  StringOrList `yaml:"input_args"`
 	OutputArgs StringOrList `yaml:"output_args"`
-	// Inputs is accepted for the config format: the input with the
+	// Inputs is accepted in the standard NVR format: the input with the
 	// "record" role (or the first one) is used when url is empty.
 	Inputs []FFmpegInput `yaml:"inputs"`
 }
 
-// FFmpegInput is an input in the standard style.
+// FFmpegInput describes one ffmpeg input.
 type FFmpegInput struct {
 	Path      string       `yaml:"path"`
 	Roles     []string     `yaml:"roles"`
@@ -763,7 +763,7 @@ func (p *PoolConfig) ApplyDefaults() {
 			}
 		}
 		if cam.Segment.Duration == 0 {
-			// record presets use 10 second segments.
+			// The record presets use 10 second segments.
 			cam.Segment.Duration = Duration(10 * time.Second)
 		}
 		if cam.Segment.MaxDuration == 0 {

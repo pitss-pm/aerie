@@ -55,11 +55,11 @@ function locationFromQuery(query: string): SettingsLocation | undefined {
   return undefined;
 }
 
-// settingsTabFromHash recognises the older links that kept only the section as
-// a fragment: #memory and #/settings#features. The React router handles
-// #/memory itself with redirect routes; this also normalises the trailing
-// form once Settings has mounted.
-export function settingsTabFromHash(hash: string): SettingsTab | undefined {
+// tabFromFragment recognises links that keep only the section as a fragment:
+// #memory and #/settings#features. The React router handles #/memory itself
+// with redirect routes; this also normalises the trailing form once Settings
+// has mounted.
+export function tabFromFragment(hash: string): SettingsTab | undefined {
   if (!hash) return undefined;
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!raw) return undefined;
@@ -92,8 +92,7 @@ export function parseSettingsHash(hash: string): SettingsLocation {
 }
 
 // parseSettingsLocation reads a React Router location for Settings. A trailing
-// static fragment (#/settings#memory) arrives in hash while the path is
-// /settings.
+// fragment (#/settings#memory) arrives in hash while the path is /settings.
 export function parseSettingsLocation(pathname: string, search: string, hash: string): SettingsLocation {
   const segment = pathname.replace(/^\/+|\/+$/g, "");
   if (segment === "settings" || segment === "") {
@@ -128,17 +127,17 @@ function hashBase(hash: string): string {
 }
 
 // SettingsNavAdapter is what Settings.tsx renders with: the location the URL
-// currently names, whether it is a static form that should be normalised, and
-// a replace that writes the canonical hash.
+// currently names, whether it is a trailing-fragment form that should be
+// normalised, and a replace that writes the canonical hash.
 export type SettingsNavAdapter = {
   location: SettingsLocation;
-  staticView: boolean;
+  normalize: boolean;
   replace: (next: SettingsLocation) => void;
 };
 
-function readHashNav(): { location: SettingsLocation; staticView: boolean } {
+function readHashNav(): { location: SettingsLocation; normalize: boolean } {
   const hash = typeof window === "undefined" ? "" : window.location.hash;
-  return { location: parseSettingsHash(hash), staticView: settingsTabFromHash(hash) !== undefined };
+  return { location: parseSettingsHash(hash), normalize: tabFromFragment(hash) !== undefined };
 }
 
 // useHashSettingsNav is the router-less adapter used by unit tests and any
@@ -158,7 +157,7 @@ export function useHashSettingsNav(): SettingsNavAdapter {
   }, []);
 
   const replace = useCallback((next: SettingsLocation) => {
-    setState({ location: next, staticView: false });
+    setState({ location: next, normalize: false });
     if (typeof window === "undefined") return;
     const hash = settingsHash(hashBase(window.location.hash), next);
     try {

@@ -42,7 +42,7 @@ import {
   isCameraPage,
   isSettingsPage,
   isSettingsTab,
-  settingsTabFromHash,
+  tabFromFragment,
   parseSettingsLocation,
   sameSettingsLocation,
   settingsHash,
@@ -91,14 +91,14 @@ function RouterSettingsShell() {
   const navigate = useNavigate();
   const { pathname, search, hash } = location;
   const url = useMemo(() => parseSettingsLocation(pathname, search, hash), [pathname, search, hash]);
-  const staticView = hash !== "" && settingsTabFromHash(hash) !== undefined;
+  const normalize = hash !== "" && tabFromFragment(hash) !== undefined;
   const replace = useCallback(
     (next: SettingsLocation) => {
       navigate(settingsHash("#/settings", next).slice(1), { replace: true });
     },
     [navigate],
   );
-  const nav = useMemo<SettingsNavAdapter>(() => ({ location: url, staticView, replace }), [url, staticView, replace]);
+  const nav = useMemo<SettingsNavAdapter>(() => ({ location: url, normalize, replace }), [url, normalize, replace]);
   return <SettingsPage nav={nav} />;
 }
 
@@ -165,13 +165,13 @@ function SettingsPage({ nav }: { nav: SettingsNavAdapter }) {
     [nav],
   );
 
-  // static trailing fragments (#/settings#memory) are normalised once the
+  // Trailing section fragments (#/settings#memory) are normalised once the
   // page has mounted so the URL carries the canonical ?tab= deep link. In
-  // app navigation into a static URL, normalise to the parsed incoming
+  // app navigation into a trailing-fragment URL, normalise to the parsed incoming
   // location (not the stale visible view) unless the unsaved guard is going
   // to reject it.
   useEffect(() => {
-    if (!nav.staticView) return;
+    if (!nav.normalize) return;
     if (dirty && !sameSettingsLocation(nav.location, shown)) return;
     nav.replace(nav.location);
   }, [nav, shown, dirty]);

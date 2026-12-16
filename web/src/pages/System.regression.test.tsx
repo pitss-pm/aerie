@@ -254,7 +254,7 @@ describe("System page regression", () => {
     render(<System />);
 
     expect(await screen.findByRole("heading", { name: "System" }, { timeout: 3000 })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText("extended stats API is off on this node")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Extended stats API is off on this node")).toBeInTheDocument());
     expect(window.location.hash).toBe("#/system");
     expect(screen.queryByText("Mesh")).not.toBeInTheDocument();
     expect(screen.getAllByText("standalone").length).toBeGreaterThanOrEqual(1);

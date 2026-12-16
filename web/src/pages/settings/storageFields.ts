@@ -1,5 +1,4 @@
-// Storage backends the page can edit, and the fields each one needs. This is
-// the same map the static Settings page used.
+// Storage backends the page can edit, and the fields each one needs.
 
 import type { SettingsData } from "./types";
 
@@ -67,8 +66,8 @@ export function formFor(settings: SettingsData, kind: string) {
   return settings.kinds.find((k) => k.type === kind);
 }
 
-// initialFields fills the editor when a kind is selected, the same way the
-// static drawFields() built its inputs from the saved form for that kind.
+// initialFields fills the editor when a kind is selected, building its inputs
+// from the saved form for that kind.
 export function initialFields(settings: SettingsData, kind: string): FieldValues {
   const form = formFor(settings, kind);
   const out: FieldValues = {};

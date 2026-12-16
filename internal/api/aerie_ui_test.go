@@ -207,10 +207,10 @@ func TestStandaloneLogin(t *testing.T) {
 	}
 }
 
-// With a ui_dir, /login still serves the configured login.html.
+// With a ui_dir, /login serves the login.html from that directory.
 func TestConfiguredLoginPageServed(t *testing.T) {
 	ui := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ui, "login.html"), []byte(`<p>sign in /BASE_PATH/assets/a.js</p>`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(ui, "login.html"), []byte(`<p>configured sign in /BASE_PATH/assets/a.js</p>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s := newTestAPI(t)
@@ -222,14 +222,14 @@ func TestConfiguredLoginPageServed(t *testing.T) {
 	s.EnableNVR(fc, ui, slog.New(slog.DiscardHandler))
 	r := getPath(s, "/login")
 	body := readBody(t, r)
-	if r.StatusCode != http.StatusOK || !strings.Contains(body, "sign in") || strings.Contains(body, "/BASE_PATH") {
+	if r.StatusCode != http.StatusOK || !strings.Contains(body, "configured sign in") || strings.Contains(body, "/BASE_PATH") {
 		t.Fatalf("/login with ui_dir: %d %q", r.StatusCode, body)
 	}
 }
 
-// The static storage redirect lands in the React Settings storage tab, and the
+// The storage redirect lands in the React Settings storage tab, and the
 // static pages' back links return to the React app.
-func TestStaticRedirectsAndLinks(t *testing.T) {
+func TestRedirectsAndLinks(t *testing.T) {
 	s := newTestAPI(t)
 	s.EnableAerie(slog.New(slog.DiscardHandler))
 	if r := getPath(s, "/aerie/storage"); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/aerie/#/settings?tab=storage" {

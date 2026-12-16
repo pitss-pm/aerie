@@ -1,6 +1,6 @@
 // The Mesh page tables: Links, Cameras, Queues by camera, Uploads in
-// progress and Upload log. Sections without rows are left out, as on the
-// static page, except Cameras which always shows its (possibly empty) table.
+// progress and Upload log. Sections without rows are left out, except Cameras
+// which always shows its (possibly empty) table.
 import { useId, type ReactNode } from "react";
 import { Card, Table, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";

@@ -131,28 +131,28 @@ func TestExtrasAPI(t *testing.T) {
 	// empty maps and default sensitivity.
 	w = do("PUT", "/api/aerie/settings/extras", `{"motion":true,"detection":false,"events":true}`)
 	if w.Code != http.StatusOK {
-		t.Fatalf("put static extras: %d %s", w.Code, w.Body.String())
+		t.Fatalf("put older extras: %d %s", w.Code, w.Body.String())
 	}
 	if !n.DetectionEnabledOn() || !n.MotionOn() || n.DetectionOn() || !n.EventsOn() {
-		t.Fatalf("static payload switches: %+v", n.Extras())
+		t.Fatalf("older payload switches: %+v", n.Extras())
 	}
 	if n.Extras().Sensitivity != (config.SensitivitySetting{}) {
-		t.Fatalf("static payload sensitivity: %+v", n.Extras().Sensitivity)
+		t.Fatalf("older payload sensitivity: %+v", n.Extras().Sensitivity)
 	}
 	got = extras()
 	if got["enabled"] != true || got["detection"] != false {
-		t.Fatalf("static extras: %v", got)
+		t.Fatalf("older extras: %v", got)
 	}
 	for _, key := range []string{"types", "cameras"} {
 		m, ok := got[key].(map[string]any)
 		if !ok || len(m) != 0 {
-			t.Fatalf("%s after static payload should be {}: %#v", key, got[key])
+			t.Fatalf("%s after older payload should be {}: %#v", key, got[key])
 		}
 	}
 	sens = sensitivity(got)
 	if sens["motion_threshold"] != float64(30) || sens["motion_contour_area"] != float64(10) ||
 		sens["detection_min_share"] != 0.001 || sens["detection_min_area"] != float64(0) {
-		t.Fatalf("static payload sensitivity defaults: %#v", sens)
+		t.Fatalf("older payload sensitivity defaults: %#v", sens)
 	}
 
 	// A partial sensitivity block fills the rest with defaults.
@@ -361,21 +361,21 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		t.Fatalf("boundary extras stored: %+v", n.Extras())
 	}
 
-	// A static payload without people, groups or the face fields keeps the
+	// An older payload without people, groups or the face fields keeps the
 	// counter off, clears groups and fills the defaults.
 	w = do("PUT", "/api/aerie/settings/extras", `{"enabled":true,"motion":true,"detection":true,"events":true}`)
 	if w.Code != http.StatusOK {
-		t.Fatalf("static extras: %d %s", w.Code, w.Body.String())
+		t.Fatalf("older extras: %d %s", w.Code, w.Body.String())
 	}
 	got = extras()
 	if got["people"] != false {
-		t.Fatalf("static payload enabled people: %v", got["people"])
+		t.Fatalf("older payload enabled people: %v", got["people"])
 	}
 	if groups, ok := got["groups"].(map[string]any); !ok || len(groups) != 0 {
-		t.Fatalf("static payload did not clear groups: %#v", got["groups"])
+		t.Fatalf("older payload did not clear groups: %#v", got["groups"])
 	}
 	sens = sensOf(got)
 	if sens["face_min_size"] != float64(24) || sens["people_min_similarity"] != 0.70 || sens["people_window_seconds"] != float64(30) {
-		t.Fatalf("static payload face defaults: %#v", sens)
+		t.Fatalf("older payload face defaults: %#v", sens)
 	}
 }

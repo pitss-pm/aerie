@@ -386,7 +386,7 @@ describe("Playback config clock and timezone (PLAYBACK-7)", () => {
 
     fireEvent.click(screen.getByText("10:00:00 AM").closest("tr") as HTMLElement);
     expect(screen.getByText("front · 10:00:00 AM – 10:30:00 AM")).toBeInTheDocument();
-    // The shared timeline's labels, pill, status and aria text are rewritten into the configured clock.
+    // The shared timeline's labels, pill, status and aria text are converted to the configured clock.
     expect(await screen.findByText("Cursor 10:00:00 AM")).toBeInTheDocument();
     expect(document.querySelector(".timeline-cursor-pill")?.textContent).toBe("10:00:00 AM");
     expect(screen.getByRole("slider", { name: "Recording timeline" })).toHaveAttribute(

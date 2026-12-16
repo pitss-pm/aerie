@@ -1,6 +1,5 @@
-// Formatting and content for the bottom status bar matches the static UI:
-// the deployed static menu.js bar (5ff565a:internal/api/web/menu.js:92-158), so
-// the strings, thresholds and titles match the live UI exactly.
+// Formatting and content for the bottom status bar: strings, thresholds and
+// titles for the live node overview.
 import type { NodeLoad, Overview, OverviewNode, OverviewStorage } from "../hooks/useSystemOverview";
 
 export type BarIconName = "storage" | "cpu" | "disk" | "net" | "mesh";
@@ -15,7 +14,7 @@ export type BarItem = {
   bad: boolean;
 };
 
-// The live bar links to the static pages; the React shell uses its own routes.
+// The bar links to the app's own routes.
 export const STORAGE_TO = "/settings?tab=storage";
 export const MEMORY_TO = "/settings?tab=memory";
 export const MESH_TO = "/mesh";

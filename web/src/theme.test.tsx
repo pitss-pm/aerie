@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe("parseStoredTheme", () => {
-  it("accepts plain modes and the JSON value", () => {
+  it("accepts plain modes and a JSON theme value", () => {
     expect(parseStoredTheme("light")).toBe("light");
     expect(parseStoredTheme("dark")).toBe("dark");
     expect(parseStoredTheme("system")).toBe("system");

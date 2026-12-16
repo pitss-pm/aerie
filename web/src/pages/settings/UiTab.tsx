@@ -1,5 +1,5 @@
 // UI tab: client-side preferences kept in this browser only. The option set,
-// defaults, labels and help copy follow the static UI settings view.
+// defaults, labels and help copy follow the standard settings layout.
 
 import { useState } from "react";
 import { Alert, Button, Card, Divider, Select, Switch, Typography } from "antd";

@@ -1,5 +1,5 @@
 // Shell behavior that spans routes and the Go server: sign in/out, static
-// static redirects/links, theme interop/anti-flash and cache headers.
+// redirects/links, theme interop/anti-flash and cache headers.
 import { expect, test } from "@playwright/test";
 
 test.describe("cache and security headers", () => {

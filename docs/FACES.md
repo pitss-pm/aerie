@@ -1,10 +1,9 @@
 # Faces, people counter and camera groups
 
 Aerie finds faces in event pictures, clusters them into known people and
-unknown faces, and uses the same observations for a people counter. It is
-modelled on Immich's face pipeline, implemented in pure Go in this backend:
-there is no separate face service, no Python and no model download at
-runtime.
+unknown faces, and uses the same observations for a people counter. The
+pipeline is implemented in pure Go in this backend: there is no separate face
+service, no Python and no model download at runtime.
 
 ```
 event picture ─► detect faces ─► crop + align/embed ─► match known people

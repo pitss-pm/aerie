@@ -87,7 +87,7 @@ describe("LogsPanel", () => {
     expect(key).toHaveAttribute("title", longKey);
   });
 
-  it("shows the stats-off notice for server history and node log without raw errors", () => {
+  it("shows the extended-off notice for server history and node log without raw errors", () => {
     render(
       <LogsPanel
         overview={richOverview}
@@ -95,7 +95,7 @@ describe("LogsPanel", () => {
           history: [],
           recordingDays: [],
           statsApiAvailable: false,
-          statsError: "Not available – extended stats API is off on this node.",
+          statsApiError: "Not available – extended stats API is off on this node.",
         }}
       />,
     );

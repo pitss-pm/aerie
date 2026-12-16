@@ -532,14 +532,14 @@ test.describe("SHELL-R3-10 static status bar links", () => {
     await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=memory$/);
     await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
 
-    // A static page still keeps the /settings#storage|memory links.
-    await page.route("**/static-bar", (route) =>
+    // A page outside /aerie/ still keeps the /settings#storage|memory links.
+    await page.route("**/static-ui-page", (route) =>
       route.fulfill({
         contentType: "text/html",
         body: '<!doctype html><html><body><div id="pageRoot"></div><script src="/aerie/menu.js" defer></script></body></html>',
       }),
     );
-    await page.goto("/static-bar");
+    await page.goto("/static-ui-page");
     await expect(page.locator("#aerie-bar a").nth(0)).toHaveAttribute("href", "/settings#storage");
     await expect(page.locator("#aerie-bar a").nth(1)).toHaveAttribute("href", "/settings#memory");
   });

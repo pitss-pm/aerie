@@ -20,7 +20,7 @@ func TestExampleConfigParses(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := c.Pool.Cameras["driveway"].URL; got != "rtsp://192.168.1.21:554/h264Preview_01_main" {
-		t.Errorf("config input not used: %q", got)
+		t.Errorf("configured input not used: %q", got)
 	}
 	if c.Pool.Cameras["driveway"].EffectiveSource() != "ffmpeg" {
 		t.Error("input_args should select ffmpeg")

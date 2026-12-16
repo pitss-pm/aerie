@@ -1,6 +1,5 @@
-// Package nvr implements the configuration model: it reads its
-// config.yml and renders the document that its web UI and API clients expect
-// from /api/config.
+// Package nvr implements the NVR configuration model: it reads a config.yml
+// and renders the document returned by /api/config.
 package nvr
 
 import (
@@ -21,8 +20,8 @@ import (
 	"aerie/internal/redact"
 )
 
-// defaults.json is the configuration model output for
-// an empty configuration, with the per camera defaults under "camera".
+// defaults.json is the resolved default configuration for an empty
+// configuration, with the per camera defaults under "camera".
 //
 //go:embed defaults.json
 var defaultsJSON []byte
@@ -43,7 +42,7 @@ var inherited = []string{"audio", "birdseye", "detect", "face_recognition", "ffm
 // envRef reads Aerie's {AERIE_*} environment references.
 var envRef = regexp.MustCompile(`\{AERIE_[A-Za-z0-9_]+\}`)
 
-// Parse resolves an NVR config.yml.
+// Parse resolves a config.yml.
 func Parse(raw []byte) (*Config, error) {
 	var user object
 	if err := yaml.Unmarshal(raw, &user); err != nil {
@@ -178,7 +177,7 @@ func camera(name string, template, global, user object) (object, error) {
 	return cam, nil
 }
 
-// tab10 is the matplotlib palette used for label colours.
+// tab10 is the matplotlib palette used to colour labels.
 var tab10 = []any{rgb(31, 119, 180), rgb(255, 127, 14), rgb(44, 160, 44), rgb(214, 39, 40), rgb(148, 103, 189),
 	rgb(140, 86, 75), rgb(227, 119, 194), rgb(127, 127, 127), rgb(188, 189, 34), rgb(23, 190, 207)}
 
@@ -252,7 +251,7 @@ func (c *Config) Labels() []string {
 }
 
 // Pool derives the cameras to record: the input with the record role, and
-// upload only where the NVR would record.
+// upload only where the configuration enables recording.
 func (c *Config) Pool() map[string]config.CameraConfig {
 	out := map[string]config.CameraConfig{}
 	for _, name := range c.Cameras {
@@ -271,7 +270,7 @@ func (c *Config) Pool() map[string]config.CameraConfig {
 	return out
 }
 
-// RetainDays is how long the NVR would keep a camera's recordings.
+// RetainDays is how long the configuration keeps a camera's recordings.
 func (c *Config) RetainDays(name string) float64 {
 	d, _ := section(section(section(section(c.doc, "cameras"), name), "record"), "retain")["days"].(float64)
 	return max(d, 0)

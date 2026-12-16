@@ -102,7 +102,7 @@ describe("useSystemDetails", () => {
     expect(result.current.details.logsError).toBe("Unexpected answer");
   });
 
-  it("treats a standalone node with 404 extended routes and Aerie-shaped stats as stats off", async () => {
+  it("treats a standalone node with 404 extended routes and Aerie-shaped stats as extended stats off", async () => {
     const standaloneStatus = { ...richStatus, node: "solo" };
     const fetchMock = stubFetch((url) => {
       switch (url) {
@@ -119,7 +119,7 @@ describe("useSystemDetails", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.current.details.statsApiAvailable).toBe(false);
-    expect(result.current.details.statsError).toContain("extended stats API is off");
+    expect(result.current.details.statsApiError).toContain("extended stats API is off");
     expect(result.current.details.version).toBeUndefined();
     expect(result.current.details.versionError).toBeUndefined();
     expect(result.current.details.stats).toBeUndefined();

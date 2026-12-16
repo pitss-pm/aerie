@@ -27,7 +27,7 @@ function safeSet(key: string, value: string) {
   }
 }
 
-// parseStoredTheme accepts a plain mode and the JSON value.
+// parseStoredTheme accepts a plain mode and a JSON theme value.
 export function parseStoredTheme(raw: string | null | undefined): Mode | null {
   if (!raw) return null;
   const text = raw.trim();
@@ -58,13 +58,12 @@ function systemDark(): boolean {
 }
 
 // themeTokens returns the Ant Design token overrides for the active theme.
-// The approved new-UI design system is slate surfaces with Aerie's teal hue:
+// The design system is slate surfaces with Aerie's teal hue:
 // filled interactive controls use the darker teal (#0f766e, 5.47:1 with white)
 // so buttons, switches and active controls clear WCAG AA, while #14b8a6 stays
-// the decorative teal accent. This is an accepted divergence from the static
-// blue (#4d6ef5/#257de0); see docs/UI.md and docs/FEATURES.md. Semantic status
-// colours, secondary copy, hints and placeholders also clear 4.5:1 on the
-// surfaces they appear on in both themes.
+// the decorative teal accent. Semantic status colours, secondary copy, hints
+// and placeholders also clear 4.5:1 on the surfaces they appear on in both
+// themes. See docs/UI.md.
 export function themeTokens(dark: boolean) {
   return {
     colorPrimary: "#0f766e",

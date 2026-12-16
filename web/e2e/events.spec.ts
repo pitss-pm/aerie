@@ -930,7 +930,7 @@ test("offers camera groups and sub-labels from config and the full lists", async
   await expect(page.locator(OPTION).filter({ hasText: /^vip$/ })).toBeVisible();
 });
 
-test("accepts static aliases, preserves unknown params and Back restores previous filters", async ({ page }) => {
+test("accepts short aliases, preserves unknown params and Back restores previous filters", async ({ page }) => {
   await mockEvents(page, { events: [person, car] });
   await page.goto("/aerie/#/events?event_id=ev-1");
   await expect(page.locator(".ant-drawer-open")).toBeVisible();

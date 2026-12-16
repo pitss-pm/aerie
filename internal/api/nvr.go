@@ -27,15 +27,15 @@ import (
 )
 
 const (
-	// compatVersion is the version of the API that the web UI expects.
-	compatVersion = "0.16.3"
+	// apiVersion is the version of the API that the web UI expects.
+	apiVersion    = "0.16.3"
 	sessionCookie = "aerie_session"
 	sessionLength = 24 * time.Hour
 	maxTranscodes = 6
 )
 
-// nvrAPI is the extended HTTP and websocket API. See
-// docs/FEATURES.md for what is implemented.
+// nvrAPI serves the extended HTTP and websocket API. See
+// docs/FEATURES.md for the feature status.
 type nvrAPI struct {
 	s       *Server
 	base    *nvr.Config // as the file has it; see conf
@@ -46,7 +46,7 @@ type nvrAPI struct {
 
 	transcodes chan struct{}
 	clips      *clipCache[*live.Clip] // parsed recordings shared by the segments cut from them
-	extended bool // the extended API is on as well
+	extended   bool                   // the extended NVR API is on as well
 
 	confMu sync.Mutex
 	seen   string // the pool that cur was made for
@@ -58,7 +58,7 @@ type nvrAPI struct {
 }
 
 // EnableAerie adds Aerie's own pages and their API. Call it before serving.
-// It needs no NVR configuration: everything it adds is Aerie's own.
+// It needs no nvr.config: everything it adds is Aerie's own.
 func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 	if s.nvr != nil {
 		return s.nvr
@@ -117,7 +117,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		}
 	}
 	// Sign in and out belong to Aerie itself, so a standalone node with an API
-	// token can sign in too, not only a node with the static UI.
+	// token can sign in too, not only a node with a configured ui_dir.
 	s.mux.HandleFunc("POST /api/login", a.login)
 	s.mux.HandleFunc("GET /api/logout", a.logout)
 	s.mux.HandleFunc("GET /login", a.loginPage)
@@ -150,7 +150,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 // mountUI serves the built TypeScript app under /aerie/. A checkout where the
 // UI has not been built yet only has a placeholder in dist, so say how to
 // build it instead of serving an empty directory. Responses carry the same
-// cache and frame policy as the static UI's static handler.
+// cache and frame policy as the static UI handler.
 func mountUI(mux *http.ServeMux, dist fs.FS) {
 	if _, err := fs.Stat(dist, "index.html"); err != nil {
 		mux.HandleFunc("GET /aerie/", func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +189,7 @@ func (s *Server) EnableNVR(cfg *nvr.Config, uiDir string, log *slog.Logger) {
 	a := s.EnableAerie(log)
 	a.base, a.extended = cfg, true
 	a.confMu.Lock()
-	a.cur = nil // the cached configuration was built without the configuration file
+	a.cur = nil // the cached configuration was built without the NVR config file
 	a.confMu.Unlock()
 	s.mux.HandleFunc("/api/", s.auth(a.api))
 	s.mux.HandleFunc("GET /api/preview/{camera}/start/{start}/end/{end}", s.auth(a.previews))
@@ -278,8 +278,8 @@ func (a *nvrAPI) cookie(w http.ResponseWriter, r *http.Request, v string, age in
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
 }
 
-// loginPage serves the configured login page when ui_dir has one (so a node with
-// the static UI keeps its own sign in page), and Aerie's own page otherwise.
+// loginPage serves the login page from ui_dir when it has one (so a node with
+// a static UI directory keeps its own sign-in page), and Aerie's own page otherwise.
 func (a *nvrAPI) loginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -349,7 +349,7 @@ var emptyLists = map[string]bool{"events/explore": true, "events/search": true,
 var emptyObjects = map[string]bool{"faces": true, "timeline/hourly": true}
 
 func (a *nvrAPI) version(w http.ResponseWriter, _ *http.Request) {
-	io.WriteString(w, compatVersion+"-aerie")
+	io.WriteString(w, apiVersion+"-aerie")
 }
 
 func (a *nvrAPI) profile(w http.ResponseWriter, _ *http.Request) {
@@ -489,7 +489,7 @@ func (a *nvrAPI) stats() map[string]any {
 		"cpu_usages": map[string]any{}, "gpu_usages": map[string]any{}, "processes": map[string]any{},
 		"bandwidth_usages": map[string]any{},
 		"service": map[string]any{
-			"uptime": int(time.Since(a.started).Seconds()), "version": compatVersion + "-aerie",
+			"uptime": int(time.Since(a.started).Seconds()), "version": apiVersion + "-aerie",
 			"latest_version": "unknown", "temperatures": map[string]any{}, "last_updated": time.Now().Unix(),
 			"storage": map[string]any{"/media/aerie/recordings": stored, "/media/aerie/clips": none, "/tmp/cache": ram, "/dev/shm": none},
 		},

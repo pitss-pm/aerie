@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  settingsTabFromHash,
+  tabFromFragment,
   parseSettingsHash,
   parseSettingsLocation,
   settingsHash,
@@ -28,7 +28,7 @@ describe("parseSettingsHash", () => {
     expect(parseSettingsHash("#/settings?tab=cameras")).toEqual({ view: "cameras" });
   });
 
-  it("reads static section fragments and falls back on unknown tabs", () => {
+  it("reads section fragments and falls back on unknown tabs", () => {
     expect(parseSettingsHash("#cameras")).toEqual({ view: "cameras" });
     expect(parseSettingsHash("#storage")).toEqual({ view: "storage" });
     expect(parseSettingsHash("#memory")).toEqual({ view: "memory" });
@@ -47,7 +47,7 @@ describe("parseSettingsHash", () => {
     expect(parseSettingsHash("#/settings?page=bogus")).toEqual({ view: "storage" });
   });
 
-  it("reads static trailing fragments on the settings route and static tab paths", () => {
+  it("reads trailing fragments on the settings route and tab paths", () => {
     expect(parseSettingsHash("#/settings#memory")).toEqual({ view: "memory" });
     expect(parseSettingsHash("#/settings#features")).toEqual({ view: "features" });
     expect(parseSettingsHash("#/settings#storage")).toEqual({ view: "storage" });
@@ -58,9 +58,9 @@ describe("parseSettingsHash", () => {
       view: "debug",
       camera: "cam0",
     });
-    expect(settingsTabFromHash("#memory")).toBe("memory");
-    expect(settingsTabFromHash("#/settings#features")).toBe("features");
-    expect(settingsTabFromHash("#/settings?tab=memory")).toBeUndefined();
+    expect(tabFromFragment("#memory")).toBe("memory");
+    expect(tabFromFragment("#/settings#features")).toBe("features");
+    expect(tabFromFragment("#/settings?tab=memory")).toBeUndefined();
   });
 });
 
@@ -132,7 +132,7 @@ describe("useSettingsTab", () => {
     expect(window.location.hash).toBe("#/settings?page=users");
   });
 
-  it("opens static fragments such as #features", () => {
+  it("opens fragments such as #features", () => {
     window.history.replaceState(null, "", "/aerie/#features");
     const { result } = renderHook(() => useSettingsTab());
     expect(result.current.view).toBe("features");

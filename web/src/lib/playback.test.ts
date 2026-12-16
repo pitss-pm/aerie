@@ -485,7 +485,7 @@ describe("event day markers", () => {
 });
 
 describe("timeline clock adapter", () => {
-  it("redos 24 hour strings into 12 hour AM/PM", () => {
+  it("formats 24 hour strings as 12 hour AM/PM", () => {
     const convert = clockTextConverter({ hour12: true }, 0, 86400)!;
     expect(convert("Cursor 10:10:00")).toBe("Cursor 10:10:00 AM");
     expect(convert("10:10 – 10:15 · 5m 0s")).toBe("10:10 AM – 10:15 AM · 5m 0s");
@@ -502,7 +502,7 @@ describe("timeline clock adapter", () => {
     expect(clockTextConverter(undefined, 0, 86400)).toBeNull();
   });
 
-  it("redos strings into the configured timezone", () => {
+  it("formats strings in the configured timezone", () => {
     const [from, before] = dayBounds("2026-12-22");
     const clock = { hour12: false, timezone: "UTC" };
     const convert = clockTextConverter(clock, from, before)!;

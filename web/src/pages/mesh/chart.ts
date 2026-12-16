@@ -20,8 +20,8 @@ export const chartX = (at: number, t0: number, t1 = t0 + CHART_WINDOW_MS) =>
 
 export const chartY = (v: number, top: number) => CHART_H - 3 - (v / top) * (CHART_H - 6);
 
-// chartWindow is the fixed five-minute span ending now, like the static
-// chart: early samples sit in the right-hand part of the plot rather than
+// chartWindow is the fixed five-minute span ending now: early samples sit in
+// the right-hand part of the plot rather than
 // being stretched across the whole width.
 export function chartWindow(_points: Sample[], now: number): { t0: number; t1: number } {
   return { t0: now - CHART_WINDOW_MS, t1: now };

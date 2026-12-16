@@ -513,7 +513,7 @@ function SystemPage({ locationKey }: { locationKey?: string }) {
         <Alert
           type="info"
           showIcon
-          message="extended stats API is off on this node"
+          message="Extended stats API is off on this node"
           description="Not available – extended stats API is off for version, server stats history, recording days, per-camera storage and the node log. Aerie's own status and overview are unaffected."
         />
       )}
@@ -927,7 +927,7 @@ function SystemPage({ locationKey }: { locationKey?: string }) {
                   </Typography.Text>
                 ) : details.history.length === 0 ? (
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    No server history samples yet. The node records one about every 15 seconds while the extended API is on.
+                    No server history samples yet. The node records one about every 15 seconds while the extended stats API is on.
                   </Typography.Text>
                 ) : (
                   <Sparkline

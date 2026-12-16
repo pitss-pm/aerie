@@ -158,7 +158,7 @@ export default function LogsPanel({ overview, overviewError, details }: Props) {
             </Typography.Text>
           ) : details.history.length === 0 ? (
             <Typography.Text type="secondary">
-              No history samples yet. The node records one about every 15 seconds while the extended API is on.
+              No history samples yet. The node records one about every 15 seconds while the extended stats API is on.
             </Typography.Text>
           ) : (
             <Space direction="vertical" size={12} style={{ width: "100%" }}>

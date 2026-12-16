@@ -83,7 +83,7 @@ export default function MeshMap({ overview, lost, now }: MeshMapProps) {
   const faded = (ids: string[]) => isFaded(ids, activeChosen, liveIds);
 
   // Clamp the tooltip inside the map using its measured size and the canvas
-  // box, the way the static page does, rather than a guessed size.
+  // box rather than a guessed size.
   useLayoutEffect(() => {
     if (!tip || tipText === undefined || !tipRef.current) return;
     const el = tipRef.current;

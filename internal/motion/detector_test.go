@@ -103,8 +103,8 @@ func compare(t *testing.T, want golden, d *Detector, frames func(func([]byte) bo
 	return boxes
 }
 
-// The detector must give the expected boxes.
-func TestSameAsGolden(t *testing.T) {
+// The detector must give the boxes recorded in the golden file.
+func TestGoldenBoxes(t *testing.T) {
 	b, err := os.ReadFile("testdata/golden.json")
 	if err != nil {
 		t.Fatal(err)

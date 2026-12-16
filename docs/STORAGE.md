@@ -149,7 +149,7 @@ on Google Drive, `_aerie/settings.json` elsewhere), so it survives a restart and
 applies to the whole mesh. If it cannot be read, nothing is deleted.
 
 The oldest video goes first. `max_size` and `min_free` never touch the last
-hour. With `nvr.config`, cameras without `retain_days` take the
+hour. With `nvr.config`, cameras without `retain_days` take the configured
 `record.retain.days`. In a mesh, one node does the deleting. Only files that
 Aerie itself wrote are ever considered.
 

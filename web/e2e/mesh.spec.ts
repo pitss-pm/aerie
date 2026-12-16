@@ -668,15 +668,15 @@ test("static /aerie/mesh status bar Storage and Memory links open working settin
   await expect(page.getByRole("link", { name: "Memory", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
-test("on a static page the static status bar still links to /settings#storage and /settings#memory", async ({ page }) => {
+test("on a page outside /aerie/ the status bar still links to /settings#storage and /settings#memory", async ({ page }) => {
   await mockOverview(page, meshOverview());
-  await page.route("**/static-bar", (route) =>
+  await page.route("**/static-ui-page", (route) =>
     route.fulfill({
       contentType: "text/html",
       body: '<!doctype html><html><body><div id="pageRoot"></div><script src="/aerie/menu.js" defer></script></body></html>',
     }),
   );
-  await page.goto("/static-bar");
+  await page.goto("/static-ui-page");
   const links = page.locator("#aerie-bar a");
   await expect(links.nth(0)).toHaveAttribute("href", "/settings#storage");
   await expect(links.nth(1)).toHaveAttribute("href", "/settings#memory");

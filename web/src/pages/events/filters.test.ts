@@ -148,7 +148,7 @@ describe("address bar round trip", () => {
     expect(filtersFromQuery(query)).toEqual(f);
   });
 
-  it("accepts static names, single value synonyms and ignores bad parameters", () => {
+  it("accepts short names, single value synonyms and ignores bad parameters", () => {
     const f = filtersFromQuery(
       "camera=front&label=person&zone=porch&group=outside&sub_labels=adult&after=abc&before=-5&page=0&size=33&sort=bogus&has_clip=yes&has_snapshot=false&max_score=0.4&view=grid&columns=9",
     );
@@ -206,7 +206,7 @@ describe("address bar round trip", () => {
     expect(eventsHash("#/events?cameras=old&foo=bar&event_id=ev-9", f, "ev-1")).toBe(
       "#/events?cameras=front&labels=person&foo=bar&event=ev-1",
     );
-    // static aliases are replaced by the canonical event parameter.
+    // Short aliases are replaced by the canonical event parameter.
     expect(eventsHash("#/events?id=ev-9", emptyFilters(), "ev-9")).toBe("#/events?event=ev-9");
     expect(eventsHash("#/events", emptyFilters())).toBe("#/events");
   });

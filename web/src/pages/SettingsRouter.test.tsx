@@ -32,7 +32,7 @@ function Harness() {
         <Link to="/settings?tab=memory">router-memory</Link>
         <Link to="/settings">router-settings</Link>
         <Link to="/settings?tab=features">router-features</Link>
-        <Link to="/settings#memory">router-static-memory</Link>
+        <Link to="/settings#memory">router-old-memory</Link>
       </nav>
       <Routes>
         <Route path="/settings" element={<Settings />} />
@@ -132,7 +132,7 @@ describe("Settings with the React Router hash history", () => {
     expect(screen.getByRole("tab", { name: "Features" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("normalises static trailing fragments and static routes to the canonical deep link", async () => {
+  it("normalises old trailing fragments and tab routes to the canonical deep link", async () => {
     stubSettingsFetch();
     window.history.replaceState(null, "", "/aerie/#/settings#features");
     const first = render(<Harness />);
@@ -148,14 +148,14 @@ describe("Settings with the React Router hash history", () => {
     expect(panel().id).toBe("settings-panel-memory");
   });
 
-  it("normalises a static trailing fragment reached by in-app navigation from another tab", async () => {
+  it("normalises a trailing fragment reached by in-app navigation from another tab", async () => {
     const user = userEvent.setup();
     stubSettingsFetch();
     window.history.replaceState(null, "", "/aerie/#/settings?tab=storage");
     render(<Harness />);
     expect(await screen.findByText("Where recordings are stored")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("link", { name: "router-static-memory" }));
+    await user.click(screen.getByRole("link", { name: "router-old-memory" }));
     expect(await screen.findByText("Memory for video")).toBeInTheDocument();
     await waitFor(() => expect(window.location.hash).toBe("#/settings?tab=memory"));
     expect(panel().id).toBe("settings-panel-memory");

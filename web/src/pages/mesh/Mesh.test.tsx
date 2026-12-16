@@ -434,7 +434,7 @@ describe("Mesh page alone and empty states", () => {
     const solo = nodeCard("solo");
     expect(within(solo).getByText("Linux")).toBeInTheDocument();
     expect(within(solo).getByText("this device")).toBeInTheDocument();
-    // Alone (mesh:false), the static page never shows the leader tag.
+    // Alone (mesh:false), the page never shows the leader tag.
     expect(within(solo).queryByText("leader")).not.toBeInTheDocument();
     expect(within(solo).getByText("no motion detection")).toBeInTheDocument();
     expect(within(solo).getByText("Download (Aerie)")).toBeInTheDocument();

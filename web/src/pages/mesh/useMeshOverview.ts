@@ -29,7 +29,7 @@ export function useMeshOverview(every = OVERVIEW_POLL_MS) {
     return overview;
   }, []);
   // Serial polling keeps at most one overview request in flight and schedules
-  // the next poll two seconds after it settles, like the static status bar.
+  // the next poll two seconds after it settles, like the status bar.
   const { data, error, loading, reloading, reload } = usePolling(load, every, {
     pauseWhenHidden: true,
     serial: true,

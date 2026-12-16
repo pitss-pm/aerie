@@ -35,4 +35,4 @@ Run what you write, from the repository root:
 
 - Never push to `main`: work on a branch and open a pull request with proof
   (what you ran and what it said).
-- Never force-push or redo a protected branch.
+- Never force-push or alter a protected branch.
