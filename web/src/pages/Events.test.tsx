@@ -63,6 +63,7 @@ type MockOptions = {
   cameras?: { name: string; running_here: boolean }[];
   labels?: string[];
   subLabels?: string[];
+  faces?: { id: string; name: string; known: boolean; [key: string]: unknown }[];
 };
 
 // mockServer answers the Events page's API like the Go node: server-side
@@ -83,6 +84,7 @@ function mockServer(options: MockOptions) {
     }
     if (url === "/api/labels") return jsonResponse(options.labels ?? ["person", "car"]);
     if (url === "/api/sub_labels") return jsonResponse(options.subLabels ?? []);
+    if (url === "/api/aerie/faces") return jsonResponse({ people: options.faces ?? [] });
     if (url.startsWith("/api/events/summary")) return jsonResponse([]);
     if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
     if (/^\/api\/events\/[^/?]+$/.test(url)) {
@@ -129,12 +131,14 @@ function mockServer(options: MockOptions) {
       };
       const hasClip = flag("has_clip");
       const hasSnapshot = flag("has_snapshot");
+      const face = p.get("face");
       let out = list.filter(
         (e) =>
           (cameras.length === 0 || cameras.includes(e.camera)) &&
           (labels.length === 0 || labels.includes(e.label)) &&
           (zones.length === 0 || zones.some((z) => e.entered_zones.includes(z))) &&
           (subLabels.length === 0 || (!!e.sub_label && subLabels.includes(e.sub_label))) &&
+          (face === null || (e.faces ?? []).some((f) => f.person_id === face)) &&
           (!(after > 0) || e.start_time >= after) &&
           (!(before > 0) || e.start_time <= before) &&
           (minScore === undefined || e.top_score >= minScore) &&
@@ -1114,5 +1118,81 @@ describe("Events", () => {
     const expected = playbackLink(boundary, ui);
     expect(expected).toContain("day=2026-12-20");
     await waitFor(() => expect(window.location.hash).toBe(expected), { timeout: 5000 });
+  });
+});
+
+describe("Events face filter", () => {
+  it("filters events by a deep-linked face, shows the chip and clears it", async () => {
+    const user = userEvent.setup();
+    setHash("#/events?face=p1");
+    const alexEvent: EventItem = {
+      ...person,
+      id: "ev-alex",
+      faces: [{ person_id: "p1", name: "Alex", known: true, score: 0.92 }],
+    };
+    const other: EventItem = { ...car, id: "ev-other" };
+    const server = mockServer({
+      events: [alexEvent, other],
+      faces: [
+        {
+          id: "p1",
+          name: "Alex",
+          known: true,
+          face_count: 3,
+          event_count: 1,
+          first_seen: 1,
+          last_seen: 2,
+          cameras: ["front"],
+          thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg",
+        },
+      ],
+    });
+    renderEvents();
+
+    expect(await screen.findByText("Face: Alex")).toBeInTheDocument();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toContain("person");
+    expect(screen.getByText("1 event", { exact: true })).toBeInTheDocument();
+    expect(server.listUrls.some((u) => u.includes("face=p1"))).toBe(true);
+    expect(window.location.hash).toBe("#/events?face=p1");
+    expect(screen.getByRole("combobox", { name: "Filter by face" }).closest(".ant-select")).toHaveTextContent("Alex");
+
+    await user.click(screen.getByLabelText("Remove Face: Alex"));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(screen.getByText("2 events", { exact: true })).toBeInTheDocument());
+    expect(screen.queryByText("Face: Alex")).not.toBeInTheDocument();
+    expect(server.listUrls.some((u) => !u.includes("face=") && u.includes("limit=20"))).toBe(true);
+    expect(window.location.hash).toBe("#/events");
+  });
+
+  it("keeps the face filter in history and clears it with Clear filters", async () => {
+    const user = userEvent.setup();
+    setHash("#/events?labels=person");
+    const alexEvent: EventItem = {
+      ...person,
+      id: "ev-alex",
+      faces: [{ person_id: "p1", name: "Alex", known: true, score: 0.9 }],
+    };
+    const other: EventItem = { ...person, id: "ev-other", faces: [] };
+    const server = mockServer({
+      events: [alexEvent, other],
+      faces: [{ id: "p1", name: "Alex", known: true }],
+    });
+    renderEvents();
+    await waitFor(() => expect(rows()).toHaveLength(2));
+
+    await user.click(screen.getByRole("combobox", { name: "Filter by face" }));
+    await user.click(await screen.findByText("Alex", { selector: ".ant-select-item-option-content" }));
+    expect(await screen.findByText("Face: Alex")).toBeInTheDocument();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(server.listUrls.some((u) => u.includes("face=p1") && u.includes("labels=person"))).toBe(true);
+    expect(window.location.hash).toContain("face=p1");
+    expect(window.location.hash).toContain("labels=person");
+
+    await user.click(screen.getByRole("button", { name: /Clear filters/ }));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText("Face: Alex")).not.toBeInTheDocument());
+    expect(window.location.hash).toBe("#/events");
+    expect(screen.getByRole("combobox", { name: "Filter by face" })).toBeInTheDocument();
   });
 });

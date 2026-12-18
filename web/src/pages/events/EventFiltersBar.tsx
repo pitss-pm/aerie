@@ -1,7 +1,7 @@
-// The Events filters: camera (and camera groups), label, zone, sub-label,
-// score range, clip/snapshot existence, a date/time range with quick presets,
-// the activity calendar with day navigation, and removable chips for what is
-// active.
+// The Events filters: camera (and camera groups), face, label, zone,
+// sub-label, score range, clip/snapshot existence, a date/time range with
+// quick presets, the activity calendar with day navigation, and removable
+// chips for what is active.
 
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -34,6 +34,7 @@ import {
 import { addDays, dayBoundsFor, dayOf, dayRangeLabel, timeOf, type UiConfig } from "./format";
 import type { FilterOptions } from "./useEventOptions";
 import { useEventCalendar } from "./useEventCalendar";
+import { useFaceOptions } from "./useFaceOptions";
 import EventActivityCalendar, { selectedCalendarDay } from "./EventActivityCalendar";
 
 type RangeValue = [Dayjs | null, Dayjs | null] | null;
@@ -118,7 +119,14 @@ export default function EventFiltersBar({
     ui,
   );
   const active = hasActiveFilters(filters);
-  const chips = filterChips(filters, ui);
+  const { faces, loading: facesLoading } = useFaceOptions();
+  const activeFace = filters.face ? faces.find((f) => f.id === filters.face) : undefined;
+  const faceName = activeFace?.name;
+  const faceOptions =
+    filters.face && !activeFace
+      ? [{ value: filters.face, label: "Unknown" }]
+      : faces.map((f) => ({ value: f.id, label: f.name }));
+  const chips = filterChips(filters, ui, faceName);
   const nowSec = () => (now ? now() : Math.floor(Date.now() / 1000));
   const range: RangeValue = [
     filters.after !== undefined ? dayjs.unix(filters.after) : null,
@@ -224,6 +232,25 @@ export default function EventFiltersBar({
             />
           </Field>
         </Col>
+        {(faces.length > 0 || filters.face) && (
+          <Col xs={12} sm={12} md={8} lg={3} xl={3}>
+            <Field label="Face">
+              <Select
+                showSearch
+                allowClear
+                optionFilterProp="label"
+                placeholder="Any face"
+                aria-label="Filter by face"
+                style={{ width: "100%" }}
+                value={filters.face}
+                onChange={(v?: string) => onPatch({ face: v || undefined })}
+                options={faceOptions}
+                loading={facesLoading}
+                notFoundContent={facesLoading ? "Loading faces…" : "No faces in the library"}
+              />
+            </Field>
+          </Col>
+        )}
         <Col xs={12} sm={12} md={8} lg={3} xl={3}>
           <Field label="Label">
             <Select

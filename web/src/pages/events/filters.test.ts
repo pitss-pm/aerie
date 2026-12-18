@@ -95,6 +95,39 @@ describe("event filter query building", () => {
     );
   });
 
+  it("sends the face person filter to the API and round trips it in the URL", () => {
+    expect(buildEventsQuery({ ...emptyFilters(), face: "p 1" })).toBe("/api/events?face=p%201&limit=20");
+    expect(buildEventsQuery({ ...emptyFilters(), face: "p1", cameras: ["front"], after: 1700000000 })).toBe(
+      "/api/events?cameras=front&face=p1&after=1700000000&limit=20",
+    );
+    expect(filtersToQuery({ ...emptyFilters(), face: "p1" })).toBe("face=p1");
+    expect(filtersToQuery({ ...emptyFilters(), face: "p 1" })).toBe("face=p%201");
+    const parsed = filtersFromQuery("face=p1");
+    expect(parsed.face).toBe("p1");
+    expect(filtersFromQuery("face=").face).toBeUndefined();
+    expect(filtersFromQuery("face=%20%20").face).toBeUndefined();
+    expect(filtersFromQuery("face=p1&face=all").face).toBe("p1");
+    expect(filtersFromQuery(filtersToQuery({ ...emptyFilters(), face: "p1", labels: ["person"] }))).toMatchObject({
+      face: "p1",
+      labels: ["person"],
+    });
+    expect(hasActiveFilters({ ...emptyFilters(), face: "p1" })).toBe(true);
+    expect(clearFilters({ ...emptyFilters(), face: "p1", labels: ["person"] }).face).toBeUndefined();
+    expect(eventsHash("", { ...emptyFilters(), face: "p1" })).toBe("#/events?face=p1");
+    // Face stays canonical and is not duplicated as an extra parameter.
+    expect(eventsHash("#/events?face=p1&foo=bar", { ...emptyFilters(), face: "p1" }, "ev-1")).toBe(
+      "#/events?face=p1&foo=bar&event=ev-1",
+    );
+  });
+
+  it("names the face chip, removes it and falls back to Unknown", () => {
+    const filters = { ...emptyFilters(), face: "p1" };
+    const chips = filterChips(filters, {}, "Alex");
+    expect(chips).toEqual([{ key: "face:p1", kind: "face", value: "p1", label: "Face: Alex" }]);
+    expect(filterChips(filters)[0].label).toBe("Face: Unknown");
+    expect(withoutChip(filters, chips[0])).toMatchObject({ face: undefined, page: 1 });
+  });
+
   it("parses lists and ignores blanks and duplicates", () => {
     expect(parseList(" a, b , a ,,")).toEqual(["a", "b"]);
     expect(parseList("all")).toEqual([]);
@@ -115,6 +148,7 @@ describe("address bar round trip", () => {
       labels: ["person"],
       zones: ["porch"],
       groups: ["outside"],
+      face: "p1",
       subLabels: ["adult"],
       after: 1_700_000_000,
       before: 1_700_003_600,
@@ -133,6 +167,7 @@ describe("address bar round trip", () => {
     expect(query).toContain("labels=person");
     expect(query).toContain("zones=porch");
     expect(query).toContain("group=outside");
+    expect(query).toContain("face=p1");
     expect(query).toContain("sub_label=adult");
     expect(query).toContain("after=1700000000");
     expect(query).toContain("before=1700003600");

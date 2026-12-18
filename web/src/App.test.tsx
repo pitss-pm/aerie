@@ -14,6 +14,7 @@ function stubShellFetch() {
     if (url === "/api/cameras") return jsonResponse([]);
     if (url === "/api/labels") return jsonResponse([]);
     if (url === "/api/config") return jsonResponse({});
+    if (url === "/api/aerie/faces") return jsonResponse({ people: [] });
     if (url.startsWith("/api/events")) return jsonResponse([]);
     return jsonResponse({});
   });
@@ -66,7 +67,7 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
-  it("renders the fixed rail with all eight nav links, active state and landmarks", async () => {
+  it("renders the fixed rail with all nine nav links, active state and landmarks", async () => {
     stubShellFetch();
     renderApp("/");
     await flush();
@@ -80,6 +81,7 @@ describe("App shell", () => {
       "Playback",
       "Review",
       "Detection",
+      "Faces",
       "System",
       "Mesh",
       "Settings",
@@ -90,6 +92,7 @@ describe("App shell", () => {
       "Playback",
       "Review",
       "Detection",
+      "Faces",
       "System",
       "Mesh",
       "Settings",
@@ -134,6 +137,23 @@ describe("App shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Detection" })).toBeInTheDocument();
     expect(document.title).toBe("Detection - Aerie");
     expect(within(nav).getByRole("link", { name: "Detection" })).toHaveAttribute("aria-current", "page");
+
+    await user.click(within(nav).getByRole("link", { name: "Faces" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Face library" })).toBeInTheDocument();
+    expect(document.title).toBe("Faces - Aerie");
+    expect(within(nav).getByRole("link", { name: "Faces" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Detection" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("keeps the Faces nav item active on person deep links inside the shell", async () => {
+    stubShellFetch();
+    renderApp("/faces?person=p1");
+    await flush();
+
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(nav).getByRole("link", { name: "Faces" })).toHaveAttribute("aria-current", "page");
+    expect(within(nav).getByRole("link", { name: "Faces" })).toHaveClass("ant-menu-item-selected");
+    expect(document.title).toBe("Faces - Aerie");
   });
 
   it("focuses the main pane from the skip link without changing the route", async () => {
@@ -208,6 +228,7 @@ describe("App shell", () => {
       "Playback",
       "Review",
       "Detection",
+      "Faces",
       "System",
       "Mesh",
       "Settings",

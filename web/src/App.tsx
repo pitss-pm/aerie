@@ -6,6 +6,7 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   HistoryOutlined,
+  IdcardOutlined,
   LogoutOutlined,
   MenuOutlined,
   MoonOutlined,
@@ -27,6 +28,7 @@ import Playback from "./pages/Playback";
 import Review from "./pages/Review";
 import Settings from "./pages/Settings";
 import Detection from "./pages/detection/Detection";
+import Faces from "./pages/faces/Faces";
 import System from "./pages/System";
 import Mesh from "./pages/mesh/Mesh";
 
@@ -36,10 +38,19 @@ const NAV = [
   { key: "/playback", label: "Playback", icon: <PlayCircleOutlined /> },
   { key: "/review", label: "Review", icon: <HistoryOutlined /> },
   { key: "/detection", label: "Detection", icon: <RadarChartOutlined /> },
+  { key: "/faces", label: "Faces", icon: <IdcardOutlined /> },
   { key: "/system", label: "System", icon: <DashboardOutlined /> },
   { key: "/mesh", label: "Mesh", icon: <ClusterOutlined /> },
   { key: "/settings", label: "Settings", icon: <SettingOutlined /> },
 ];
+
+// navActive marks the current route's nav item; a nested path such as
+// /faces/<id> keeps its section active.
+function navActive(where: string, key: string): boolean {
+  if (where === key) return true;
+  if (key === "/") return false;
+  return where.startsWith(`${key}/`);
+}
 
 const THEME_LABELS: Record<Mode, string> = { light: "Light", dark: "Dark", system: "System" };
 
@@ -159,7 +170,7 @@ export default function App() {
       </Link>
       <nav aria-label="Main navigation" id="app-nav-rail" className="rail-nav">
         {NAV.map((item) => {
-          const active = where === item.key;
+          const active = navActive(where, item.key);
           return (
             <Tooltip key={item.key} title={item.label} placement="right">
               <Link
@@ -211,6 +222,8 @@ export default function App() {
                 <Route path="/playback" element={<Playback />} />
                 <Route path="/review" element={<Review />} />
                 <Route path="/detection" element={<Detection />} />
+                <Route path="/faces" element={<Faces />} />
+                <Route path="/faces/:personId" element={<Faces />} />
                 <Route path="/settings" element={<Settings />} />
                 {/* Old bookmark forms: the Settings sections used to be plain
                     fragments (#memory, #features…). Land on the canonical deep
@@ -238,7 +251,7 @@ export default function App() {
       >
         <nav aria-label="Main navigation" id="app-nav-drawer" className="drawer-nav">
           {NAV.map((item) => {
-            const active = where === item.key;
+            const active = navActive(where, item.key);
             return (
               <Link
                 key={item.key}

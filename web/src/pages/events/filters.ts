@@ -16,6 +16,7 @@ export type EventFilters = {
   zones: string[];
   subLabels: string[];
   groups: string[]; // camera groups by name, resolved by the API
+  face?: string; // person id from the face library
   after?: number; // unix seconds
   before?: number; // unix seconds
   minScore?: number; // 0..1, applied to top_score
@@ -177,6 +178,8 @@ export function filtersFromQuery(input: string | URLSearchParams): EventFilters 
   f.zones = parseList(p.get("zones") ?? p.get("zone"));
   f.subLabels = parseList(p.get("sub_label") ?? p.get("subLabels") ?? p.get("sub_labels"));
   f.groups = parseList(p.get("groups") ?? p.get("group"));
+  const face = p.get("face")?.trim();
+  if (face) f.face = face;
   f.after = parseTime(p.get("after"));
   f.before = parseTime(p.get("before"));
   const min = Number(p.get("min_score"));
@@ -221,6 +224,7 @@ const OWNED_KEYS = new Set([
   "sub_labels",
   "groups",
   "group",
+  "face",
   "after",
   "before",
   "min_score",
@@ -265,6 +269,7 @@ export function filtersToQuery(filters: EventFilters): string {
   addList(parts, "zones", filters.zones);
   addList(parts, "group", filters.groups);
   addList(parts, "sub_label", filters.subLabels);
+  if (filters.face) parts.push("face=" + encodeURIComponent(filters.face));
   if (filters.after !== undefined) parts.push("after=" + filters.after);
   if (filters.before !== undefined) parts.push("before=" + filters.before);
   if (filters.minScore !== undefined) parts.push("min_score=" + filters.minScore);
@@ -296,6 +301,7 @@ export function buildEventsQuery(
   addList(parts, "zones", filters.zones);
   addList(parts, "groups", filters.groups);
   addList(parts, "sub_labels", filters.subLabels);
+  if (filters.face) parts.push("face=" + encodeURIComponent(filters.face));
   if (filters.after !== undefined) parts.push("after=" + filters.after);
   if (filters.before !== undefined) parts.push("before=" + filters.before);
   if (filters.minScore !== undefined) parts.push("min_score=" + filters.minScore);
@@ -321,6 +327,7 @@ export function hasActiveFilters(filters: EventFilters): boolean {
     filters.zones.length > 0 ||
     filters.subLabels.length > 0 ||
     filters.groups.length > 0 ||
+    filters.face !== undefined ||
     filters.after !== undefined ||
     filters.before !== undefined ||
     filters.minScore !== undefined ||
@@ -351,18 +358,28 @@ export function rangeToBounds(from?: number | null, to?: number | null): { after
 }
 
 export type FilterChip =
-  | { key: string; kind: "camera" | "label" | "zone" | "subLabel" | "group"; value: string; label: string }
+  | { key: string; kind: "camera" | "label" | "zone" | "subLabel" | "group" | "face"; value: string; label: string }
   | { key: string; kind: "after" | "before"; value: number; label: string }
   | { key: string; kind: "minScore" | "maxScore"; value: number; label: string }
   | { key: string; kind: "hasClip" | "hasSnapshot"; value: boolean; label: string };
 
-export function filterChips(filters: EventFilters, ui: UiConfig = {}): FilterChip[] {
+// filterChips names every active filter. faceName is the display name of the
+// chosen library person ("Unknown" when it cannot be looked up).
+export function filterChips(filters: EventFilters, ui: UiConfig = {}, faceName?: string): FilterChip[] {
   const chips: FilterChip[] = [];
   for (const v of filters.cameras) chips.push({ key: `camera:${v}`, kind: "camera", value: v, label: `Camera: ${v}` });
   for (const v of filters.groups) chips.push({ key: `group:${v}`, kind: "group", value: v, label: `Group: ${v}` });
   for (const v of filters.labels) chips.push({ key: `label:${v}`, kind: "label", value: v, label: `Label: ${v}` });
   for (const v of filters.zones) chips.push({ key: `zone:${v}`, kind: "zone", value: v, label: `Zone: ${v}` });
   for (const v of filters.subLabels) chips.push({ key: `subLabel:${v}`, kind: "subLabel", value: v, label: `Sub-label: ${v}` });
+  if (filters.face) {
+    chips.push({
+      key: `face:${filters.face}`,
+      kind: "face",
+      value: filters.face,
+      label: `Face: ${faceName?.trim() || "Unknown"}`,
+    });
+  }
   if (filters.after !== undefined) {
     chips.push({ key: "after", kind: "after", value: filters.after, label: `From ${dateTimeOf(filters.after, ui)}` });
   }
@@ -422,6 +439,9 @@ export function withoutChip(filters: EventFilters, chip: FilterChip): EventFilte
       break;
     case "subLabel":
       next.subLabels = filters.subLabels.filter((v) => v !== chip.value);
+      break;
+    case "face":
+      next.face = undefined;
       break;
     case "after":
       next.after = undefined;

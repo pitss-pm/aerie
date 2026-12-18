@@ -23,4 +23,5 @@ export type Event = {
   entered_zones: string[];
   has_clip: boolean;
   has_snapshot: boolean;
+  faces?: { person_id: string; name: string; known: boolean; score: number }[];
 };

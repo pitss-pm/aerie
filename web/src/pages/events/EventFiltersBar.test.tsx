@@ -324,4 +324,76 @@ describe("EventFiltersBar", () => {
     await user.click(tomorrow);
     expect(onPatch).not.toHaveBeenCalled();
   });
+
+  it("offers a Face filter from the face library and patches the chosen person", async () => {
+    const onPatch = vi.fn();
+    const fetchMock = stubFaces([
+      { id: "p1", name: "Alex", known: true },
+      { id: "c1", name: "", known: false },
+    ]);
+    const user = userEvent.setup();
+    renderBar(emptyFilters(), { onPatch });
+
+    const faceSelect = await screen.findByRole("combobox", { name: "Filter by face" });
+    expect(screen.getByText("Face", { selector: "label span" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/aerie/faces", undefined);
+    expect(screen.getByText("Any face")).toBeInTheDocument();
+
+    await user.click(faceSelect);
+    const alex = await screen.findByText("Alex", { selector: ".ant-select-item-option-content" });
+    await user.click(alex);
+    expect(onPatch).toHaveBeenLastCalledWith({ face: "p1" });
+  });
+
+  it("shows a removable Face chip for an active face filter and clears it", async () => {
+    const onPatch = vi.fn();
+    const onRemoveChip = vi.fn();
+    const onClear = vi.fn();
+    stubFaces([{ id: "p1", name: "Alex", known: true }]);
+    const user = userEvent.setup();
+    const filters: EventFilters = { ...emptyFilters(), face: "p1" };
+    renderBar(filters, { onPatch, onRemoveChip, onClear });
+
+    const remove = await screen.findByLabelText("Remove Face: Alex");
+    expect(screen.getByText("Face: Alex")).toBeInTheDocument();
+    const faceSelect = screen.getByRole("combobox", { name: "Filter by face" });
+    expect(faceSelect.closest(".ant-select")).toHaveTextContent("Alex");
+
+    await user.click(remove);
+    expect(onRemoveChip).toHaveBeenCalledWith({
+      key: "face:p1",
+      kind: "face",
+      value: "p1",
+      label: "Face: Alex",
+    });
+    await user.click(screen.getByRole("button", { name: /Clear filters/ }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the Face filter gracefully when the face library is unavailable", async () => {
+    const fetchMock = stubFaces(null, 404);
+    renderBar(emptyFilters());
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/aerie/faces", undefined));
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Filter by face" })).not.toBeInTheDocument());
+    expect(screen.queryByText("Face", { selector: "label span" })).not.toBeInTheDocument();
+
+    // An active face deep link still shows a control to clear it, labelled Unknown.
+    cleanup();
+    stubFaces(null, 500);
+    renderBar({ ...emptyFilters(), face: "c1" });
+    expect(await screen.findByText("Face: Unknown")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Filter by face" }).closest(".ant-select")).toHaveTextContent("Unknown");
+  });
 });
+
+function stubFaces(people: unknown, status = 200) {
+  return stubFetch((url) => {
+    if (url === "/api/aerie/faces") {
+      if (status !== 200) return jsonResponse({ message: "faces down" }, status, "Error");
+      return jsonResponse({ people });
+    }
+    if (url.startsWith("/api/events/summary")) return jsonResponse([]);
+    if (url.startsWith("/api/recordings/summary")) return jsonResponse({});
+    throw new Error(`unexpected request ${url}`);
+  });
+}
