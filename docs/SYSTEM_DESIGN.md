@@ -99,16 +99,27 @@ flowchart TB
   accessible timeline used by Events, Playback and Review: event spans coloured
   by label, motion bins, recording coverage, minimap, zoom levels, draggable
   handlebar, keyboard controls and timezone/12 h `timeConfig` labels.
-- **Settings and Detection.** Settings has Aerie tabs (Cameras, Storage,
+- **Settings, Detection and Faces.** Settings has Aerie tabs (Cameras, Storage,
   Memory, Features), client UI preferences (localStorage), and read-only or
   capability-gated views for the remaining configuration sections. The
   Detection page owns the master detection switch, sensitivity thresholds
   (motion threshold, motion contour area, minimum detection box share and
-  area, with presets), per-type switches (`motion` plus `/api/labels`), stage
-  switches (motion/tracking/events) and per-camera switches; it saves through
-  `PUT /api/aerie/settings/extras`.
-- **Theming.** `theme.tsx` resolves `aerie-ui-theme` (plain mode or JSON theme
-  value), follows `prefers-color-scheme` in `system` mode, sets
+  area, with presets, plus a people counting & faces subgroup: minimum face
+  size, person match threshold and count window), per-type switches (`motion`
+  plus `/api/labels`), stage switches (motion/tracking/events), per-camera
+  switches, the "Count people" toggle with a 5 s visible-only
+  `/api/aerie/people` poll and per-camera/per-group live counts, and camera
+  groups; it saves through `PUT /api/aerie/settings/extras` with
+  `people`/`groups` and the face sensitivity fields. The Faces page
+  (`/faces`, `?person=<id>` or `/faces/<id>`) reads the Go face library
+  (`/api/aerie/faces`, `/api/aerie/faces/{id}`), supports enroll with a photo
+  (FileReader data URL), rename and delete, and shows a selected person's live
+  camera tiles (`MsePlayer`, with thumbnail fallback) above recordings newest
+  first with clip modal/VOD-to-MP4 fallback, download, snapshot, Playback and
+  Events links. Events adds an optional Face filter that sends
+  `face=<person_id>` to `/api/events`.
+- **Theming.** `theme.tsx` resolves `aerie-ui-theme` then a stored JSON
+  theme value, follows `prefers-color-scheme` in `system` mode, sets
   `data-theme`/`color-scheme` before paint, and overrides Ant Design tokens so
   text, placeholders, tags, status bar values and filled controls meet WCAG
   AA in light and dark. Slate surfaces with teal accents (`#14b8a6`

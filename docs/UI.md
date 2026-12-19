@@ -35,7 +35,8 @@ also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 | `src/pages/Review.tsx` | Review: rolling Last 24 Hours or a chosen day, filters, timeline, event cards, Motion mode, detail drawer, share/deep links, multi-select and bulk delete. Components live in `src/components/review/`, polling in `src/hooks/useReviewDay.ts`, pure helpers in `src/lib/review.ts`. |
 | `src/pages/System.tsx` | Node status, health, overview metrics/charts, cameras, mesh, storage and logs. |
 | `src/pages/mesh/Mesh.tsx` | Mesh overview: summary, wire map, node cards, links/cameras/queues/uploads tables. |
-| `src/pages/detection/*` | Detection control center: master switch, sensitivity presets/thresholds, detection types, pipeline stages, per-camera detection and live activity. Data hooks in `useDetection.ts`, pure draft/activity/sensitivity model in `model.ts`, panels in `ActivityPanels.tsx`, styles in `detection.css`. |
+| `src/pages/detection/*` | Detection control center: master switch, sensitivity presets/thresholds (motion, detection and people counting/faces), detection types, pipeline stages, per-camera detection, people counter (live per-camera counts and group totals) and camera groups, plus live activity. Data hooks in `useDetection.ts`, pure draft/activity/sensitivity/group model in `model.ts`, panels in `ActivityPanels.tsx`, styles in `detection.css`. |
+| `src/pages/faces/*` | Face library and person view: library hero/stats/search, person cards with add (photo upload), rename and delete, and the person view with live streams (`MsePlayer`) above recordings (clip modal, downloads, snapshot, Playback/Events links). Data hooks in `useFaces.ts`, pure helpers in `model.ts`, dialogs in `FaceDialogs.tsx`, styles in `faces.css`. |
 | `src/pages/Settings.tsx` + `src/pages/settings/*` | Cameras, Storage, Memory and Features tabs (with discovery, retention and per-camera settings; Features links to the Detection page). |
 | `src/hooks/usePolling.ts` | Loads once and polls every N ms (0 = once); optional `serial` (wait for settlement, no overlap) and `pauseWhenHidden` (skip while hidden, refresh at once when visible); keeps the last value while reloading. |
 | `src/hooks/useSystemOverview.ts` | Overview types (`Overview`, `OverviewNode`, `NodeLoad`, ...) and a 5s overview poll used by System. |
@@ -75,9 +76,9 @@ the UI in a Node stage before the Go binary.
 ## Shell
 
 - **Frame:** the app is a fixed viewport frame (`100dvh`, no body scroll). On
-  desktop (≥ 992px) a fixed 52px icon rail on the left holds the logo and eight
-  tooltip-labeled icon links (Live, Events, Playback, Review, Detection, System,
-  Mesh, Settings). Under 992px the rail is replaced by a hamburger
+  desktop (≥ 992px) a fixed 52px icon rail on the left holds the logo and nine
+  tooltip-labeled icon links (Live, Events, Playback, Review, Detection, Faces,
+  System, Mesh, Settings). Under 992px the rail is replaced by a hamburger
   in the header and an antd `Drawer` with the same labeled links. The header
   is an opaque 48px bar (`--header-bg`), so scrolled content never shows
   through it. Only the content pane scrolls; navigating resets its scroll
@@ -143,7 +144,8 @@ The React app uses `HashRouter`, so the route lives in the URL fragment
 | `/events` | Events |
 | `/playback` | Playback |
 | `/review` | Review |
-| `/detection` | Detection (master switch, sensitivity, detection types, stages, per-camera detection and live activity) |
+| `/detection` | Detection (master switch, sensitivity, people counter, camera groups, detection types, stages, per-camera detection and live activity) |
+| `/faces` | Faces (`?person=<id>`; `/faces/<id>` also opens the same person view) |
 | `/system` | System (`?view=overview\|cameras\|mesh\|storage\|logs`) |
 | `/mesh` | Mesh |
 | `/settings` | Settings (`?tab=cameras\|storage\|memory\|features`; deep-link handling lives in the Settings page) |
@@ -153,10 +155,11 @@ The React app uses `HashRouter`, so the route lives in the URL fragment
 Every route sets a distinct `document.title` while mounted and restores the
 previous title on unmount (StrictMode-safe via `useDocumentTitle`): `Live -
 Aerie` (or `<Camera> - Live - Aerie` when a camera is expanded), `Events -
-Aerie`, `Playback - Aerie`, `Review - Aerie`, `Detection - Aerie`, `General
-Stats - Aerie` / `Cameras Stats - Aerie` / `Mesh - Aerie` / `Storage Stats -
-Aerie` / `Logs - Aerie` for System's views, `Mesh - Aerie`, `Settings - Aerie`
-and `Page not found - Aerie`.
+Aerie`, `Playback - Aerie`, `Review - Aerie`, `Detection - Aerie`, `Faces -
+Aerie`, `General Stats - Aerie` / `Cameras Stats - Aerie` / `Mesh - Aerie` /
+`Storage Stats - Aerie` / `Logs - Aerie` for System's views, `Mesh - Aerie`,
+`Settings - Aerie` and `Page not found - Aerie`. The Faces rail item stays
+active on `/faces?person=<id>` and `/faces/<id>`.
 
 Pages that keep view state in the URL query (Events, Review, Playback, System
 and Settings) follow the React Router location as the source of truth: a
@@ -220,7 +223,12 @@ Static UI routes:
   snapshot flags, time range), sorting and paging (`offset`/`limit` with
   `X-Total-Count`), so every retained event is reachable. Filters, sort, page,
   view (`table`/`grid`/`summary`), column count and the open event live in the
-  hash and the view preference is kept in `localStorage`. Thumbnails are
+  hash and the view preference is kept in `localStorage`. A **Face** filter
+  loads the face library from `GET /api/aerie/faces`, sends `face=<person_id>`
+  to `/api/events` (the timeline uses the same filter), shows a removable
+  "Face: <name>" chip and clears with the other filters; when the face library
+  fails the control is hidden (an active `face=` deep link still shows a chip
+  to clear). Thumbnails are
   `/api/events/{id}/thumbnail.jpg` with metadata tooltips, score/label/time
   overlays and a muted hover preview; the activity calendar reads
   `/api/events/summary` and `/api/recordings/summary` for day markers, and
@@ -331,23 +339,66 @@ Static UI routes:
   Edits are a draft until Save changes: the master "Enable detection" switch
   (off shows a callout and disables child controls while preserving their
   values), a **Sensitivity** section with High sensitivity / Balanced / Low
-  sensitivity presets (plus a "Custom" chip when edited) and four
-  slider + number controls for Motion threshold, Minimum motion area, Minimum
+  sensitivity presets (plus a "Custom" chip when edited) and four slider +
+  number controls for Motion threshold, Minimum motion area, Minimum
   detection size (% of picture, stored as a 0–1 share) and Minimum detection
-  area, built-in "Motion detection" plus one card per `/api/labels` label, the
-  three stages ("Analyse video for motion", "Follow what moves", "Keep
-  events") with contextual warnings, and per-camera switches from
-  `settings.cameras` (with honest recent event counts and thumbnails). Reset
-  restores saved values; `beforeunload` warns when dirty; `persistent ===
-  false` shows the restart notice. Save sends
-  `PUT /api/aerie/settings/extras` with
-  `{enabled, motion, detection, events, types, cameras, sensitivity}` (every
-  displayed type and camera key with a boolean, and
+  area. A "People counting & faces" subgroup inside Sensitivity adds three
+  slider + number controls: Minimum face size (px, 8–200, default 24),
+  Person match threshold (%, 50–95, default 70, stored as the 0–1
+  `people_min_similarity`) and Count window (seconds, 5–300, default 30); they
+  are independent of the motion presets (presets keep the chosen people
+  values). The page also has built-in "Motion detection" plus one card per
+  `/api/labels` label, the three stages ("Analyse video for motion", "Follow
+  what moves", "Keep events") with contextual warnings, and per-camera
+  switches from `settings.cameras` (with honest recent event counts and
+  thumbnails). A **People counter** section holds the master "Count people"
+  toggle (off by default, help text states recording and detection are
+  unaffected); when on, the page polls `GET /api/aerie/people` every 5 s while
+  visible and shows live person counts per camera with person names/unknown
+  chips and thumbnails, plus combined counts on group cards; when off it shows
+  a muted disabled note and makes no people request. Honest loading, "not
+  saved yet"/"not active on the node" notices, and errors with Try again are
+  shown. A **Camera groups** section manages `groups` (group name → camera
+  names): cards show pretty camera chips, combined live counts and
+  Rename/Remove controls, an inline "Add group" form validates a non-empty
+  unique name and at least one camera, and the empty state explains grouping
+  cameras in the same room. Reset restores saved values; `beforeunload` warns
+  when dirty; `persistent === false` shows the restart notice. Save sends
+  `PUT /api/aerie/settings/extras` with `{enabled, motion, detection, events,
+  people, types, cameras, groups, sensitivity}` (every displayed type and
+  camera key with a boolean, the group map, and
   `sensitivity: {motion_threshold, motion_contour_area, detection_min_share,
-  detection_min_area}`) and reloads settings; type-only and detection box
+  detection_min_area, face_min_size, people_min_similarity,
+  people_window_seconds}`) and reloads settings; type-only and detection box
   threshold changes do not reconnect cameras, while master, motion,
   per-camera and motion sensitivity (threshold/contour area) changes do.
   `document.title` is "Detection - Aerie" while mounted.
+- **Faces** (`/faces`) is the face library and search view. The library loads
+  `GET /api/aerie/faces` and shows a hero with stats (known people, unknown
+  clusters, faces indexed, events indexed), a name/camera search, Refresh and
+  Add person actions, and a card per person (thumbnail with icon fallback,
+  name or "Unknown", Known/Unknown badge, face/event counts, last seen
+  relative time and date, camera chips, Rename and Delete via Popconfirm),
+  with loading skeleton, empty, filter-empty and error/retry states. Add
+  person posts `{name, image?}` to `POST /api/aerie/faces` (JPEG/PNG up to
+  8 MB read with `FileReader` into a data URL, preview and remove); Rename
+  sends `PUT /api/aerie/faces/{id}` `{name}`; Delete sends
+  `DELETE /api/aerie/faces/{id}`, each with loading, success and error
+  feedback. Opening a card navigates to `/faces?person=<id>` (or
+  `/faces/<id>`), so reloads, Back/Forward and shares restore the person.
+  The person view loads `GET /api/aerie/faces/{id}` and shows the person
+  header (back button, thumbnail, name or "Unknown", badge, stats, cameras),
+  **Live streams** on top (`detail.live` cameras rendered with `MsePlayer`,
+  "Live now" badge, pretty camera name, link to `/?camera=<camera>`, and an
+  honest thumbnail fallback when live video cannot play; otherwise "Not
+  currently seen on any camera"), then **Recordings** newest first with a
+  thumbnail, camera, start/end/duration, face match score, label, Play clip
+  in a modal (seekable `vod_url` HLS through `useHlsPlayer` falling back to
+  `clip_url` MP4 with a note), Download clip (`clip_url` + `download`),
+  Snapshot, Open in Playback (`#/playback?camera=&day=&at=`) and Open event
+  (`#/events?event=`), plus "No recordings of this person yet" and error/retry
+  states. Display times follow `/api/config` ui preferences. `document.title`
+  is "Faces - Aerie" while mounted.
 - **Settings** has Cameras, Storage, Memory and Features tabs talking to the
   node's JSON API plus client UI preferences and read-only views of the node
   configuration; the full view list is in the Settings section below. The
@@ -356,13 +407,19 @@ Static UI routes:
 
 ## Scope: faces, explore and export
 
-Aerie's UI is deliberately the eight screens above (Live, Events, Playback,
-Review, Detection, System, Mesh, Settings). Dedicated Faces, Explore and
-Export screens are not part of it yet. Face detection, the face library and
-people counting are implemented in the backend (`/api/aerie/faces`,
-`/api/aerie/people`; see [FACES.md](FACES.md)); `/api/faces` is an empty `{}`
-placeholder. If exports or dedicated screens are added later, they should
-arrive with their real backend endpoints and UI; see `docs/FEATURES.md`.
+Aerie implements a Go face library in the node backend and the React **Faces**
+screen (`/faces`) described above: `GET /api/aerie/faces`, `GET
+/api/aerie/faces/{id}`, thumbnails, enroll/rename/delete (`POST`/`PUT`/`DELETE
+/api/aerie/faces`), the live `/api/aerie/people` counter, camera groups and
+face/people sensitivity saved in `PUT /api/aerie/settings/extras`. The Events
+page can filter by a library person with `GET /api/events?face=<person_id>`
+and events may carry a `faces` array.
+
+Explore (`/explore`) and Export (`/export`) remain out of Aerie's React IA
+(Live, Events, Playback, Review, Detection, Faces, System, Mesh, Settings) and
+are documented in `docs/FEATURES.md`; no dead Explore or Export screen is added.
+If they are implemented later they should arrive with their real backend
+endpoints and screens.
 
 ## Theming
 
@@ -553,11 +610,12 @@ raw "Not Found"/"404 page not found". All other JSON writes still need
 | Auth | `POST /api/login` (JSON `{user, password}`), `GET /api/logout` → 303 `/login` |
 | Live | `GET /api/cameras` (10s), `GET /api/aerie/overview` (4s while cameras exist), websocket `/live/mse/api/ws?src=<camera>` |
 | Live | `GET /api/go2rtc/streams/<camera>` (audio capability, cached), `GET /api/cameras/<camera>/latest.jpg` (stills/snapshots) |
-| Events | `GET /api/events` (`cameras`/`groups`/`labels`/`zones`/`sub_labels`, `after`, `before`, `min_score`, `max_score`, `has_clip`, `has_snapshot`, `sort`, `offset`, `limit`; `X-Total-Count`) |
+| Events | `GET /api/events` (`cameras`/`groups`/`labels`/`zones`/`sub_labels`/`face`, `after`, `before`, `min_score`, `max_score`, `has_clip`, `has_snapshot`, `sort`, `offset`, `limit`; `X-Total-Count`) |
 | Events | `GET /api/events/{id}`, `/thumbnail.jpg`, `/snapshot.jpg`, `/clip.mp4`, `DELETE /api/events/{id}` |
-| Events | `GET /api/events/summary`, `/api/recordings/summary`, `/api/cameras`, `/api/labels`, `/api/sub_labels`, `/api/config` |
+| Events | `GET /api/events/summary`, `/api/recordings/summary`, `/api/cameras`, `/api/labels`, `/api/sub_labels`, `/api/aerie/faces`, `/api/config` |
 | Events | `GET /vod/{camera}/start/{from}/end/{to}/index.m3u8` (plus `/media/...` segments) |
 | Events | websocket `/ws` (`events` topic) |
+| Faces | `GET /api/aerie/faces`, `GET /api/aerie/faces/{id}`, `GET /api/aerie/faces/{id}/thumbnail.jpg`, `POST /api/aerie/faces` (`{name, image?}`), `PUT /api/aerie/faces/{id}` (`{name}`), `DELETE /api/aerie/faces/{id}`, `GET /api/config` |
 | Playback | `GET /api/cameras`, `GET /api/config` |
 | Playback | `GET /api/{camera}/recordings`, `GET /api/{camera}/recordings/summary?timezone=…` |
 | Playback | `GET /api/recordings/summary`, `GET /api/events?…&limit=500`, `GET /api/events/summary`, `GET /api/review/activity/motion` |
@@ -568,7 +626,7 @@ raw "Not Found"/"404 page not found". All other JSON writes still need
 | Review | `GET /api/preview/{camera}/start/{start}/end/{end}`, `GET /api/events/{id}/clip.mp4`, `snapshot.jpg`, `thumbnail.jpg` |
 | System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Mesh | `GET /api/aerie/overview` (2s) |
-| Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, types, cameras, sensitivity}`) |
+| Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `GET /api/aerie/people` (5s serial while Count people is on and visible), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, people, types, cameras, groups, sensitivity}` with `face_min_size`, `people_min_similarity`, `people_window_seconds`) |
 | Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras` (`enabled`/`motion`/`detection`/`events` plus optional `types`/`cameras` maps and `sensitivity` block; `GET` extras returns both maps as objects and effective `sensitivity` values), `/cameras` |
 | Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
@@ -631,3 +689,10 @@ were left untouched. `live-*`, `review-*`,
 `timeline-review-*`, `timeline-theme-*`, `system-*`,
 `detection-*` and `settings-features-moved.png` were already
 current-shell captures.
+
+The Faces and Detection people/group additions are captured in
+`faces-library.png`, `faces-search-live-recordings.png`,
+`faces-dark.png`, `faces-mobile.png` (390×844),
+`detection-people-groups.png` and
+`detection-sensitivity-people.png` at 1440×900 (mobile 390×844) with the
+current 52px rail/header/status bar shell, using deterministic API mocks.
