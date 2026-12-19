@@ -6,6 +6,9 @@ export type Sensitivity = {
   motion_contour_area?: number;
   detection_min_share?: number;
   detection_min_area?: number;
+  face_min_size?: number;
+  people_min_similarity?: number;
+  people_window_seconds?: number;
 };
 
 export type ExtrasData = {
@@ -13,8 +16,10 @@ export type ExtrasData = {
   motion?: boolean;
   detection?: boolean;
   events?: boolean;
+  people?: boolean;
   types?: Record<string, boolean> | null;
   cameras?: Record<string, boolean> | null;
+  groups?: Record<string, string[]> | null;
   sensitivity?: Sensitivity | null;
 };
 
@@ -60,21 +65,32 @@ export type ActivityData = {
 };
 
 // SensitivityDraft holds what the controls display: sizes are a percent of
-// the picture so people do not have to type fractions like 0.001.
+// the picture so people do not have to type fractions like 0.001. People
+// sensitivity is shown as whole pixels, a percent match threshold and seconds.
 export type SensitivityDraft = {
   motion_threshold: number;
   motion_contour_area: number;
   detection_min_size_pct: number;
   detection_min_area: number;
+  face_min_size: number;
+  people_match_pct: number;
+  people_window_seconds: number;
 };
 
-// SensitivityPayload is the API shape: detection_min_share is a 0..1 share.
+// SensitivityPayload is the API shape: detection_min_share and
+// people_min_similarity are 0..1 shares.
 export type SensitivityPayload = {
   motion_threshold: number;
   motion_contour_area: number;
   detection_min_share: number;
   detection_min_area: number;
+  face_min_size: number;
+  people_min_similarity: number;
+  people_window_seconds: number;
 };
+
+// CameraGroups maps a group name to the camera names in it.
+export type CameraGroups = Record<string, string[]>;
 
 // Draft is the editable state of the Detection controls.
 export type Draft = {
@@ -82,8 +98,10 @@ export type Draft = {
   motion: boolean;
   detection: boolean;
   events: boolean;
+  people: boolean;
   types: Record<string, boolean>;
   cameras: Record<string, boolean>;
+  groups: CameraGroups;
   sensitivity: SensitivityDraft;
 };
 
@@ -93,9 +111,42 @@ export type ExtrasPayload = {
   motion: boolean;
   detection: boolean;
   events: boolean;
+  people: boolean;
   types: Record<string, boolean>;
   cameras: Record<string, boolean>;
+  groups: CameraGroups;
   sensitivity: SensitivityPayload;
+};
+
+// A person counted by the node's people counter. Unknown clusters carry an
+// empty name and known false.
+export type PersonSeen = {
+  id: string;
+  name: string;
+  known: boolean;
+  last_seen: number;
+  thumbnail_url: string;
+};
+
+// PeopleCamera is one camera's live people count.
+export type PeopleCamera = {
+  count: number;
+  people: PersonSeen[];
+};
+
+// PeopleGroup is a camera group's combined live people count.
+export type PeopleGroup = {
+  cameras: string[];
+  count: number;
+  people: PersonSeen[];
+};
+
+// PeopleData is the GET /api/aerie/people answer.
+export type PeopleData = {
+  enabled: boolean;
+  updated_at?: string | number;
+  cameras: Record<string, PeopleCamera>;
+  groups: Record<string, PeopleGroup>;
 };
 
 export type Feedback = { kind: "ok" | "error" | "info" | "warning"; text: string };

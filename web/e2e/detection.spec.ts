@@ -34,6 +34,13 @@ type State = {
   summary: SummaryGroup[];
   summaryStatus: number;
   overviewCameras: { name: string; motion: boolean }[];
+  people: {
+    enabled: boolean;
+    cameras: Record<string, { count: number; people: { id: string; name: string; known: boolean; last_seen: number; thumbnail_url: string }[] }>;
+    groups: Record<string, { cameras: string[]; count: number; people: { id: string; name: string; known: boolean; last_seen: number; thumbnail_url: string }[] }>;
+  };
+  peopleStatus: number;
+  peopleMessage: string;
   requests: { method: string; path: string; body?: any }[];
 };
 
@@ -107,6 +114,9 @@ function makeState(overrides: Partial<State> = {}): State {
       { name: "front_yard", motion: true },
       { name: "drive", motion: false },
     ],
+    people: { enabled: false, cameras: {}, groups: {} },
+    peopleStatus: 200,
+    peopleMessage: "people backend down",
     requests: [],
     ...overrides,
   };
@@ -189,6 +199,15 @@ async function mockApi(page: Page, state: State) {
       return route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG });
     }
     if (path === "/api/aerie/overview") return route.fulfill({ json: overviewBody(state) });
+    if (path === "/api/aerie/people" && method === "GET") {
+      if (state.peopleStatus !== 200) {
+        return route.fulfill({ status: state.peopleStatus, json: { message: state.peopleMessage } });
+      }
+      return route.fulfill({ json: state.people });
+    }
+    if (path.startsWith("/api/aerie/faces/") && path.endsWith("/thumbnail.jpg")) {
+      return route.fulfill({ status: 200, contentType: "image/png", body: TINY_PNG });
+    }
     if (path === "/api/health") return route.fulfill({ json: { status: "ok", node: "lab" } });
     if (path === "/api/cameras") return route.fulfill({ json: [] });
     return route.fulfill({ status: 404, json: { message: `unmocked ${method} ${path}` } });
@@ -206,9 +225,10 @@ test("the nav rail links to Detection and the page shows live activity", async (
   await mockApi(page, state);
   await page.goto("/aerie/");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(nav.getByRole("link")).toHaveCount(8);
+  await expect(nav.getByRole("link")).toHaveCount(9);
   const detectionLink = nav.getByRole("link", { name: "Detection", exact: true });
   await expect(detectionLink).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Faces", exact: true })).toBeVisible();
   await detectionLink.click();
 
   await expect(page).toHaveURL(/#\/detection$/);
@@ -329,9 +349,19 @@ test("master switch off shows the callout, disables children, resets and saves t
         motion: true,
         detection: true,
         events: true,
+        people: false,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
-        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+        groups: {},
+        sensitivity: {
+          motion_threshold: 30,
+          motion_contour_area: 10,
+          detection_min_share: 0.001,
+          detection_min_area: 0,
+          face_min_size: 24,
+          people_min_similarity: 0.7,
+          people_window_seconds: 30,
+        },
       },
     },
   ]);
@@ -375,9 +405,19 @@ test("type, stage and camera changes show warnings and save with every displayed
         motion: false,
         detection: false,
         events: false,
+        people: false,
         types: { motion: true, person: true, car: false },
         cameras: { front_yard: true, drive: false },
-        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+        groups: {},
+        sensitivity: {
+          motion_threshold: 30,
+          motion_contour_area: 10,
+          detection_min_share: 0.001,
+          detection_min_area: 0,
+          face_min_size: 24,
+          people_min_similarity: 0.7,
+          people_window_seconds: 30,
+        },
       },
     },
   ]);
@@ -429,9 +469,19 @@ test("sensitivity presets and custom thresholds save the percent as a share", as
         motion: true,
         detection: true,
         events: true,
+        people: false,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
-        sensitivity: { motion_threshold: 50, motion_contour_area: 40, detection_min_share: 0.005, detection_min_area: 0 },
+        groups: {},
+        sensitivity: {
+          motion_threshold: 50,
+          motion_contour_area: 40,
+          detection_min_share: 0.005,
+          detection_min_area: 0,
+          face_min_size: 24,
+          people_min_similarity: 0.7,
+          people_window_seconds: 30,
+        },
       },
     },
   ]);
@@ -459,16 +509,25 @@ test("sensitivity presets and custom thresholds save the percent as a share", as
     motion_contour_area: 40,
     detection_min_share: 0.005,
     detection_min_area: 0,
+    face_min_size: 24,
+    people_min_similarity: 0.7,
+    people_window_seconds: 30,
   });
 
   // Master off disables the sensitivity controls while keeping their values.
+  const faceSize = page.locator("#sensitivity-face-min-size");
+  const matchThreshold = page.locator("#sensitivity-people-match");
+  const countWindow = page.locator("#sensitivity-people-window");
+  expect(await faceSize.inputValue()).toBe("24");
+  expect(await matchThreshold.inputValue()).toBe("70");
+  expect(await countWindow.inputValue()).toBe("30");
   await page.getByRole("switch", { name: "Enable detection" }).click();
   for (const button of [high, balanced, low]) await expect(button).toBeDisabled();
-  for (const field of [threshold, area, size, minArea]) await expect(field).toBeDisabled();
+  for (const field of [threshold, area, size, minArea, faceSize, matchThreshold, countWindow]) await expect(field).toBeDisabled();
   await expect(threshold).toHaveValue("65");
   await page.getByRole("switch", { name: "Enable detection" }).click();
   for (const button of [high, balanced, low]) await expect(button).toBeEnabled();
-  for (const field of [threshold, area, size, minArea]) await expect(field).toBeEnabled();
+  for (const field of [threshold, area, size, minArea, faceSize, matchThreshold, countWindow]) await expect(field).toBeEnabled();
   await expect(threshold).toHaveValue("65");
 });
 
@@ -564,6 +623,102 @@ test("keyboard activation works on the master switch and focus is visible", asyn
   });
   expect(outline.style).not.toBe("none");
   expect(parseFloat(outline.width)).toBeGreaterThanOrEqual(1);
+});
+
+test("people counting, camera groups and face sensitivity save together and show live counts", async ({ page }) => {
+  const state = makeState();
+  const sec = Date.now() / 1000;
+  state.people = {
+    enabled: true,
+    cameras: {
+      front_yard: {
+        count: 2,
+        people: [
+          { id: "p1", name: "Alex", known: true, last_seen: sec - 5, thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg" },
+          { id: "c1", name: "", known: false, last_seen: sec - 10, thumbnail_url: "/api/aerie/faces/c1/thumbnail.jpg" },
+        ],
+      },
+      drive: { count: 0, people: [] },
+    },
+    groups: {
+      Porch: {
+        cameras: ["front_yard", "drive"],
+        count: 2,
+        people: [{ id: "p1", name: "Alex", known: true, last_seen: sec - 5, thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg" }],
+      },
+    },
+  };
+  await mockApi(page, state);
+  await openDetection(page);
+
+  // People counting is off by default and shows no live counts.
+  const countSwitch = page.getByRole("switch", { name: "Count people" });
+  await expect(countSwitch).not.toBeChecked();
+  await expect(page.getByText("People counting is off")).toBeVisible();
+  await expect(
+    page.getByText("No camera groups yet. Group cameras in the same room to combine their people count."),
+  ).toBeVisible();
+  await expect(page.getByRole("article", { name: "People on Front Yard" })).toHaveCount(0);
+
+  await countSwitch.click();
+  const front = page.getByRole("article", { name: "People on Front Yard" });
+  await expect(front).toBeVisible();
+  await expect(front).toContainText("2");
+  await expect(front).toContainText("Alex");
+  await expect(front).toContainText("Unknown face");
+  await expect(front.locator("img")).toHaveCount(2);
+  await expect(page.getByRole("article", { name: "People on Drive" })).toContainText("No one counted here right now.");
+
+  // Add a camera group with two cameras.
+  await page.getByLabel("Group name").fill("Porch");
+  await page.getByRole("checkbox", { name: "Include Front Yard in group" }).check();
+  await page.getByRole("checkbox", { name: "Include Drive in group" }).check();
+  await page.getByRole("button", { name: "Add group" }).click();
+  const group = page.getByRole("article", { name: "Camera group Porch" });
+  await expect(group).toBeVisible();
+  await expect(group).toContainText("Front Yard");
+  await expect(group).toContainText("Drive");
+  await expect(group).toContainText("people counted now");
+  await expect(group).toContainText("Alex");
+
+  // People sensitivity controls load their defaults; edit them.
+  const faceSize = page.locator("#sensitivity-face-min-size");
+  const match = page.locator("#sensitivity-people-match");
+  const countWindow = page.locator("#sensitivity-people-window");
+  await expect(faceSize).toHaveValue("24");
+  await expect(match).toHaveValue("70");
+  await expect(countWindow).toHaveValue("30");
+  await faceSize.fill("32");
+  await faceSize.blur();
+  await match.fill("80");
+  await match.blur();
+  await countWindow.fill("45");
+  await countWindow.blur();
+
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  const puts = state.requests.filter((r) => r.method === "PUT");
+  expect(puts).toHaveLength(1);
+  expect(puts[0].body.people).toBe(true);
+  expect(puts[0].body.groups).toEqual({ Porch: ["front_yard", "drive"] });
+  expect(puts[0].body.sensitivity).toEqual({
+    motion_threshold: 30,
+    motion_contour_area: 10,
+    detection_min_share: 0.001,
+    detection_min_area: 0,
+    face_min_size: 32,
+    people_min_similarity: 0.8,
+    people_window_seconds: 45,
+  });
+
+  // Group management also works after saving: rename then remove.
+  await page.getByRole("button", { name: "Rename group Porch" }).click();
+  await page.getByLabel("New name for group Porch").fill("Entry");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByRole("article", { name: "Camera group Entry" })).toBeVisible();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("article", { name: "Camera group Porch" })).toBeVisible();
 });
 
 test.describe("responsive layout", () => {

@@ -3,6 +3,7 @@
 import { prettyCameraName } from "../../lib/live";
 import type {
   ActivityData,
+  CameraGroups,
   DetectionEvent,
   DetectionOverview,
   DetectionSettings,
@@ -28,6 +29,15 @@ export type SensitivityPreset = {
   values: SensitivityDraft;
 };
 
+// People sensitivity defaults: faces smaller than 24 px are ignored, a face
+// needs a 70% match to count as a known person and sightings stay counted for
+// 30 seconds.
+export const PEOPLE_SENSITIVITY_DEFAULTS = {
+  face_min_size: 24,
+  people_match_pct: 70,
+  people_window_seconds: 30,
+} as const;
+
 // The displayed values match the API's effective defaults (threshold 30,
 // contour area 10, minimum share 0.001 = 0.1% of the picture, min area 0).
 export const SENSITIVITY_DEFAULTS: SensitivityDraft = {
@@ -35,6 +45,7 @@ export const SENSITIVITY_DEFAULTS: SensitivityDraft = {
   motion_contour_area: 10,
   detection_min_size_pct: 0.1,
   detection_min_area: 0,
+  ...PEOPLE_SENSITIVITY_DEFAULTS,
 };
 
 export const SENSITIVITY_PRESETS: readonly SensitivityPreset[] = [
@@ -42,7 +53,13 @@ export const SENSITIVITY_PRESETS: readonly SensitivityPreset[] = [
     key: "high",
     label: "High sensitivity",
     hint: "Catches small or distant movement; more events.",
-    values: { motion_threshold: 20, motion_contour_area: 5, detection_min_size_pct: 0.05, detection_min_area: 0 },
+    values: {
+      motion_threshold: 20,
+      motion_contour_area: 5,
+      detection_min_size_pct: 0.05,
+      detection_min_area: 0,
+      ...PEOPLE_SENSITIVITY_DEFAULTS,
+    },
   },
   {
     key: "balanced",
@@ -54,7 +71,13 @@ export const SENSITIVITY_PRESETS: readonly SensitivityPreset[] = [
     key: "low",
     label: "Low sensitivity",
     hint: "Fewer false detections from noise, rain or night flicker.",
-    values: { motion_threshold: 50, motion_contour_area: 40, detection_min_size_pct: 0.5, detection_min_area: 0 },
+    values: {
+      motion_threshold: 50,
+      motion_contour_area: 40,
+      detection_min_size_pct: 0.5,
+      detection_min_area: 0,
+      ...PEOPLE_SENSITIVITY_DEFAULTS,
+    },
   },
 ];
 
@@ -66,6 +89,9 @@ export const SENSITIVITY_LIMITS: Record<
   motion_contour_area: { min: 1, max: 1000, step: 1 },
   detection_min_size_pct: { min: 0.01, max: 20, step: 0.05, precision: 2, suffix: "%" },
   detection_min_area: { min: 0, max: 100000, step: 10, suffix: "px" },
+  face_min_size: { min: 8, max: 200, step: 1, suffix: "px" },
+  people_match_pct: { min: 50, max: 95, step: 1, suffix: "%" },
+  people_window_seconds: { min: 5, max: 300, step: 1, suffix: "s" },
 };
 
 // clampSensitivityValue keeps typed or dragged values inside the range the
@@ -87,6 +113,9 @@ export function sensitivityDraftFrom(s?: Sensitivity | null): SensitivityDraft {
   const area = num(s?.motion_contour_area);
   const share = num(s?.detection_min_share);
   const minArea = num(s?.detection_min_area);
+  const faceSize = num(s?.face_min_size);
+  const similarity = num(s?.people_min_similarity);
+  const window = num(s?.people_window_seconds);
   return {
     motion_threshold: clampSensitivityValue(
       "motion_threshold",
@@ -101,6 +130,18 @@ export function sensitivityDraftFrom(s?: Sensitivity | null): SensitivityDraft {
       share && share > 0 ? share * 100 : SENSITIVITY_DEFAULTS.detection_min_size_pct,
     ),
     detection_min_area: clampSensitivityValue("detection_min_area", minArea && minArea > 0 ? minArea : 0),
+    face_min_size: clampSensitivityValue(
+      "face_min_size",
+      faceSize && faceSize > 0 ? faceSize : SENSITIVITY_DEFAULTS.face_min_size,
+    ),
+    people_match_pct: clampSensitivityValue(
+      "people_match_pct",
+      similarity !== undefined ? similarity * 100 : SENSITIVITY_DEFAULTS.people_match_pct,
+    ),
+    people_window_seconds: clampSensitivityValue(
+      "people_window_seconds",
+      window && window > 0 ? window : SENSITIVITY_DEFAULTS.people_window_seconds,
+    ),
   };
 }
 
@@ -108,15 +149,33 @@ export function sensitivityDraftFrom(s?: Sensitivity | null): SensitivityDraft {
 // with at most four decimal places (the percent has two).
 export function sensitivityPayloadFrom(s: SensitivityDraft): SensitivityPayload {
   const pct = clampSensitivityValue("detection_min_size_pct", s.detection_min_size_pct);
+  const matchPct = clampSensitivityValue("people_match_pct", s.people_match_pct);
   return {
     motion_threshold: clampSensitivityValue("motion_threshold", s.motion_threshold),
     motion_contour_area: clampSensitivityValue("motion_contour_area", s.motion_contour_area),
     detection_min_share: Math.round(pct * 100) / 10000,
     detection_min_area: clampSensitivityValue("detection_min_area", s.detection_min_area),
+    face_min_size: clampSensitivityValue("face_min_size", s.face_min_size),
+    people_min_similarity: Math.round(matchPct * 100) / 10000,
+    people_window_seconds: clampSensitivityValue("people_window_seconds", s.people_window_seconds),
   };
 }
 
 export function sameSensitivity(a: SensitivityDraft, b: SensitivityDraft): boolean {
+  return (
+    a.motion_threshold === b.motion_threshold &&
+    a.motion_contour_area === b.motion_contour_area &&
+    a.detection_min_size_pct === b.detection_min_size_pct &&
+    a.detection_min_area === b.detection_min_area &&
+    a.face_min_size === b.face_min_size &&
+    a.people_match_pct === b.people_match_pct &&
+    a.people_window_seconds === b.people_window_seconds
+  );
+}
+
+// sameCoreSensitivity compares the motion/detection fields the presets set;
+// the people-counting fields are independent of the sensitivity presets.
+function sameCoreSensitivity(a: SensitivityDraft, b: SensitivityDraft): boolean {
   return (
     a.motion_threshold === b.motion_threshold &&
     a.motion_contour_area === b.motion_contour_area &&
@@ -132,7 +191,7 @@ export function sameMotionSensitivity(a: SensitivityDraft, b: SensitivityDraft):
 }
 
 export function sensitivityPresetOf(s: SensitivityDraft): SensitivityPreset | undefined {
-  return SENSITIVITY_PRESETS.find((preset) => sameSensitivity(s, preset.values));
+  return SENSITIVITY_PRESETS.find((preset) => sameCoreSensitivity(s, preset.values));
 }
 
 export function sensitivityPresetKey(s: SensitivityDraft): SensitivityPresetKey {
@@ -193,7 +252,108 @@ export function cameraNamesFrom(settings: DetectionSettings): string[] {
   return names;
 }
 
-// draftFrom maps saved settings (missing = on) onto every displayed key.
+// cleanGroups copies saved camera groups, dropping blank names, duplicate
+// cameras and empty groups so the draft only holds usable groups.
+export function cleanGroups(raw: unknown): CameraGroups {
+  const out: CameraGroups = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [rawName, rawCams] of Object.entries(raw as Record<string, unknown>)) {
+    const name = rawName.trim();
+    if (!name || out[name]) continue;
+    const cameras: string[] = [];
+    if (Array.isArray(rawCams)) {
+      for (const rawCam of rawCams) {
+        if (typeof rawCam !== "string") continue;
+        const cam = rawCam.trim();
+        if (cam && !cameras.includes(cam)) cameras.push(cam);
+      }
+    }
+    if (cameras.length === 0) continue;
+    out[name] = cameras;
+  }
+  return out;
+}
+
+export function copyGroups(groups: CameraGroups): CameraGroups {
+  const out: CameraGroups = {};
+  for (const [name, cameras] of Object.entries(groups)) out[name] = [...cameras];
+  return out;
+}
+
+// sameGroups compares group names and each group's cameras regardless of the
+// order cameras were picked in.
+export function sameGroups(a: CameraGroups, b: CameraGroups): boolean {
+  const ak = Object.keys(a);
+  const bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  return ak.every((name) => {
+    if (!(name in b)) return false;
+    const ac = [...a[name]].sort();
+    const bc = [...b[name]].sort();
+    return ac.length === bc.length && ac.every((cam, i) => cam === bc[i]);
+  });
+}
+
+// validateGroupName checks a new or renamed group name: non-empty and unique
+// among the other groups (case-insensitive). currentName is excluded when
+// renaming a group to itself or changing its case.
+export function validateGroupName(name: string, groups: CameraGroups, currentName?: string): string | undefined {
+  const trimmed = name.trim();
+  if (!trimmed) return "Enter a group name.";
+  const lower = trimmed.toLowerCase();
+  for (const existing of Object.keys(groups)) {
+    if (currentName !== undefined && existing === currentName) continue;
+    if (existing.toLowerCase() === lower) return "A group with this name already exists.";
+  }
+  return undefined;
+}
+
+export function validateGroupCameras(cameras: string[]): string | undefined {
+  return cameras.length === 0 ? "Choose at least one camera." : undefined;
+}
+
+export function addGroup(groups: CameraGroups, name: string, cameras: string[]): CameraGroups {
+  const next = copyGroups(groups);
+  next[name.trim()] = [...cameras];
+  return next;
+}
+
+export function removeGroup(groups: CameraGroups, name: string): CameraGroups {
+  const next = copyGroups(groups);
+  delete next[name];
+  return next;
+}
+
+export function renameGroup(groups: CameraGroups, oldName: string, newName: string): CameraGroups {
+  const trimmed = newName.trim();
+  if (oldName === trimmed) return groups;
+  const next: CameraGroups = {};
+  for (const [name, cameras] of Object.entries(groups)) {
+    if (name === oldName) next[trimmed] = [...cameras];
+    else next[name] = [...cameras];
+  }
+  return next;
+}
+
+// personDisplayName is the label a counted person or face cluster shows:
+// its name when known, otherwise "Unknown".
+export function personDisplayName(person: { name?: string | null }): string {
+  return cleanLabel(person?.name) || "Unknown";
+}
+
+// personThumbnail resolves the face thumbnail URL for a person or cluster.
+export function personThumbnail(person: { id: string; thumbnail_url?: string }): string {
+  const url = typeof person?.thumbnail_url === "string" ? person.thumbnail_url.trim() : "";
+  return url || `/api/aerie/faces/${encodeURIComponent(person.id)}/thumbnail.jpg`;
+}
+
+export function peopleCountLabel(count: number): string {
+  const n = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
+  return `${n} ${n === 1 ? "person" : "people"}`;
+}
+
+// draftFrom maps saved settings (missing = on, except people = off) onto
+// every displayed key.
 export function draftFrom(extras: ExtrasData | null | undefined, typeKeys: string[], cameraNames: string[]): Draft {
   const e = extras ?? {};
   const types: Record<string, boolean> = {};
@@ -205,8 +365,10 @@ export function draftFrom(extras: ExtrasData | null | undefined, typeKeys: strin
     motion: e.motion !== false,
     detection: e.detection !== false,
     events: e.events !== false,
+    people: e.people === true,
     types,
     cameras,
+    groups: cleanGroups(e.groups),
     sensitivity: sensitivityDraftFrom(e.sensitivity),
   };
 }
@@ -224,8 +386,10 @@ export function sameDraft(a: Draft, b: Draft): boolean {
     a.motion === b.motion &&
     a.detection === b.detection &&
     a.events === b.events &&
+    a.people === b.people &&
     sameMap(a.types, b.types) &&
     sameMap(a.cameras, b.cameras) &&
+    sameGroups(a.groups, b.groups) &&
     sameSensitivity(a.sensitivity, b.sensitivity)
   );
 }
@@ -246,8 +410,10 @@ export function payloadFrom(draft: Draft, typeKeys: string[], cameraNames: strin
     motion: draft.motion,
     detection: draft.detection,
     events: draft.events,
+    people: draft.people,
     types,
     cameras,
+    groups: copyGroups(draft.groups),
     sensitivity: sensitivityPayloadFrom(draft.sensitivity),
   };
 }

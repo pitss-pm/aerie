@@ -1,19 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
+  PEOPLE_SENSITIVITY_DEFAULTS,
   SENSITIVITY_DEFAULTS,
   SENSITIVITY_PRESETS,
+  addGroup,
   aggregateActivity,
   cameraNamesFrom,
   cameraTitle,
   clampSensitivityValue,
+  cleanGroups,
+  copyGroups,
   countEnabled,
   draftFrom,
   latestByCamera,
   localDayKey,
   payloadFrom,
+  peopleCountLabel,
+  personDisplayName,
+  personThumbnail,
+  removeGroup,
+  renameGroup,
   sameBoolMap,
   sameDraft,
+  sameGroups,
   sameMotionSensitivity,
+  sameSensitivity,
   scoreLabel,
   sensitivityDraftFrom,
   sensitivityPayloadFrom,
@@ -24,6 +35,8 @@ import {
   typeHelp,
   typeKeysFrom,
   typeTitle,
+  validateGroupCameras,
+  validateGroupName,
 } from "./model";
 import type { DetectionEvent, EventSummaryGroup } from "./types";
 
@@ -82,16 +95,28 @@ describe("detection key lists", () => {
 describe("draft and payload", () => {
   const typeKeys = ["motion", "person", "car"];
   const cameras = ["front", "drive"];
+  const defaultSensitivity = { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0, ...PEOPLE_SENSITIVITY_DEFAULTS };
+  const defaultPayloadSensitivity = {
+    motion_threshold: 30,
+    motion_contour_area: 10,
+    detection_min_share: 0.001,
+    detection_min_area: 0,
+    face_min_size: 24,
+    people_min_similarity: 0.7,
+    people_window_seconds: 30,
+  };
 
-  it("treats missing values as on and explicit false as off, with default sensitivity", () => {
+  it("treats missing values as on (people off) and explicit false as off, with default sensitivity", () => {
     expect(draftFrom(undefined, typeKeys, cameras)).toEqual({
       enabled: true,
       motion: true,
       detection: true,
       events: true,
+      people: false,
       types: { motion: true, person: true, car: true },
       cameras: { front: true, drive: true },
-      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 },
+      groups: {},
+      sensitivity: defaultSensitivity,
     });
     const draft = draftFrom(
       {
@@ -110,9 +135,15 @@ describe("draft and payload", () => {
       motion: false,
       detection: true,
       events: false,
+      people: false,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: false },
-      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 },
+      groups: {},
+      sensitivity: defaultSensitivity,
+    });
+    expect(draftFrom({ people: true, groups: { Porch: ["front"] } }, typeKeys, cameras)).toMatchObject({
+      people: true,
+      groups: { Porch: ["front"] },
     });
   });
 
@@ -124,11 +155,23 @@ describe("draft and payload", () => {
       motion: true,
       detection: true,
       events: true,
+      people: false,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: true },
-      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+      groups: {},
+      sensitivity: defaultPayloadSensitivity,
     });
-    expect(Object.keys(payload)).toEqual(["enabled", "motion", "detection", "events", "types", "cameras", "sensitivity"]);
+    expect(Object.keys(payload)).toEqual([
+      "enabled",
+      "motion",
+      "detection",
+      "events",
+      "people",
+      "types",
+      "cameras",
+      "groups",
+      "sensitivity",
+    ]);
     expect(Object.keys(payload.types)).toEqual(typeKeys);
     expect(Object.keys(payload.cameras)).toEqual(cameras);
   });
@@ -138,9 +181,12 @@ describe("draft and payload", () => {
     const b = draftFrom({ types: { motion: true } }, typeKeys, cameras);
     expect(sameDraft(a, b)).toBe(true);
     expect(sameDraft(a, { ...a, events: false })).toBe(false);
+    expect(sameDraft(a, { ...a, people: true })).toBe(false);
+    expect(sameDraft(a, { ...a, groups: { Porch: ["front"] } })).toBe(false);
     expect(sameDraft(a, { ...a, types: { ...a.types, car: false } })).toBe(false);
     expect(sameDraft(a, { ...a, cameras: { ...a.cameras, drive: false } })).toBe(false);
     expect(sameDraft(a, { ...a, sensitivity: { ...a.sensitivity, motion_threshold: 50 } })).toBe(false);
+    expect(sameDraft(a, { ...a, sensitivity: { ...a.sensitivity, face_min_size: 32 } })).toBe(false);
     expect(sameBoolMap({ a: true }, { a: true })).toBe(true);
     expect(sameBoolMap({ a: true }, { a: true, b: true })).toBe(false);
     expect(countEnabled({ a: true, b: false, c: true }, ["a", "b", "c"])).toBe(2);
@@ -152,18 +198,27 @@ describe("draft and payload", () => {
       motion_contour_area: 40,
       detection_min_share: 0.003,
       detection_min_area: 120,
+      face_min_size: 32,
+      people_min_similarity: 0.85,
+      people_window_seconds: 60,
     });
     expect(draft).toEqual({
       motion_threshold: 50,
       motion_contour_area: 40,
       detection_min_size_pct: 0.3,
       detection_min_area: 120,
+      face_min_size: 32,
+      people_match_pct: 85,
+      people_window_seconds: 60,
     });
     expect(sensitivityPayloadFrom(draft)).toEqual({
       motion_threshold: 50,
       motion_contour_area: 40,
       detection_min_share: 0.003,
       detection_min_area: 120,
+      face_min_size: 32,
+      people_min_similarity: 0.85,
+      people_window_seconds: 60,
     });
     // 0.05% in the UI is 0.0005 as an API share, and 0.5% is 0.005.
     expect(sensitivityPayloadFrom({ ...draft, detection_min_size_pct: 0.05 }).detection_min_share).toBe(0.0005);
@@ -171,11 +226,27 @@ describe("draft and payload", () => {
     expect(sensitivityDraftFrom({ detection_min_share: 0.0005 }).detection_min_size_pct).toBe(0.05);
     // Missing or zero values fall back to effective defaults.
     expect(sensitivityDraftFrom(undefined)).toEqual(SENSITIVITY_DEFAULTS);
-    expect(sensitivityDraftFrom({ motion_threshold: 0, motion_contour_area: 0, detection_min_share: 0 })).toEqual(
-      SENSITIVITY_DEFAULTS,
-    );
+    expect(
+      sensitivityDraftFrom({
+        motion_threshold: 0,
+        motion_contour_area: 0,
+        detection_min_share: 0,
+        face_min_size: 0,
+        people_window_seconds: 0,
+      }),
+    ).toEqual(SENSITIVITY_DEFAULTS);
     // A payload through draftFrom and payloadFrom is stable.
-    const extras = { sensitivity: { motion_threshold: 55, motion_contour_area: 25, detection_min_share: 0.0075, detection_min_area: 250 } };
+    const extras = {
+      sensitivity: {
+        motion_threshold: 55,
+        motion_contour_area: 25,
+        detection_min_share: 0.0075,
+        detection_min_area: 250,
+        face_min_size: 40,
+        people_min_similarity: 0.75,
+        people_window_seconds: 45,
+      },
+    };
     const roundTrip = payloadFrom(draftFrom(extras, typeKeys, cameras), typeKeys, cameras);
     expect(roundTrip.sensitivity).toEqual(extras.sensitivity);
   });
@@ -192,20 +263,43 @@ describe("draft and payload", () => {
     expect(clampSensitivityValue("detection_min_area", -5)).toBe(0);
     expect(clampSensitivityValue("detection_min_area", 500000)).toBe(100000);
     expect(clampSensitivityValue("detection_min_area", Number.NaN)).toBe(0);
+    expect(clampSensitivityValue("face_min_size", 0)).toBe(8);
+    expect(clampSensitivityValue("face_min_size", 999)).toBe(200);
+    expect(clampSensitivityValue("face_min_size", 31.6)).toBe(32);
+    expect(clampSensitivityValue("people_match_pct", 0)).toBe(50);
+    expect(clampSensitivityValue("people_match_pct", 99)).toBe(95);
+    expect(clampSensitivityValue("people_match_pct", 72.6)).toBe(73);
+    expect(clampSensitivityValue("people_window_seconds", 1)).toBe(5);
+    expect(clampSensitivityValue("people_window_seconds", 999)).toBe(300);
+    expect(clampSensitivityValue("people_window_seconds", 44.4)).toBe(44);
     // Payload clamps too, so a hand-edited draft cannot send invalid values.
-    expect(sensitivityPayloadFrom({ motion_threshold: -1, motion_contour_area: 0, detection_min_size_pct: 99, detection_min_area: -20 })).toEqual({
+    expect(
+      sensitivityPayloadFrom({
+        ...SENSITIVITY_DEFAULTS,
+        motion_threshold: -1,
+        motion_contour_area: 0,
+        detection_min_size_pct: 99,
+        detection_min_area: -20,
+        face_min_size: 1,
+        people_match_pct: 100,
+        people_window_seconds: 999,
+      }),
+    ).toEqual({
       motion_threshold: 1,
       motion_contour_area: 1,
       detection_min_share: 0.2,
       detection_min_area: 0,
+      face_min_size: 8,
+      people_min_similarity: 0.95,
+      people_window_seconds: 300,
     });
   });
 
   it("recognises the sensitivity presets and falls back to Custom", () => {
     expect(SENSITIVITY_PRESETS.map((p) => [p.key, p.label, p.values])).toEqual([
-      ["high", "High sensitivity", { motion_threshold: 20, motion_contour_area: 5, detection_min_size_pct: 0.05, detection_min_area: 0 }],
-      ["balanced", "Balanced", { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0 }],
-      ["low", "Low sensitivity", { motion_threshold: 50, motion_contour_area: 40, detection_min_size_pct: 0.5, detection_min_area: 0 }],
+      ["high", "High sensitivity", { motion_threshold: 20, motion_contour_area: 5, detection_min_size_pct: 0.05, detection_min_area: 0, ...PEOPLE_SENSITIVITY_DEFAULTS }],
+      ["balanced", "Balanced", { motion_threshold: 30, motion_contour_area: 10, detection_min_size_pct: 0.1, detection_min_area: 0, ...PEOPLE_SENSITIVITY_DEFAULTS }],
+      ["low", "Low sensitivity", { motion_threshold: 50, motion_contour_area: 40, detection_min_size_pct: 0.5, detection_min_area: 0, ...PEOPLE_SENSITIVITY_DEFAULTS }],
     ]);
     for (const preset of SENSITIVITY_PRESETS) {
       expect(sensitivityPresetKey(preset.values)).toBe(preset.key);
@@ -215,11 +309,74 @@ describe("draft and payload", () => {
       sensitivityPresetValues(preset.key).motion_threshold = 99;
       expect(preset.values.motion_threshold).not.toBe(99);
     }
+    // People settings are independent of the motion presets.
+    const withPeople = { ...SENSITIVITY_DEFAULTS, face_min_size: 40, people_match_pct: 80, people_window_seconds: 60 };
+    expect(sensitivityPresetKey(withPeople)).toBe("balanced");
+    expect(sameSensitivity(SENSITIVITY_DEFAULTS, withPeople)).toBe(false);
+    expect(sameSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS })).toBe(true);
     const custom = { ...SENSITIVITY_DEFAULTS, detection_min_size_pct: 1.5 };
     expect(sensitivityPresetKey(custom)).toBe("custom");
     expect(sensitivityPresetLabel(custom)).toBe("Custom");
     expect(sameMotionSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, detection_min_area: 500 })).toBe(true);
+    expect(sameMotionSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, face_min_size: 40 })).toBe(true);
     expect(sameMotionSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, motion_contour_area: 20 })).toBe(false);
+  });
+
+  it("cleans, validates and edits camera groups", () => {
+    expect(
+      cleanGroups({
+        " Porch ": ["front", "drive", "front", "", 42],
+        "": ["front"],
+        empty: [],
+        Gate: "front",
+      }),
+    ).toEqual({ Porch: ["front", "drive"] });
+    expect(cleanGroups(null)).toEqual({});
+    expect(cleanGroups(["front"])).toEqual({});
+    const groups = { Porch: ["front", "drive"], Gate: ["drive"] };
+    expect(sameGroups(groups, { Gate: ["drive"], Porch: ["drive", "front"] })).toBe(true);
+    expect(sameGroups(groups, { Porch: ["front"], Gate: ["drive"] })).toBe(false);
+    expect(sameGroups(groups, { Porch: ["front", "drive"] })).toBe(false);
+
+    expect(validateGroupName("  ", groups)).toBe("Enter a group name.");
+    expect(validateGroupName("porch", groups)).toBe("A group with this name already exists.");
+    expect(validateGroupName("Hall", groups)).toBeUndefined();
+    expect(validateGroupName("Porch", groups, "Porch")).toBeUndefined();
+    expect(validateGroupName("Gate", groups, "Porch")).toBe("A group with this name already exists.");
+    expect(validateGroupCameras([])).toBe("Choose at least one camera.");
+    expect(validateGroupCameras(["front"])).toBeUndefined();
+
+    const added = addGroup(groups, " Hall ", ["front"]);
+    expect(added).toEqual({ Porch: ["front", "drive"], Gate: ["drive"], Hall: ["front"] });
+    expect(added.Hall).not.toBe(groups.Gate);
+    expect(removeGroup(added, "Gate")).toEqual({ Porch: ["front", "drive"], Hall: ["front"] });
+    // Renaming keeps the group's position and cameras.
+    expect(Object.keys(renameGroup(added, "Gate", "Side gate"))).toEqual(["Porch", "Side gate", "Hall"]);
+    expect(renameGroup(added, "Gate", "Side gate")["Side gate"]).toEqual(["drive"]);
+    expect(renameGroup(added, "Gate", "Gate")).toBe(added);
+    const copied = copyGroups(groups);
+    copied.Porch.push("gate");
+    expect(groups.Porch).toEqual(["front", "drive"]);
+
+    const draft = draftFrom({ people: true, groups: added }, typeKeys, cameras);
+    const payload = payloadFrom(draft, typeKeys, cameras);
+    expect(payload.people).toBe(true);
+    expect(payload.groups).toEqual(added);
+    payload.groups.Hall.push("drive");
+    expect(draft.groups.Hall).toEqual(["front"]);
+  });
+
+  it("labels people counted on cameras and resolves their thumbnails", () => {
+    expect(personDisplayName({ name: "  Alex " })).toBe("Alex");
+    expect(personDisplayName({ name: "" })).toBe("Unknown");
+    expect(personDisplayName({})).toBe("Unknown");
+    expect(personThumbnail({ id: "p 1", thumbnail_url: "" })).toBe("/api/aerie/faces/p%201/thumbnail.jpg");
+    expect(personThumbnail({ id: "p1", thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg" })).toBe(
+      "/api/aerie/faces/p1/thumbnail.jpg",
+    );
+    expect(peopleCountLabel(0)).toBe("0 people");
+    expect(peopleCountLabel(1)).toBe("1 person");
+    expect(peopleCountLabel(3)).toBe("3 people");
   });
 
   it("writes clear type titles, help and camera titles", () => {

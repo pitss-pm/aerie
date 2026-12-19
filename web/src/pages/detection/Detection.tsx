@@ -3,19 +3,26 @@
 // live activity from the events API. Edits are a draft until Save changes;
 // the Detection controls live in one PUT /api/aerie/settings/extras body.
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Alert, Button, InputNumber, Skeleton, Slider, Switch } from "antd";
+import { Alert, Button, Checkbox, Input, InputNumber, Skeleton, Slider, Switch } from "antd";
 import {
   AimOutlined,
   CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  IdcardOutlined,
   NodeIndexOutlined,
+  PlusOutlined,
   RadarChartOutlined,
   ReloadOutlined,
   SaveOutlined,
   ScanOutlined,
   SlidersOutlined,
   TagsOutlined,
+  TeamOutlined,
   ThunderboltOutlined,
   UndoOutlined,
+  UserOutlined,
+  UsergroupAddOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Link } from "react-router-dom";
@@ -24,6 +31,7 @@ import ActivityDashboard, { EventThumb } from "./ActivityPanels";
 import {
   SENSITIVITY_LIMITS,
   SENSITIVITY_PRESETS,
+  addGroup,
   cameraNamesFrom,
   cameraTitle,
   clampSensitivityValue,
@@ -31,6 +39,10 @@ import {
   draftFrom,
   latestByCamera,
   payloadFrom,
+  peopleCountLabel,
+  personThumbnail,
+  removeGroup,
+  renameGroup,
   sameBoolMap,
   sameDraft,
   sameMotionSensitivity,
@@ -40,9 +52,11 @@ import {
   typeHelp,
   typeKeysFrom,
   typeTitle,
+  validateGroupCameras,
+  validateGroupName,
 } from "./model";
-import { useDetectionActivity, useDetectionSettings, useLabelTypes } from "./useDetection";
-import type { DetectionSettings, Draft, Feedback, SensitivityDraft } from "./types";
+import { useDetectionActivity, useDetectionSettings, useLabelTypes, usePeopleCounts } from "./useDetection";
+import type { DetectionSettings, Draft, Feedback, PersonSeen, SensitivityDraft } from "./types";
 import "./detection.css";
 
 type ActivityQuery = ReturnType<typeof useDetectionActivity>;
@@ -100,6 +114,88 @@ const SENSITIVITY_CONTROLS: SensitivityControl[] = [
     maxLabel: "100000 px",
   },
 ];
+
+// Controls for the "People counting & faces" group inside Sensitivity. Values
+// are the API's people fields displayed as pixels, a match percent and seconds.
+const PEOPLE_SENSITIVITY_CONTROLS: SensitivityControl[] = [
+  {
+    key: "face_min_size",
+    id: "sensitivity-face-min-size",
+    label: "Minimum face size",
+    help: "Smallest face, in pixels, counted as a face. Raise it to ignore small faces far from the camera.",
+    range: "8–200 px",
+    format: (v) => `${v} px`,
+    minLabel: "8 px",
+    maxLabel: "200 px",
+  },
+  {
+    key: "people_match_pct",
+    id: "sensitivity-people-match",
+    label: "Person match threshold",
+    help: "How closely a face must match a saved person to count as them. Higher is stricter and creates more unknown clusters.",
+    range: "50–95%",
+    format: (v) => `${v}%`,
+    minLabel: "50% · looser",
+    maxLabel: "95% · stricter",
+  },
+  {
+    key: "people_window_seconds",
+    id: "sensitivity-people-window",
+    label: "Count window",
+    help: "How long a sighting counts toward a camera or group total. Higher keeps someone counted longer after they leave.",
+    range: "5–300 s",
+    format: (v) => `${v} s`,
+    minLabel: "5 s",
+    maxLabel: "300 s",
+  },
+];
+
+// PersonAvatar is a small round face thumbnail with an honest icon fallback
+// when the picture is missing or fails to load.
+function PersonAvatar({ src, className }: { src: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  const classes = `detection-person-avatar${className ? ` ${className}` : ""}`;
+  if (!src || failed) {
+    return (
+      <span className={`${classes} is-fallback`} aria-hidden="true">
+        <UserOutlined />
+      </span>
+    );
+  }
+  return (
+    <img
+      className={classes}
+      src={src}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+// PersonChips lists the people counted for a camera or group: thumbnail,
+// display name and a known/unknown chip.
+function PersonChips({ people, label }: { people: PersonSeen[]; label: string }) {
+  if (people.length === 0) return null;
+  return (
+    <ul className="detection-people-chips" aria-label={label}>
+      {people.map((person, i) => (
+        <li key={`${person.id || "person"}-${i}`} className="detection-person-chip">
+          <PersonAvatar src={personThumbnail(person)} />
+          <span className="detection-person-name">
+            {(typeof person.name === "string" ? person.name.trim() : "") || "Unknown face"}
+          </span>
+          <span className={`detection-chip ${person.known ? "is-on" : "is-off"}`}>
+            {person.known ? "Known" : "Unknown"}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function useDocumentTitle() {
   // Restores the shell title on unmount; StrictMode remounts end on the
@@ -196,6 +292,12 @@ function DetectionForm({
   const [draft, setDraft] = useState<Draft>(() => saved);
   const [feedback, setFeedback] = useState<Feedback>();
   const [saving, setSaving] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupCams, setGroupCams] = useState<string[]>([]);
+  const [groupError, setGroupError] = useState<string>();
+  const [renamingGroup, setRenamingGroup] = useState<string>();
+  const [renameValue, setRenameValue] = useState("");
+  const [renameError, setRenameError] = useState<string>();
 
   // A fresh settings read (after Save or from a reload) becomes the draft.
   useEffect(() => {
@@ -208,6 +310,9 @@ function DetectionForm({
   const locked = masterOff || saving;
 
   const { activity, error: activityError, loading: activityLoading, reloading: activityReloading, reload: reloadActivity } = activityQuery;
+  const peopleQuery = usePeopleCounts(draft.people);
+  const people = peopleQuery.data;
+  const peopleActive = people?.enabled === true;
 
   const latest = useMemo(() => (activity ? latestByCamera(activity.events) : {}), [activity]);
   const enabledTypes = countEnabled(draft.types, typeKeys);
@@ -244,7 +349,79 @@ function DetectionForm({
 
   const applyPreset = (key: "high" | "balanced" | "low") => {
     const sensitivity = sensitivityPresetValues(key);
-    setDraft((d) => ({ ...d, sensitivity }));
+    // Presets cover motion and detection thresholds; people counting keeps
+    // whatever the user chose for faces and counts.
+    setDraft((d) => ({
+      ...d,
+      sensitivity: {
+        ...sensitivity,
+        face_min_size: d.sensitivity.face_min_size,
+        people_match_pct: d.sensitivity.people_match_pct,
+        people_window_seconds: d.sensitivity.people_window_seconds,
+      },
+    }));
+    setFeedback(undefined);
+  };
+
+  const toggleGroupCamera = (name: string, on: boolean) => {
+    setGroupCams((prev) => (on ? [...prev.filter((c) => c !== name), name] : prev.filter((c) => c !== name)));
+    setGroupError(undefined);
+  };
+
+  const addGroupToDraft = () => {
+    const nameError = validateGroupName(groupName, draft.groups);
+    if (nameError) {
+      setGroupError(nameError);
+      return;
+    }
+    const camerasError = validateGroupCameras(groupCams);
+    if (camerasError) {
+      setGroupError(camerasError);
+      return;
+    }
+    const name = groupName.trim();
+    const cameras = [...groupCams];
+    setDraft((d) => ({ ...d, groups: addGroup(d.groups, name, cameras) }));
+    setGroupName("");
+    setGroupCams([]);
+    setGroupError(undefined);
+    setFeedback(undefined);
+  };
+
+  const removeGroupFromDraft = (name: string) => {
+    setDraft((d) => ({ ...d, groups: removeGroup(d.groups, name) }));
+    if (renamingGroup === name) {
+      setRenamingGroup(undefined);
+      setRenameError(undefined);
+    }
+    setFeedback(undefined);
+  };
+
+  const startRenameGroup = (name: string) => {
+    setRenamingGroup(name);
+    setRenameValue(name);
+    setRenameError(undefined);
+  };
+
+  const cancelRenameGroup = () => {
+    setRenamingGroup(undefined);
+    setRenameValue("");
+    setRenameError(undefined);
+  };
+
+  const commitRenameGroup = () => {
+    if (renamingGroup === undefined) return;
+    const error = validateGroupName(renameValue, draft.groups, renamingGroup);
+    if (error) {
+      setRenameError(error);
+      return;
+    }
+    const oldName = renamingGroup;
+    const nextName = renameValue.trim();
+    setDraft((d) => ({ ...d, groups: renameGroup(d.groups, oldName, nextName) }));
+    setRenamingGroup(undefined);
+    setRenameValue("");
+    setRenameError(undefined);
     setFeedback(undefined);
   };
 
@@ -303,6 +480,80 @@ function DetectionForm({
   };
 
   const feedbackType = feedback?.kind === "ok" ? "success" : feedback?.kind === "info" ? "info" : feedback?.kind === "warning" ? "warning" : "error";
+
+  const renderSensitivityCard = (control: SensitivityControl) => {
+    const lim = SENSITIVITY_LIMITS[control.key];
+    const value = draft.sensitivity[control.key];
+    const helpId = `${control.id}-help`;
+    return (
+      <article
+        key={control.key}
+        className={`detection-sensitivity-card detection-card${locked ? " is-disabled" : ""}`}
+        aria-label={control.label}
+      >
+        <div className="detection-sensitivity-top">
+          <label htmlFor={control.id} className="detection-sensitivity-label">
+            {control.label}
+          </label>
+          <span className="detection-sensitivity-range" aria-hidden="true">
+            {control.range}
+          </span>
+        </div>
+        <p id={helpId} className="detection-sensitivity-help">
+          {control.help}
+        </p>
+        <div className="detection-sensitivity-controls">
+          <div className="detection-sensitivity-slider-wrap">
+            <Slider
+              className="detection-sensitivity-slider"
+              min={lim.min}
+              max={lim.max}
+              step={lim.step}
+              value={value}
+              onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
+              disabled={locked}
+              tooltip={{ formatter: (v) => control.format(v ?? 0) }}
+              ariaLabelForHandle={control.label}
+              ariaDescribedByForHandle={helpId}
+            />
+            <div className="detection-sensitivity-scale" aria-hidden="true">
+              <span>{control.minLabel}</span>
+              <span>{control.maxLabel}</span>
+            </div>
+          </div>
+          <InputNumber
+            id={control.id}
+            className="detection-sensitivity-input"
+            min={lim.min}
+            max={lim.max}
+            step={lim.step}
+            precision={lim.precision}
+            value={value}
+            suffix={lim.suffix}
+            onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
+            onBlur={() => syncSensitivity(control.key)}
+            disabled={locked}
+            aria-describedby={helpId}
+          />
+        </div>
+      </article>
+    );
+  };
+
+  const groupEntries = Object.entries(draft.groups);
+  const groupCountLabel = (group: string): string => {
+    if (!draft.people) return "Combined count shows when Count people is on.";
+    if (!peopleActive) {
+      return peopleQuery.error
+        ? "Combined count unavailable."
+        : people
+          ? "Save changes to see combined counts."
+          : "Loading combined count…";
+    }
+    const combined = people?.groups?.[group];
+    if (!combined) return "Save changes to see the combined count.";
+    return `${peopleCountLabel(combined.count)} counted now`;
+  };
 
   return (
     <div className="detection-page" aria-busy={saving || activityLoading}>
@@ -484,64 +735,29 @@ function DetectionForm({
               })}
             </div>
             <div className="detection-sensitivity-grid">
-              {SENSITIVITY_CONTROLS.map((control) => {
-                const lim = SENSITIVITY_LIMITS[control.key];
-                const value = draft.sensitivity[control.key];
-                const helpId = `${control.id}-help`;
-                return (
-                  <article
-                    key={control.key}
-                    className={`detection-sensitivity-card detection-card${locked ? " is-disabled" : ""}`}
-                    aria-label={control.label}
-                  >
-                    <div className="detection-sensitivity-top">
-                      <label htmlFor={control.id} className="detection-sensitivity-label">
-                        {control.label}
-                      </label>
-                      <span className="detection-sensitivity-range" aria-hidden="true">
-                        {control.range}
-                      </span>
-                    </div>
-                    <p id={helpId} className="detection-sensitivity-help">
-                      {control.help}
-                    </p>
-                    <div className="detection-sensitivity-controls">
-                      <div className="detection-sensitivity-slider-wrap">
-                        <Slider
-                          className="detection-sensitivity-slider"
-                          min={lim.min}
-                          max={lim.max}
-                          step={lim.step}
-                          value={value}
-                          onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
-                          disabled={locked}
-                          tooltip={{ formatter: (v) => control.format(v ?? 0) }}
-                          ariaLabelForHandle={control.label}
-                          ariaDescribedByForHandle={helpId}
-                        />
-                        <div className="detection-sensitivity-scale" aria-hidden="true">
-                          <span>{control.minLabel}</span>
-                          <span>{control.maxLabel}</span>
-                        </div>
-                      </div>
-                      <InputNumber
-                        id={control.id}
-                        className="detection-sensitivity-input"
-                        min={lim.min}
-                        max={lim.max}
-                        step={lim.step}
-                        precision={lim.precision}
-                        value={value}
-                        suffix={lim.suffix}
-                        onChange={(v) => setSensitivity(control.key, typeof v === "number" ? v : null)}
-                        onBlur={() => syncSensitivity(control.key)}
-                        disabled={locked}
-                        aria-describedby={helpId}
-                      />
-                    </div>
-                  </article>
-                );
-              })}
+              {SENSITIVITY_CONTROLS.map(renderSensitivityCard)}
+            </div>
+            <div className="detection-sensitivity-people">
+              <div className="detection-subhead">
+                <h3 id="detection-people-sensitivity-title" className="detection-subhead-title">
+                  <span className="detection-subhead-icon" aria-hidden="true">
+                    <IdcardOutlined />
+                  </span>
+                  People counting &amp; faces
+                </h3>
+                <p className="detection-subhead-help">
+                  Used when Count people is on. Faces smaller than the minimum size are ignored; a face must reach the
+                  match threshold to count as a known person; sightings within the count window combine into camera and
+                  group totals.
+                </p>
+              </div>
+              <div
+                className="detection-sensitivity-grid"
+                role="group"
+                aria-label="People counting and faces sensitivity"
+              >
+                {PEOPLE_SENSITIVITY_CONTROLS.map(renderSensitivityCard)}
+              </div>
             </div>
           </section>
 
@@ -810,10 +1026,361 @@ function DetectionForm({
               </div>
             )}
           </section>
+
+          <section
+            className={`detection-section detection-people-section${masterOff ? " is-disabled" : ""}`}
+            aria-labelledby="detection-people-title"
+          >
+            <div className="detection-section-head">
+              <div>
+                <h2 id="detection-people-title" className="detection-section-title">
+                  <span className="detection-section-icon" aria-hidden="true">
+                    <TeamOutlined />
+                  </span>
+                  People counter
+                </h2>
+                <p className="detection-section-sub">
+                  Counts faces in detections and combines counts across camera groups. Off by default. Recording and
+                  detection are unaffected.
+                </p>
+              </div>
+              <span className="detection-section-chip">{draft.people ? "Counting people" : "Off"}</span>
+            </div>
+            <article
+              className={`detection-people-toggle detection-card${draft.people ? " is-on" : " is-off"}${locked ? " is-disabled" : ""}`}
+              aria-label="People counting toggle"
+            >
+              <div className="detection-people-toggle-copy">
+                <label htmlFor="detection-people-enable" className="detection-people-toggle-label">
+                  Count people
+                </label>
+                <p className="detection-people-toggle-help">
+                  Counts faces in detections and combines counts across camera groups. Off by default. Recording and
+                  detection are unaffected.
+                </p>
+              </div>
+              <Switch
+                id="detection-people-enable"
+                checked={draft.people}
+                onChange={(v) => update({ people: v })}
+                disabled={locked}
+                aria-label="Count people"
+              />
+            </article>
+            {draft.people ? (
+              <div className="detection-people-live" aria-live="polite">
+                {peopleQuery.error && (
+                  <Alert
+                    className="detection-people-error"
+                    type="error"
+                    showIcon
+                    title="People counts could not be read"
+                    description={
+                      <div className="detection-people-error-body">
+                        <span>{peopleQuery.error}</span>
+                        <Button size="small" onClick={peopleQuery.reload} loading={peopleQuery.reloading}>
+                          Try again
+                        </Button>
+                      </div>
+                    }
+                  />
+                )}
+                {!people && !peopleQuery.error && (
+                  <div className="detection-people-loading" role="status">
+                    <Skeleton active paragraph={{ rows: 2 }} title={{ width: 180 }} />
+                    <span className="sr-only">Loading people counts…</span>
+                  </div>
+                )}
+                {people && !people.enabled && (
+                  <Alert
+                    className="detection-people-unavailable"
+                    type="info"
+                    showIcon
+                    title={saved.people ? "People counting is not active on the node yet." : "People counting is not saved yet."}
+                    description={
+                      saved.people
+                        ? "The node reports people counting off. Check that Count people is on in the saved settings, then try again."
+                        : "Save changes to start counting people on cameras and groups."
+                    }
+                    action={
+                      <Button size="small" onClick={peopleQuery.reload} loading={peopleQuery.reloading}>
+                        Try again
+                      </Button>
+                    }
+                  />
+                )}
+                {people && people.enabled && (
+                  <>
+                    <div className="detection-people-live-head">
+                      <h3 className="detection-subhead-title">Live people counts</h3>
+                      <span className="detection-section-chip">Refreshes every 5 seconds</span>
+                    </div>
+                    {cameraNames.length === 0 ? (
+                      <p className="detection-panel-note">No cameras are in the pool yet, so there is nobody to count.</p>
+                    ) : (
+                      <ul className="detection-people-grid" aria-label="People by camera">
+                        {cameraNames.map((name) => {
+                          const entry = people.cameras?.[name];
+                          const count =
+                            typeof entry?.count === "number" && Number.isFinite(entry.count) ? entry.count : 0;
+                          const list = Array.isArray(entry?.people) ? entry.people : [];
+                          const pretty = cameraTitle(name);
+                          return (
+                            <li key={name}>
+                              <article className="detection-people-card detection-card" aria-label={`People on ${pretty}`}>
+                                <div className="detection-people-card-head">
+                                  <span className="detection-people-icon" aria-hidden="true">
+                                    <TeamOutlined />
+                                  </span>
+                                  <div className="detection-people-card-copy">
+                                    <h3 className="detection-people-card-name">{pretty}</h3>
+                                    <span className="detection-camera-key">{name}</span>
+                                  </div>
+                                  <span className="detection-people-count">
+                                    <strong>{count}</strong>
+                                    <span>{count === 1 ? "person" : "people"}</span>
+                                  </span>
+                                </div>
+                                {list.length > 0 ? (
+                                  <PersonChips people={list} label={`People seen on ${pretty}`} />
+                                ) : (
+                                  <p className="detection-people-none">No one counted here right now.</p>
+                                )}
+                              </article>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                    {groupEntries.length > 0 && (
+                      <p className="detection-people-note">
+                        Combined counts for your camera groups appear on each group below.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="detection-people-off">
+                <span className="detection-people-off-icon" aria-hidden="true">
+                  <TeamOutlined />
+                </span>
+                <div>
+                  <p className="detection-people-off-title">People counting is off</p>
+                  <p className="detection-people-off-text">
+                    Turn on Count people and save to see live counts per camera and combined counts for camera groups.
+                    Recording and detection are unaffected.
+                  </p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section
+            className={`detection-section detection-groups-section${masterOff ? " is-disabled" : ""}`}
+            aria-labelledby="detection-groups-title"
+          >
+            <div className="detection-section-head">
+              <div>
+                <h2 id="detection-groups-title" className="detection-section-title">
+                  <span className="detection-section-icon" aria-hidden="true">
+                    <UsergroupAddOutlined />
+                  </span>
+                  Camera groups
+                </h2>
+                <p className="detection-section-sub">
+                  Group cameras that see the same room or doorway so people counts combine across them. Groups are
+                  saved with the rest of the Detection controls.
+                </p>
+              </div>
+              <span className="detection-section-chip">
+                {groupEntries.length} {groupEntries.length === 1 ? "group" : "groups"}
+              </span>
+            </div>
+            {groupEntries.length === 0 ? (
+              <div className="detection-groups-empty">
+                <span className="detection-groups-empty-icon" aria-hidden="true">
+                  <UsergroupAddOutlined />
+                </span>
+                <p>No camera groups yet. Group cameras in the same room to combine their people count.</p>
+              </div>
+            ) : (
+              <div className="detection-group-grid">
+                {groupEntries.map(([name, cams]) => {
+                  const combined = draft.people && peopleActive ? people?.groups?.[name] : undefined;
+                  const combinedPeople = Array.isArray(combined?.people) ? combined.people : [];
+                  const combinedCount =
+                    typeof combined?.count === "number" && Number.isFinite(combined.count) ? combined.count : undefined;
+                  const editing = renamingGroup === name;
+                  return (
+                    <article key={name} className="detection-group-card detection-card" aria-label={`Camera group ${name}`}>
+                      <div className="detection-group-head">
+                        {editing ? (
+                          <div className="detection-group-rename">
+                            <Input
+                              size="small"
+                              value={renameValue}
+                              onChange={(e) => {
+                                setRenameValue(e.target.value);
+                                setRenameError(undefined);
+                              }}
+                              onPressEnter={(e) => {
+                                e.preventDefault();
+                                commitRenameGroup();
+                              }}
+                              aria-label={`New name for group ${name}`}
+                              aria-invalid={renameError ? true : undefined}
+                              aria-describedby={renameError ? "detection-group-rename-error" : undefined}
+                              autoFocus
+                            />
+                            <div className="detection-group-rename-actions">
+                              <Button size="small" type="primary" onClick={commitRenameGroup}>
+                                Save name
+                              </Button>
+                              <Button size="small" onClick={cancelRenameGroup}>
+                                Cancel
+                              </Button>
+                            </div>
+                            {renameError && (
+                              <p id="detection-group-rename-error" className="detection-group-error" role="alert">
+                                {renameError}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            <h3 className="detection-group-name">{name}</h3>
+                            <div className="detection-group-actions">
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<EditOutlined aria-hidden="true" />}
+                                onClick={() => startRenameGroup(name)}
+                                aria-label={`Rename group ${name}`}
+                              >
+                                Rename
+                              </Button>
+                              <Button
+                                size="small"
+                                type="text"
+                                icon={<DeleteOutlined aria-hidden="true" />}
+                                onClick={() => removeGroupFromDraft(name)}
+                                aria-label={`Remove group ${name}`}
+                              >
+                                Remove
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className="detection-group-cams">
+                        {cams.map((cam) => (
+                          <span key={cam} className="detection-group-cam">
+                            <VideoCameraOutlined aria-hidden="true" /> {cameraTitle(cam)}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="detection-group-combined">
+                        {combined && combinedCount !== undefined ? (
+                          <>
+                            <div className="detection-group-total">
+                              <TeamOutlined aria-hidden="true" />
+                              <strong>{combinedCount}</strong>
+                              <span>{combinedCount === 1 ? "person" : "people"} counted now</span>
+                            </div>
+                            <PersonChips people={combinedPeople} label={`People counted in ${name}`} />
+                          </>
+                        ) : (
+                          <p className="detection-group-count-note">{groupCountLabel(name)}</p>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            <div className="detection-add-group" role="group" aria-label="Add camera group">
+              <h3 className="detection-subhead-title">
+                <PlusOutlined aria-hidden="true" /> Add group
+              </h3>
+              <div className="detection-add-group-row">
+                <div className="detection-add-group-field">
+                  <label htmlFor="detection-group-name-input" className="detection-add-group-label">
+                    Group name
+                  </label>
+                  <Input
+                    id="detection-group-name-input"
+                    placeholder="e.g. Front porch"
+                    value={groupName}
+                    onChange={(e) => {
+                      setGroupName(e.target.value);
+                      setGroupError(undefined);
+                    }}
+                    onPressEnter={(e) => {
+                      e.preventDefault();
+                      addGroupToDraft();
+                    }}
+                    disabled={locked}
+                    aria-label="Group name"
+                    aria-invalid={groupError ? true : undefined}
+                    aria-describedby={groupError ? "detection-add-group-error" : undefined}
+                    status={groupError ? "error" : undefined}
+                  />
+                </div>
+                <div className="detection-add-group-field">
+                  <span className="detection-add-group-label" id="detection-add-group-cams-label">
+                    Cameras
+                  </span>
+                  {cameraNames.length === 0 ? (
+                    <p className="detection-add-group-empty">
+                      No cameras have been added yet.{" "}
+                      <Link to="/settings?tab=cameras">Open Settings to add cameras</Link>.
+                    </p>
+                  ) : (
+                    <div
+                      className="detection-add-group-cams"
+                      role="group"
+                      aria-labelledby="detection-add-group-cams-label"
+                    >
+                      {cameraNames.map((name) => {
+                        const pretty = cameraTitle(name);
+                        return (
+                          <Checkbox
+                            key={name}
+                            checked={groupCams.includes(name)}
+                            onChange={(e) => toggleGroupCamera(name, e.target.checked)}
+                            disabled={locked}
+                            aria-label={`Include ${pretty} in group`}
+                          >
+                            {pretty}
+                          </Checkbox>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  className="detection-add-group-btn"
+                  type="default"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  onClick={addGroupToDraft}
+                  disabled={locked || cameraNames.length === 0}
+                >
+                  Add group
+                </Button>
+              </div>
+              {groupError && (
+                <p id="detection-add-group-error" className="detection-group-error" role="alert">
+                  {groupError}
+                </p>
+              )}
+            </div>
+          </section>
         </fieldset>
       </form>
       <p className="detection-footnote">
-        <ReloadOutlined aria-hidden="true" /> Live activity refreshes every 5 seconds while this tab is visible.
+        <ReloadOutlined aria-hidden="true" /> Live activity refreshes every 5 seconds while this tab is visible. People
+        counts refresh every 5 seconds while Count people is on.
       </p>
     </div>
   );

@@ -11,6 +11,7 @@ import type {
   DetectionSettings,
   EventSummaryGroup,
   ExtrasData,
+  PeopleData,
 } from "./types";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../../test/helpers";
 
@@ -67,6 +68,10 @@ type State = {
   summary: EventSummaryGroup[];
   summaryStatus: number;
   overview: DetectionOverview | null;
+  people: PeopleData;
+  peopleStatus: number;
+  peopleMessage: string;
+  peopleGets: number;
   requests: { method: string; url: string; body?: unknown }[];
 };
 
@@ -93,6 +98,10 @@ function makeState(overrides: Partial<State> = {}): State {
         { name: "drive", motion: false },
       ],
     },
+    people: { enabled: false, cameras: {}, groups: {} },
+    peopleStatus: 200,
+    peopleMessage: "people backend down",
+    peopleGets: 0,
     requests: [],
     ...overrides,
   };
@@ -133,6 +142,13 @@ function mockApi(state: State) {
     }
     if (url === "/api/aerie/overview") {
       return jsonResponse(state.overview ?? { cameras: [] });
+    }
+    if (url === "/api/aerie/people" && method === "GET") {
+      state.peopleGets += 1;
+      if (state.peopleStatus !== 200) {
+        return jsonResponse({ message: state.peopleMessage }, state.peopleStatus, "Error");
+      }
+      return jsonResponse(state.people);
     }
     throw new Error(`unexpected request ${method} ${url}`);
   });
@@ -232,7 +248,12 @@ describe("Detection page", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Detection types" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Detection stages" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Detection by camera" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "People counter" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Camera groups" })).toBeInTheDocument();
     expect(screen.getByText("Balanced", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(
+      screen.getByText("No camera groups yet. Group cameras in the same room to combine their people count."),
+    ).toBeInTheDocument();
     const switches = screen.getAllByRole("switch");
     expect(switches.map((s) => s.getAttribute("aria-label"))).toEqual([
       "Enable detection",
@@ -244,11 +265,22 @@ describe("Detection page", () => {
       "Keep events",
       "Detect on Front Yard",
       "Detect on Drive",
+      "Count people",
     ]);
-    for (const sw of switches) {
+    for (const sw of switches.slice(0, -1)) {
       expect(sw).toBeChecked();
       expect(sw).toBeEnabled();
     }
+    // People counting is off by default, with no people API request.
+    expect(switches[switches.length - 1]).not.toBeChecked();
+    expect(switches[switches.length - 1]).toBeEnabled();
+    expect(state.peopleGets).toBe(0);
+    expect(
+      screen.getAllByText(
+        "Counts faces in detections and combines counts across camera groups. Off by default. Recording and detection are unaffected.",
+      ),
+    ).toHaveLength(2);
+    expect(screen.getByText("People counting is off")).toBeInTheDocument();
     expect(screen.getByText("3 of 3 enabled")).toBeInTheDocument();
     expect(screen.getByText("2 of 2 cameras on")).toBeInTheDocument();
     expect(screen.getByText("Built-in")).toBeInTheDocument();
@@ -338,9 +370,19 @@ describe("Detection page", () => {
         motion: true,
         detection: true,
         events: true,
+        people: false,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
-        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+        groups: {},
+        sensitivity: {
+          motion_threshold: 30,
+          motion_contour_area: 10,
+          detection_min_share: 0.001,
+          detection_min_area: 0,
+          face_min_size: 24,
+          people_min_similarity: 0.7,
+          people_window_seconds: 30,
+        },
       },
     });
     expect(await screen.findByText("Saved. Cameras reconnect; detection is off.")).toBeInTheDocument();
@@ -401,9 +443,19 @@ describe("Detection page", () => {
         motion: false,
         detection: false,
         events: false,
+        people: false,
         types: { motion: true, person: true, car: false },
         cameras: { front_yard: true, drive: false },
-        sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+        groups: {},
+        sensitivity: {
+          motion_threshold: 30,
+          motion_contour_area: 10,
+          detection_min_share: 0.001,
+          detection_min_area: 0,
+          face_min_size: 24,
+          people_min_similarity: 0.7,
+          people_window_seconds: 30,
+        },
       },
     });
     expect(await screen.findByText("Saved. Cameras reconnect without motion analysis.")).toBeInTheDocument();
@@ -441,9 +493,19 @@ describe("Detection page", () => {
       motion: true,
       detection: true,
       events: true,
+      people: false,
       types: { motion: false },
       cameras: { front_yard: true, drive: true },
-      sensitivity: { motion_threshold: 30, motion_contour_area: 10, detection_min_share: 0.001, detection_min_area: 0 },
+      groups: {},
+      sensitivity: {
+        motion_threshold: 30,
+        motion_contour_area: 10,
+        detection_min_share: 0.001,
+        detection_min_area: 0,
+        face_min_size: 24,
+        people_min_similarity: 0.7,
+        people_window_seconds: 30,
+      },
     });
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
   });
@@ -614,12 +676,23 @@ describe("Detection page", () => {
     const area = screen.getByLabelText("Minimum motion area", { selector: "input" });
     const size = screen.getByLabelText("Minimum detection size", { selector: "input" });
     const minArea = screen.getByLabelText("Minimum detection area", { selector: "input" });
+    const faceSize = screen.getByLabelText("Minimum face size", { selector: "input" });
+    const match = screen.getByLabelText("Person match threshold", { selector: "input" });
+    const countWindow = screen.getByLabelText("Count window", { selector: "input" });
     expect(threshold).toHaveValue("30");
     expect(area).toHaveValue("10");
     expect(minArea).toHaveValue("0");
     expect(size).toHaveValue("0.10");
-    expect(screen.getAllByRole("slider")).toHaveLength(4);
+    expect(faceSize).toHaveValue("24");
+    expect(match).toHaveValue("70");
+    expect(countWindow).toHaveValue("30");
+    expect(screen.getByRole("heading", { level: 3, name: "People counting & faces" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "People counting and faces sensitivity" })).toBeInTheDocument();
+    expect(screen.getAllByRole("slider")).toHaveLength(7);
     expect(screen.getByRole("slider", { name: "Motion threshold" })).toHaveAttribute("aria-valuenow", "30");
+    expect(screen.getByRole("slider", { name: "Minimum face size" })).toHaveAttribute("aria-valuenow", "24");
+    expect(screen.getByRole("slider", { name: "Person match threshold" })).toHaveAttribute("aria-valuenow", "70");
+    expect(screen.getByRole("slider", { name: "Count window" })).toHaveAttribute("aria-valuenow", "30");
 
     // Applying Low sensitivity updates all four controls and marks the draft dirty.
     await user.click(low);
@@ -669,7 +742,7 @@ describe("Detection page", () => {
     for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
-    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area"]) {
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Count window"]) {
       expect(screen.getByLabelText(label, { selector: "input" })).toBeDisabled();
     }
     expect(threshold).toHaveValue("20");
@@ -678,7 +751,7 @@ describe("Detection page", () => {
     for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
-    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area"]) {
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Count window"]) {
       expect(screen.getByLabelText(label, { selector: "input" })).toBeEnabled();
     }
     expect(threshold).toHaveValue("20");
@@ -764,5 +837,407 @@ describe("Detection page", () => {
     const reset = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(reset);
     expect(reset.defaultPrevented).toBe(false);
+  });
+
+  it("enables people counting, polls live counts and group totals and saves them", async () => {
+    const user = userEvent.setup();
+    const state = makeState({
+      peopleGets: 0,
+      people: {
+        enabled: true,
+        updated_at: "2026-12-22T12:00:00Z",
+        cameras: {
+          front_yard: {
+            count: 2,
+            people: [
+              { id: "p1", name: "Alex", known: true, last_seen: SEC - 5, thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg" },
+              { id: "c1", name: "", known: false, last_seen: SEC - 12, thumbnail_url: "/api/aerie/faces/c1/thumbnail.jpg" },
+            ],
+          },
+          drive: { count: 0, people: [] },
+        },
+        groups: {
+          Porch: {
+            cameras: ["front_yard", "drive"],
+            count: 2,
+            people: [{ id: "p1", name: "Alex", known: true, last_seen: SEC - 5, thumbnail_url: "/api/aerie/faces/p1/thumbnail.jpg" }],
+          },
+        },
+      },
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          people: false,
+          types: {},
+          cameras: {},
+          groups: { Porch: ["front_yard", "drive"] },
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+
+    const count = await screen.findByRole("switch", { name: "Count people" });
+    expect(count).not.toBeChecked();
+    expect(screen.getByText("People counting is off")).toBeInTheDocument();
+    // Off by default: nothing is requested from the people API.
+    expect(state.peopleGets).toBe(0);
+
+    // Saved group card shows its cameras and explains combined counts need people on.
+    const groupCard = screen.getByRole("article", { name: "Camera group Porch" });
+    expect(within(groupCard).getByText("Front Yard")).toBeInTheDocument();
+    expect(within(groupCard).getByText("Drive")).toBeInTheDocument();
+    expect(within(groupCard).getByText("Combined count shows when Count people is on.")).toBeInTheDocument();
+
+    await user.click(count);
+    expect(count).toBeChecked();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await waitFor(() => expect(state.peopleGets).toBe(1));
+
+    const front = await screen.findByRole("article", { name: "People on Front Yard" });
+    expect(within(front).getByText("2")).toBeInTheDocument();
+    expect(within(front).getByText("Alex")).toBeInTheDocument();
+    expect(within(front).getByText("Known")).toBeInTheDocument();
+    expect(within(front).getByText("Unknown face")).toBeInTheDocument();
+    expect(within(front).getByText("Unknown")).toBeInTheDocument();
+    expect(imageUrls(front)).toEqual([
+      "/api/aerie/faces/p1/thumbnail.jpg",
+      "/api/aerie/faces/c1/thumbnail.jpg",
+    ]);
+    const drive = screen.getByRole("article", { name: "People on Drive" });
+    expect(within(drive).getByText("0")).toBeInTheDocument();
+    expect(within(drive).getByText("No one counted here right now.")).toBeInTheDocument();
+
+    // The group card shows the combined count from the people API.
+    const liveGroup = screen.getByRole("article", { name: "Camera group Porch" });
+    await waitFor(() => expect(within(liveGroup).getByText("people counted now")).toBeInTheDocument());
+    expect(within(liveGroup).getByText("2")).toBeInTheDocument();
+    expect(within(liveGroup).getByText("Alex")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toEqual({
+      enabled: true,
+      motion: true,
+      detection: true,
+      events: true,
+      people: true,
+      types: { motion: true, person: true, car: true },
+      cameras: { front_yard: true, drive: true },
+      groups: { Porch: ["front_yard", "drive"] },
+      sensitivity: {
+        motion_threshold: 30,
+        motion_contour_area: 10,
+        detection_min_share: 0.001,
+        detection_min_area: 0,
+        face_min_size: 24,
+        people_min_similarity: 0.7,
+        people_window_seconds: 30,
+      },
+    });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+  });
+
+  it("shows honest people API errors with retry and thumbnail fallbacks", async () => {
+    const user = userEvent.setup();
+    const state = makeState({ peopleStatus: 500, people: { enabled: true, cameras: {}, groups: {} } });
+    mockApi(state);
+    renderDetection();
+    const count = await screen.findByRole("switch", { name: "Count people" });
+    await user.click(count);
+
+    expect(await screen.findByText("People counts could not be read")).toBeInTheDocument();
+    expect(screen.getByText("people backend down")).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "People on Front Yard" })).not.toBeInTheDocument();
+
+    state.peopleStatus = 200;
+    state.people = {
+      enabled: true,
+      cameras: {
+        front_yard: {
+          count: 1,
+          people: [{ id: "p1", name: "Sam", known: true, last_seen: SEC - 2, thumbnail_url: "" }],
+        },
+      },
+      groups: {},
+    };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const front = await screen.findByRole("article", { name: "People on Front Yard" });
+    expect(screen.queryByText("People counts could not be read")).not.toBeInTheDocument();
+    expect(within(front).getByText("Sam")).toBeInTheDocument();
+    // A missing thumbnail URL falls back to the face thumbnail endpoint, then to an icon.
+    expect(imageUrls(front)).toEqual(["/api/aerie/faces/p1/thumbnail.jpg"]);
+    const img = front.querySelector("img") as HTMLImageElement;
+    fireEvent.error(img);
+    await waitFor(() => expect(front.querySelector("img")).toBeNull());
+    expect(front.querySelector(".detection-person-avatar.is-fallback")).toBeInTheDocument();
+  });
+
+  it("explains when people counting is on in the draft but not active on the node", async () => {
+    const user = userEvent.setup();
+    const state = makeState({ people: { enabled: false, cameras: {}, groups: {} } });
+    mockApi(state);
+    renderDetection();
+    await user.click(await screen.findByRole("switch", { name: "Count people" }));
+    expect(await screen.findByText("People counting is not saved yet.")).toBeInTheDocument();
+    expect(screen.getByText("Save changes to start counting people on cameras and groups.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.queryByText("People counting is not active on the node yet.")).not.toBeInTheDocument();
+  });
+
+  it("reports an honest notice when saved people counting is off on the node", async () => {
+    const state = makeState({
+      people: { enabled: false, cameras: {}, groups: {} },
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          people: true,
+          types: {},
+          cameras: {},
+          groups: { Porch: ["front_yard"] },
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+    const count = await screen.findByRole("switch", { name: "Count people" });
+    expect(count).toBeChecked();
+    expect(await screen.findByText("People counting is not active on the node yet.")).toBeInTheDocument();
+    const group = screen.getByRole("article", { name: "Camera group Porch" });
+    expect(within(group).getByText("Save changes to see combined counts.")).toBeInTheDocument();
+  });
+
+  it("adds, renames and removes camera groups with validation, reset and save", async () => {
+    const user = userEvent.setup();
+    const state = makeState({
+      people: {
+        enabled: true,
+        cameras: {},
+        groups: { Porch: { cameras: ["front_yard"], count: 1, people: [] } },
+      },
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          people: true,
+          types: {},
+          cameras: {},
+          groups: { Porch: ["front_yard"] },
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("article", { name: "Camera group Porch" });
+    expect(screen.getByText("1 group")).toBeInTheDocument();
+
+    // Empty name is rejected.
+    await user.click(screen.getByRole("button", { name: "Add group" }));
+    expect(screen.getByText("Enter a group name.")).toBeInTheDocument();
+
+    // Duplicate names are rejected (case-insensitive).
+    await user.type(screen.getByLabelText("Group name"), "porch");
+    await user.click(screen.getByRole("checkbox", { name: "Include Front Yard in group" }));
+    await user.click(screen.getByRole("button", { name: "Add group" }));
+    expect(screen.getByText("A group with this name already exists.")).toBeInTheDocument();
+
+    // A new name needs at least one camera.
+    await user.clear(screen.getByLabelText("Group name"));
+    await user.type(screen.getByLabelText("Group name"), "Hall");
+    await user.click(screen.getByRole("checkbox", { name: "Include Front Yard in group" }));
+    await user.click(screen.getByRole("button", { name: "Add group" }));
+    expect(screen.getByText("Choose at least one camera.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Include Front Yard in group" }));
+    await user.click(screen.getByRole("checkbox", { name: "Include Drive in group" }));
+    await user.click(screen.getByRole("button", { name: "Add group" }));
+    const hall = screen.getByRole("article", { name: "Camera group Hall" });
+    expect(within(hall).getByText("Front Yard")).toBeInTheDocument();
+    expect(within(hall).getByText("Drive")).toBeInTheDocument();
+    // Unsaved group has no combined count until saved.
+    expect(within(hall).getByText("Save changes to see the combined count.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Group name")).toHaveValue("");
+    expect(screen.getByText("2 groups")).toBeInTheDocument();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    // Rename validates uniqueness and keeps cameras on success.
+    await user.click(screen.getByRole("button", { name: "Rename group Hall" }));
+    const renameInput = screen.getByLabelText("New name for group Hall");
+    await user.clear(renameInput);
+    await user.type(renameInput, "Porch");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    expect(screen.getByText("A group with this name already exists.")).toBeInTheDocument();
+    await user.clear(renameInput);
+    await user.type(renameInput, "Entry");
+    await user.click(screen.getByRole("button", { name: "Save name" }));
+    const entry = screen.getByRole("article", { name: "Camera group Entry" });
+    expect(within(entry).getByText("Front Yard")).toBeInTheDocument();
+    expect(within(entry).getByText("Drive")).toBeInTheDocument();
+
+    // Cancel leaves a rename untouched.
+    await user.click(screen.getByRole("button", { name: "Rename group Entry" }));
+    await user.type(screen.getByLabelText("New name for group Entry"), "x");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("article", { name: "Camera group Entry" })).toBeInTheDocument();
+
+    // Remove drops the group from the draft; Reset restores the saved groups.
+    await user.click(screen.getByRole("button", { name: "Remove group Porch" }));
+    expect(screen.queryByRole("article", { name: "Camera group Porch" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByRole("article", { name: "Camera group Porch" })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name: "Camera group Entry" })).not.toBeInTheDocument();
+    expect(screen.getByText("Changes reset to the saved values.")).toBeInTheDocument();
+
+    // Add Entry again and save the groups with every other key.
+    await user.type(screen.getByLabelText("Group name"), "Entry");
+    await user.click(screen.getByRole("checkbox", { name: "Include Drive in group" }));
+    await user.click(screen.getByRole("button", { name: "Add group" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({
+      people: true,
+      groups: { Porch: ["front_yard"], Entry: ["drive"] },
+    });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Camera group Entry" })).toBeInTheDocument();
+  });
+
+  it("edits people counting and face sensitivity, keeps them across presets and saves shares", async () => {
+    const user = userEvent.setup();
+    const state = makeState();
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("switch", { name: "Enable detection" });
+
+    const faceSize = screen.getByLabelText("Minimum face size", { selector: "input" });
+    const match = screen.getByLabelText("Person match threshold", { selector: "input" });
+    const countWindow = screen.getByLabelText("Count window", { selector: "input" });
+    expect(faceSize).toHaveValue("24");
+    expect(match).toHaveValue("70");
+    expect(countWindow).toHaveValue("30");
+
+    fireEvent.change(faceSize, { target: { value: "48" } });
+    fireEvent.blur(faceSize);
+    fireEvent.change(match, { target: { value: "82" } });
+    fireEvent.blur(match);
+    fireEvent.change(countWindow, { target: { value: "45" } });
+    fireEvent.blur(countWindow);
+    await waitFor(() => expect(faceSize).toHaveValue("48"));
+    expect(match).toHaveValue("82");
+    expect(countWindow).toHaveValue("45");
+    // Face and people thresholds do not change the motion sensitivity preset.
+    expect(screen.getByText("Balanced", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    // Applying a motion preset keeps the chosen people settings.
+    await user.click(screen.getByRole("button", { name: /Low sensitivity/ }));
+    expect(faceSize).toHaveValue("48");
+    expect(match).toHaveValue("82");
+    expect(countWindow).toHaveValue("45");
+    // Reset restores the defaults from saved settings.
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(faceSize).toHaveValue("24");
+    expect(match).toHaveValue("70");
+    expect(countWindow).toHaveValue("30");
+
+    fireEvent.change(faceSize, { target: { value: "48" } });
+    fireEvent.blur(faceSize);
+    fireEvent.change(match, { target: { value: "82" } });
+    fireEvent.blur(match);
+    fireEvent.change(countWindow, { target: { value: "45" } });
+    fireEvent.blur(countWindow);
+    await waitFor(() => expect(faceSize).toHaveValue("48"));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({
+      sensitivity: {
+        motion_threshold: 30,
+        motion_contour_area: 10,
+        detection_min_share: 0.001,
+        detection_min_area: 0,
+        face_min_size: 48,
+        people_min_similarity: 0.82,
+        people_window_seconds: 45,
+      },
+    });
+    // Only people settings changed: no reconnect note, plain Saved.
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+  });
+
+  it("loads saved people sensitivity and clamps out-of-range edits", async () => {
+    const user = userEvent.setup();
+    const state = makeState({
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          types: {},
+          cameras: {},
+          sensitivity: {
+            motion_threshold: 30,
+            motion_contour_area: 10,
+            detection_min_share: 0.001,
+            detection_min_area: 0,
+            face_min_size: 40,
+            people_min_similarity: 0.62,
+            people_window_seconds: 120,
+          },
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("switch", { name: "Enable detection" });
+    const faceSize = screen.getByLabelText("Minimum face size", { selector: "input" });
+    const match = screen.getByLabelText("Person match threshold", { selector: "input" });
+    const countWindow = screen.getByLabelText("Count window", { selector: "input" });
+    expect(faceSize).toHaveValue("40");
+    expect(match).toHaveValue("62");
+    expect(countWindow).toHaveValue("120");
+    expect(screen.getByText("Balanced", { selector: ".detection-sensitivity-chip" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    fireEvent.change(faceSize, { target: { value: "999" } });
+    fireEvent.blur(faceSize);
+    await waitFor(() => expect(faceSize).toHaveValue("200"));
+    fireEvent.change(match, { target: { value: "99" } });
+    fireEvent.blur(match);
+    await waitFor(() => expect(match).toHaveValue("95"));
+    fireEvent.change(countWindow, { target: { value: "1" } });
+    fireEvent.blur(countWindow);
+    await waitFor(() => expect(countWindow).toHaveValue("5"));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({
+      sensitivity: {
+        face_min_size: 200,
+        people_min_similarity: 0.95,
+        people_window_seconds: 5,
+      },
+    });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
   });
 });

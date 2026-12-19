@@ -9,10 +9,12 @@ import type {
   DetectionOverview,
   DetectionSettings,
   EventSummaryGroup,
+  PeopleData,
 } from "./types";
 
 export const ACTIVITY_POLL_MS = 5000;
 export const ACTIVITY_LIMIT = 24;
+export const PEOPLE_POLL_MS = 5000;
 
 // useDetectionSettings loads GET /api/aerie/settings and keeps the last answer
 // if a reload fails. reload() returns the new settings, or undefined on error.
@@ -127,4 +129,39 @@ export function useDetectionActivity(every = ACTIVITY_POLL_MS) {
     pauseWhenHidden: true,
   });
   return { activity: data, error, loading, reloading, reload };
+}
+
+export type PeopleQuery = {
+  data?: PeopleData;
+  error?: string;
+  loading: boolean;
+  reloading: boolean;
+  reload: () => void;
+};
+
+// usePeopleCounts polls GET /api/aerie/people every 5s while people counting
+// is on and the tab is visible. When it is off nothing is requested and the
+// page shows its disabled note instead of inventing counts.
+export function usePeopleCounts(enabled: boolean, every = PEOPLE_POLL_MS): PeopleQuery {
+  const load = useCallback(async () => {
+    if (!enabled) return undefined;
+    const data = await api<PeopleData>("/api/aerie/people");
+    if (!data || typeof data !== "object") throw new Error("The people API did not answer.");
+    return data;
+  }, [enabled]);
+  const { data, error, loading, reloading, reload } = usePolling<PeopleData | undefined>(
+    load,
+    enabled ? every : 0,
+    { serial: true, pauseWhenHidden: true },
+  );
+  if (!enabled) {
+    return { data: undefined, error: undefined, loading: false, reloading: false, reload };
+  }
+  return {
+    data,
+    error,
+    loading: loading || (data === undefined && !error),
+    reloading,
+    reload,
+  };
 }
