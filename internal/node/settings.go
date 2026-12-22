@@ -240,7 +240,15 @@ func (n *Node) SetCameras(ctx context.Context, set map[string]config.CameraSetti
 	if all == nil {
 		all = map[string]config.CameraSetting{}
 	}
-	maps.Copy(all, set)
+	for name, c := range set {
+		if c.Audio == nil {
+			c.Audio = all[name].Audio // set elsewhere
+		}
+		if c.Sound == nil {
+			c.Sound = all[name].Sound
+		}
+		all[name] = c
+	}
 	s := n.saved
 	s.Cameras, s.PoolVersion = all, p.Version
 	return n.save(s)
@@ -258,4 +266,52 @@ func (n *Node) save(s config.Settings) error {
 		return fmt.Errorf("%w: %v", ErrNotSaved, err)
 	}
 	return nil
+}
+
+// SetCameraAudio keeps or drops a camera's sound. The camera reconnects.
+func (n *Node) SetCameraAudio(name string, on bool) error {
+	return n.setCamera(name, func(cam *config.CameraConfig, set *config.CameraSetting) {
+		cam.Audio, set.Audio = on, &on
+	})
+}
+
+// SetSoundDetection says when a camera's sounds become events.
+func (n *Node) SetSoundDetection(name string, d config.SoundDetection) error {
+	if d.Level < 0 || d.Level > 100 {
+		return bad("The trigger level must be 1 to 100.")
+	}
+	return n.setCamera(name, func(cam *config.CameraConfig, set *config.CameraSetting) {
+		cam.SoundDetection, set.Sound = d, &d
+	})
+}
+
+// setCamera changes one camera and keeps the change.
+func (n *Node) setCamera(name string, change func(*config.CameraConfig, *config.CameraSetting)) error {
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	cam, ok := cur.Cameras[name]
+	if !ok {
+		return bad("There is no camera %q.", name)
+	}
+	all := maps.Clone(n.saved.Cameras)
+	if all == nil {
+		all = map[string]config.CameraSetting{}
+	}
+	set, ok := all[name]
+	if !ok {
+		set.MaxPending = cam.Buffer.MaxPending
+	}
+	change(&cam, &set)
+	p := *cur
+	p.Cameras = maps.Clone(cur.Cameras)
+	p.Cameras[name] = cam
+	p.Version = cur.Version + 1
+	if err := n.UpdatePool(&p); err != nil {
+		return err
+	}
+	all[name] = set
+	s := n.saved
+	s.Cameras, s.PoolVersion = all, p.Version
+	return n.save(s)
 }

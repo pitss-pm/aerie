@@ -488,3 +488,17 @@
     font-size: 12.5px;
   }
 }
+
+.camera-sound {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.camera-sound-level {
+  width: 120px;
+}
+
+.camera-sound-now {
+  white-space: nowrap;
+}

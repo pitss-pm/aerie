@@ -404,9 +404,22 @@ func (a *nvrAPI) addCamera(w http.ResponseWriter, r *http.Request) {
 
 func (a *nvrAPI) renameCamera(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Audio *bool  `json:"audio"`
+		Sound *struct {
+			Enabled bool `json:"enabled"`
+			Level   int  `json:"level"`
+		} `json:"sound_detection"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if f.Audio != nil {
+		a.settingResult(w, a.s.n.SetCameraAudio(r.PathValue("name"), *f.Audio))
+		return
+	}
+	if f.Sound != nil {
+		a.settingResult(w, a.s.n.SetSoundDetection(r.PathValue("name"), config.SoundDetection{Enabled: f.Sound.Enabled, Level: f.Sound.Level}))
 		return
 	}
 	a.settingResult(w, a.s.n.RenameCamera(r.PathValue("name"), f.Name))

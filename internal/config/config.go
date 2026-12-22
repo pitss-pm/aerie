@@ -364,9 +364,12 @@ type CameraConfig struct {
 	FFmpeg FFmpegConfig `yaml:"ffmpeg"`
 	RTSP   RTSPConfig   `yaml:"rtsp"`
 	// Audio keeps the audio track (AAC from rtsp, see ffmpeg presets).
-	Audio   bool          `yaml:"audio"`
-	Segment SegmentConfig `yaml:"segment"`
-	Buffer  BufferConfig  `yaml:"buffer"`
+	Audio bool `yaml:"audio"`
+	// SoundDetection makes events of loud sounds, from RTSP cameras with
+	// G.711 sound. It is off unless enabled.
+	SoundDetection SoundDetection `yaml:"sound_detection,omitempty"`
+	Segment        SegmentConfig  `yaml:"segment"`
+	Buffer         BufferConfig   `yaml:"buffer"`
 	// Upload sends segments to storage. When false the camera is kept in
 	// memory only (live view and the hot window), and nothing leaves the node.
 	Upload *bool `yaml:"upload"`
@@ -528,6 +531,25 @@ type FFmpegInput struct {
 type RTSPConfig struct {
 	// Transport is tcp (default), udp or auto.
 	Transport string `yaml:"transport"`
+}
+
+// SoundDetection is when a sound becomes an event.
+type SoundDetection struct {
+	Enabled bool `yaml:"enabled,omitempty"`
+	// Level is how loud it must be, 1 to 100: 0 dB of full scale is 100 and
+	// -60 dB is 0. 0 means DefaultSoundLevel.
+	Level int `yaml:"level,omitempty"`
+}
+
+// DefaultSoundLevel is about -24 dB: a raised voice or a bark close by.
+const DefaultSoundLevel = 60
+
+// Trigger is the level that starts an event.
+func (s SoundDetection) Trigger() int {
+	if s.Level <= 0 {
+		return DefaultSoundLevel
+	}
+	return min(s.Level, 100)
 }
 
 // SegmentConfig controls how the stream is cut. Segments are always cut on

@@ -2,9 +2,10 @@
 // discovery, manual search, and the cameras found but not yet added.
 
 import { useState } from "react";
-import { Alert, Button, Card, Input, Select, Skeleton, Switch, Tag, Typography } from "antd";
+import { Alert, Button, Card, Input, Select, Skeleton, Slider, Switch, Tag, Typography } from "antd";
 import { EditOutlined, PlusOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
 import { request } from "./api";
+import { clearAudioCache } from "../../lib/live";
 import { capitalize } from "./format";
 import { useDiscovery } from "./useDiscovery";
 import { FeedbackAlert, SectionHint } from "./ui";
@@ -127,6 +128,35 @@ export default function CamerasTab({ active, onChanged }: { active: boolean; onC
   const scanning = data.scanning || busy === "scan";
   const cameras = data.cameras ?? [];
   const sources = new Map(data.declared?.map((c) => [c.name, c.source]));
+  const audio = new Map(data.declared?.map((c) => [c.name, !!c.audio]));
+  const declared = new Map(data.declared?.map((c) => [c.name, c]));
+  const setSoundDetection = async (name: string, enabled: boolean, level: number) => {
+    setFeedback(undefined);
+    setBusy(`detect:${name}`);
+    try {
+      await request(`/api/aerie/cameras/${encodeURIComponent(name)}`, "PUT", { sound_detection: { enabled, level } });
+      setFeedback({ kind: "ok", text: enabled ? `Sounds from ${name} at level ${level} or louder become events.` : `Sound detection is off for ${name}.` });
+    } catch (e) {
+      setFeedback({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy(undefined);
+      refresh();
+    }
+  };
+  const setSound = async (name: string, on: boolean) => {
+    setFeedback(undefined);
+    setBusy(`audio:${name}`);
+    try {
+      await request(`/api/aerie/cameras/${encodeURIComponent(name)}`, "PUT", { audio: on });
+      clearAudioCache();
+      setFeedback({ kind: "ok", text: on ? `Sound is on for ${name}. It is recorded with the video.` : `Sound is off for ${name}.` });
+    } catch (e) {
+      setFeedback({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy(undefined);
+      refresh();
+    }
+  };
 
   return (
     <>
@@ -175,6 +205,51 @@ export default function CamerasTab({ active, onChanged }: { active: boolean; onC
                       <span className="discovery-name">{name}</span>
                     </div>
                     {sources.has(name) && <Tag>{sourceNames[sources.get(name)!]}</Tag>}
+                    {audio.has(name) && (
+                      <span className="camera-sound">
+                        Sound
+                        <Switch
+                          size="small"
+                          aria-label={`Sound for ${name}`}
+                          checked={audio.get(name)}
+                          loading={busy === `audio:${name}`}
+                          disabled={!!busy}
+                          onChange={(on) => void setSound(name, on)}
+                        />
+                      </span>
+                    )}
+                    {declared.has(name) && (
+                      <span className="camera-sound">
+                        Sound events
+                        <Switch
+                          size="small"
+                          aria-label={`Sound detection for ${name}`}
+                          checked={!!declared.get(name)!.sound_detection}
+                          loading={busy === `detect:${name}`}
+                          disabled={!!busy}
+                          onChange={(on) => void setSoundDetection(name, on, declared.get(name)!.sound_trigger ?? 60)}
+                        />
+                        {declared.get(name)!.sound_detection && (
+                          <>
+                            <Slider
+                              className="camera-sound-level"
+                              ariaLabelForHandle={`Trigger level for ${name}`}
+                              min={1}
+                              max={100}
+                              key={declared.get(name)!.sound_trigger}
+                              defaultValue={declared.get(name)!.sound_trigger ?? 60}
+                              disabled={!!busy}
+                              tooltip={{ formatter: (v) => `Trigger at ${v} of 100` }}
+                              onChangeComplete={(v) => void setSoundDetection(name, true, v)}
+                            />
+                            <span className="camera-sound-now">
+                              {declared.get(name)!.sound_level === undefined ? "Listening…" : `Now ${declared.get(name)!.sound_level}`}
+                              {` · triggers at ${declared.get(name)!.sound_trigger}`}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    )}
                     {sources.get(name) === "manual" && (
                       <Button
                         danger

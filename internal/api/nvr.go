@@ -427,7 +427,11 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "go2rtc/streams/"):
 		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.conf().Known(name) {
-			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": []string{"video, recvonly"}}}, "consumers": []any{}})
+			medias := []string{"video, recvonly"}
+			if a.s.n.Pool().Cameras[name].Audio {
+				medias = append(medias, "audio, recvonly")
+			}
+			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": medias}}, "consumers": []any{}})
 			return
 		}
 	}
