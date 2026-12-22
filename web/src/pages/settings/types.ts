@@ -111,6 +111,7 @@ export type DiscoveryData = {
   last?: string;
   found: DiscoveryFound[];
   added: DiscoveryAdded[];
+  cameras: string[];
 };
 
 export type Feedback = { kind: "ok" | "error" | "info" | "warning"; text: string };

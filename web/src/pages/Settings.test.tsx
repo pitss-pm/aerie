@@ -412,6 +412,55 @@ describe("Cameras discovery tab", () => {
     expect(screen.getByRole("button", { name: /Search now$/ })).toBeDisabled();
   });
 
+  it("adds a camera manually and renames a camera", async () => {
+    const user = userEvent.setup();
+    let cameras = ["front", "garden"];
+    const fetchMock = stubFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/aerie/settings" && method === "GET") return jsonResponse(makeSettings());
+      if (url === "/api/aerie/retention" && method === "GET") return jsonResponse(makeRetention());
+      if (url === "/api/aerie/discovery" && method === "GET") return jsonResponse(makeDiscovery({ cameras: [...cameras] }));
+      if (url === "/api/aerie/cameras" && method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        cameras = [...cameras, body.name];
+        return jsonResponse({ success: true });
+      }
+      if (url === "/api/aerie/cameras/garden" && method === "PUT") {
+        const body = JSON.parse(String(init?.body));
+        cameras = cameras.map((name) => (name === "garden" ? body.name : name));
+        return jsonResponse({ success: true });
+      }
+      throw new Error(`unexpected request ${method} ${url}`);
+    });
+    render(<Settings />);
+    await user.click(await screen.findByRole("tab", { name: /Cameras/ }));
+
+    await user.type(await screen.findByLabelText("Camera name"), "gate");
+    await user.type(screen.getByLabelText("Camera URL"), "rtsp://10.0.0.9/live");
+    await user.click(screen.getByRole("button", { name: /Add camera/ }));
+    await waitFor(() =>
+      expect(calls(fetchMock, "/api/aerie/cameras", "POST")).toContainEqual({
+        name: "gate",
+        url: "rtsp://10.0.0.9/live",
+        like: "",
+      }),
+    );
+    expect(await screen.findByText("Camera added.")).toBeInTheDocument();
+    expect(await screen.findByText("gate")).toBeInTheDocument();
+    expect(cameras).toContain("gate");
+
+    const row = screen.getByText("garden").closest(".discovery-row") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: /Rename/ }));
+    const nameInput = screen.getByLabelText("New name for garden");
+    await user.clear(nameInput);
+    await user.type(nameInput, "yard");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(calls(fetchMock, "/api/aerie/cameras/garden", "PUT")).toContainEqual({ name: "yard" }));
+    expect(await screen.findByText(/Renamed to yard/)).toBeInTheDocument();
+    expect(await screen.findByText("yard")).toBeInTheDocument();
+    expect(screen.queryByText("garden")).toBeNull();
+  });
+
   it("shows the API error when a discovery action is refused", async () => {
     const user = userEvent.setup();
     stubFetch((url, init) => {

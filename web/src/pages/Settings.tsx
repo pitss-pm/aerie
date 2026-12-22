@@ -276,7 +276,7 @@ function SettingsPage({ nav }: { nav: SettingsNavAdapter }) {
     if (isSettingsTab(view)) {
       switch (view) {
         case "cameras":
-          return <CamerasTab active />;
+          return <CamerasTab active onChanged={() => void reload()} />;
         case "storage":
           return <StorageTab settings={settings} loading={loading} onSettingsChanged={reload} />;
         case "memory":
