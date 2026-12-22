@@ -645,12 +645,17 @@ test("Refresh shows the button spinner and aria-busy until the manual refresh se
   await expect(page.getByText(/Showing the last answer received\./)).toBeVisible();
 });
 
-test("static /aerie/mesh status bar Storage and Memory links open working settings tabs", async ({ page }) => {
+test("the old /aerie/mesh address redirects into the app and its status bar opens Settings tabs", async ({ page, request }) => {
   await mockOverview(page, meshOverview());
+  const r = await request.get("/aerie/mesh", { maxRedirects: 0 });
+  expect(r.status()).toBe(302);
+  expect(r.headers()["location"]).toBe("/aerie/#/mesh");
+
   await page.goto("/aerie/mesh");
+  await expect(page).toHaveURL(/\/aerie\/#\/mesh$/);
   const links = page.locator("#aerie-bar a");
-  await expect(links.nth(0)).toHaveAttribute("href", "/aerie/#/settings?tab=storage");
-  await expect(links.nth(1)).toHaveAttribute("href", "/aerie/#/settings?tab=memory");
+  await expect(links.nth(0)).toHaveAttribute("href", "#/settings?tab=storage");
+  await expect(links.nth(1)).toHaveAttribute("href", "#/settings?tab=memory");
 
   await links.nth(0).click();
   await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=storage$/);
@@ -663,9 +668,10 @@ test("static /aerie/mesh status bar Storage and Memory links open working settin
   await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel")).toHaveAttribute("id", "settings-panel-memory");
 
-  // The static settings page also accepts the fragment form.
-  await page.goto("/aerie/settings#memory");
-  await expect(page.getByRole("link", { name: "Memory", exact: true })).toHaveAttribute("aria-current", "page");
+  // The old settings address keeps its query too.
+  await page.goto("/aerie/settings?tab=memory");
+  await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=memory$/);
+  await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("on a page outside /aerie/ the status bar still links to /settings#storage and /settings#memory", async ({ page }) => {

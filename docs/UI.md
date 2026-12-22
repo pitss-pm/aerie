@@ -48,7 +48,7 @@ also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 | `src/lib/format.ts`, `live.ts`, `review.ts`, `playback.ts`, `system.ts`, `spark.ts` | Display helpers and page logic. |
 | `src/components/*` | `MsePlayer`, `PlaybackPlayer`, `PlaybackTimeline`, `PlaybackHours`, `LiveCameraCard`, `LiveCameraModal`, `review/*`, `system/*`. |
 | `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when `nvr.ui_dir` has no `login.html`. |
-| `web/settings.html`, `web/mesh.html`, `web/menu.js`, `web/style.css`, `web/logo.svg` | Static HTML pages and assets served for `/aerie/settings` and `/aerie/mesh`. |
+| `web/menu.js`, `web/logo.svg` | The script that adds Aerie's links, settings and status bar to a UI served from `nvr.ui_dir`, and the logo. |
 | `vite.config.ts` | React plugin, `base: "/aerie/"`, build to `dist`. |
 | `tsconfig.json` | Strict TypeScript settings for `src`. |
 
@@ -132,7 +132,7 @@ the UI in a Node stage before the Go binary.
   `useSystemDetails`, `lib/live.ts`, the Settings client
   (`web/src/pages/settings/api.ts`) and Debug's direct `/api/version` fetch
   all share `redirectToLogin()` in `api.ts`, which redirects once to
-  `/login?next=<current path and hash>`. The static pages
+  `/login?next=<current path and hash>`. The old page addresses
   (`/aerie/settings`, `/aerie/mesh`) redirect unauthenticated requests to
   `/login?next=<request path and query>` as well.
 
@@ -173,20 +173,18 @@ deduplicates the browser's `hashchange` event that follows the router update,
 so deep-linked events and in-flight fetches are not reset twice; without a
 router (unit tests) the same pages fall back to `hashchange`/`popstate`.
 
-Pages served by the static routes under `/aerie/` (which load `menu.js`) point
-their status bar Storage and Memory links at `/aerie/#/settings?tab=storage`
-and `/aerie/#/settings?tab=memory`, so they open the React Settings tabs on a
-standalone node instead of a missing `/settings` page. Pages served from
-`nvr.ui_dir` outside `/aerie/` keep `/settings#storage` and `/settings#memory`.
+A UI served from `nvr.ui_dir` loads `menu.js`, whose status bar links to
+`/settings#storage` and `/settings#memory`. It shows Aerie's settings in a frame;
+inside a frame the app leaves out its rail, header and status bar.
 
-Static UI routes:
+Routes outside the app's own files:
 
 | Server route | Behavior |
 |---|---|
-| `GET /aerie/settings` | Static `web/settings.html` (session required when `api.token` is set; unauthenticated requests redirect to `/login?next=%2Faerie%2Fsettings` with any query kept), `no-store` + CSP `frame-ancestors 'self'`; back link → `/aerie/`. |
-| `GET /aerie/mesh` | Static `web/mesh.html` (same auth/headers); back link → `/aerie/`. |
+| `GET /aerie/settings` | `302` → `/aerie/#/settings`, keeping the query (without a session when `api.token` is set, first `/login?next=%2Faerie%2Fsettings`). |
+| `GET /aerie/mesh` | `302` → `/aerie/#/mesh` (same sign-in rule). |
 | `GET /aerie/storage` | `302` → `/aerie/#/settings?tab=storage` (the React Settings storage tab). |
-| `GET /aerie/menu.js`, `/aerie/style.css`, `/aerie/logo.svg` | Static page assets, `Cache-Control: no-cache`. |
+| `GET /aerie/menu.js`, `/aerie/logo.svg` | Static assets, `Cache-Control: no-cache`. |
 | `GET /aerie/` | Built React app (`web/dist`), `no-store` + `X-Frame-Options: SAMEORIGIN`; assets immutable. |
 | `GET /login`, `POST /api/login`, `GET /api/logout` | Sign-in shell (see above). |
 
@@ -436,8 +434,8 @@ Both plain modes (`"dark"`) and a JSON theme value such as
 `{"theme":"dark","colorScheme":"blue"}` are accepted; storage access is
 guarded so private mode/sandboxed frames do not throw. With the teal accent the
 chosen mode is written as a plain string to `aerie-ui-theme` (otherwise as
-`{theme, colorScheme}`), which the static pages read as
-well (their inline scripts parse both plain and JSON values). An inline script
+`{theme, colorScheme}`), which the sign-in page reads as
+well (its inline script parses both plain and JSON values). An inline script
 in `web/index.html` sets `data-theme` and `color-scheme` before the bundle
 loads to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.

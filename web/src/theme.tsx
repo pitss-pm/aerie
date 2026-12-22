@@ -3,7 +3,7 @@ import { ConfigProvider, theme as antd } from "antd";
 
 // Theme is light, dark or what the system says, stored under aerie-ui-theme
 // as a plain mode or a JSON object ({"theme":"dark","colorScheme":"..."}).
-// The static pages read the same key. colorScheme is the accent colour, teal
+// The sign-in page reads the same key. colorScheme is the accent colour, teal
 // unless set; "default" also means teal.
 export type Mode = "light" | "dark" | "system";
 

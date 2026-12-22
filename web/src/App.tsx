@@ -88,6 +88,9 @@ export default function App() {
   const [open, setOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const { dark, mode, setMode, accent, setAccent } = useTheme();
+  // A UI served from nvr.ui_dir shows Settings in a frame (menu.js), which has
+  // its own navigation and status bar around it.
+  const [embedded] = useState(() => window.self !== window.top);
   const contentRef = useRef<HTMLElement | null>(null);
 
   // Every route starts at the top of its own scroll pane.
@@ -211,27 +214,31 @@ export default function App() {
 
   return (
     <Layout hasSider className="app-shell">
-      <a className="skip-link" href="#main" onClick={skipToContent}>
-        Skip to content
-      </a>
-      {!narrow && rail}
-      <div className="app-main">
-        <Layout.Header className="header">
-          {narrow && (
-            <Button
-              type="text"
-              icon={<MenuOutlined />}
-              onClick={() => setOpen(true)}
-              aria-label="Menu"
-              aria-expanded={open}
-              aria-controls="app-nav-drawer"
-            />
-          )}
-          {narrow && brand}
-          <span style={{ flex: 1 }} />
-          {themeMenu}
-          {signOut}
-        </Layout.Header>
+      {!embedded && (
+        <a className="skip-link" href="#main" onClick={skipToContent}>
+          Skip to content
+        </a>
+      )}
+      {!embedded && !narrow && rail}
+      <div className={`app-main${embedded ? " is-embedded" : ""}`}>
+        {!embedded && (
+          <Layout.Header className="header">
+            {narrow && (
+              <Button
+                type="text"
+                icon={<MenuOutlined />}
+                onClick={() => setOpen(true)}
+                aria-label="Menu"
+                aria-expanded={open}
+                aria-controls="app-nav-drawer"
+              />
+            )}
+            {narrow && brand}
+            <span style={{ flex: 1 }} />
+            {themeMenu}
+            {signOut}
+          </Layout.Header>
+        )}
         <Layout.Content className="content app-content" id="main" tabIndex={-1} ref={contentRef}>
           <ErrorBoundary key={where}>
             <div key={where} className="page">
@@ -259,7 +266,7 @@ export default function App() {
           </ErrorBoundary>
         </Layout.Content>
       </div>
-      <StatusBar />
+      {!embedded && <StatusBar />}
       <Drawer
         placement="left"
         open={open}

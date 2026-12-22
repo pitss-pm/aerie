@@ -120,6 +120,31 @@ describe("App shell", () => {
     expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument();
   });
 
+  it("leaves out the shell chrome but keeps the page when shown inside a frame", async () => {
+    stubShellFetch();
+    // A UI served from nvr.ui_dir frames the app (menu.js), so self and top differ.
+    const top = Object.getOwnPropertyDescriptor(window, "top")!;
+    const frame = { addEventListener() {}, removeEventListener() {} } as unknown as Window;
+    Object.defineProperty(window, "top", { ...top, value: frame });
+    try {
+      renderApp("/events");
+    } finally {
+      // Only the first render decides; put the window back for everything after.
+      Object.defineProperty(window, "top", top);
+    }
+
+    expect(screen.queryByRole("link", { name: "Skip to content" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Main navigation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Change theme/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign out" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "System status" })).not.toBeInTheDocument();
+    expect(document.querySelector(".header")).not.toBeInTheDocument();
+    expect(document.querySelector(".statusbar")).not.toBeInTheDocument();
+
+    // The page itself still renders.
+    expect(screen.getByRole("heading", { name: "Events" })).toBeInTheDocument();
+  });
+
   it("marks the current page and navigates between routes without a full load", async () => {
     const user = userEvent.setup();
     stubShellFetch();
