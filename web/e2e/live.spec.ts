@@ -277,9 +277,20 @@ test("Live context menu toggles the stream stats overlay and omits unsupported i
   await expect(overlay).toContainText("MSE");
   await expect(overlay).toContainText("frames");
 
-  await page.getByRole("button", { name: "More actions for Front" }).click();
+  const more = page.getByRole("button", { name: "More actions for Front" });
+  await more.click();
   const menu2 = page.locator(".ant-dropdown-menu").last();
   await expect(menu2.getByText("Hide stream stats")).toBeVisible();
+  const [moreBox, menuBox, cardBox] = await Promise.all([
+    more.boundingBox(),
+    page.locator(".ant-dropdown").last().boundingBox(),
+    page.locator(".live-card-wrap").first().boundingBox(),
+  ]);
+  expect(moreBox && menuBox && cardBox).toBeTruthy();
+  // The More actions menu opens beside its button, not at the bottom edge of the tile.
+  expect(menuBox!.y).toBeGreaterThan(moreBox!.y);
+  expect(Math.abs(menuBox!.x + menuBox!.width - (moreBox!.x + moreBox!.width))).toBeLessThan(40);
+  expect(menuBox!.y).toBeLessThan(cardBox!.y + cardBox!.height - 20);
   await menu2.getByText("Hide stream stats").click();
   await expect(page.locator(".live-stream-stats-compact")).toHaveCount(0);
 });

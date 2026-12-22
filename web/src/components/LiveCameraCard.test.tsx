@@ -1,6 +1,6 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import LiveCameraCard from "./LiveCameraCard";
 import { clearAudioCache, type LiveCamera } from "../lib/live";
 import { blobResponse, FakeWebSocket, stubDownloads } from "../test/live";
@@ -340,7 +340,9 @@ describe("LiveCameraCard", () => {
     await waitFor(() => expect(container.querySelector(".live-stream-stats")).toBeNull());
 
     fireEvent.contextMenu(media);
-    fireEvent.click(await screen.findByText("Expand"));
+    const contextMenu = document.querySelector(".live-context-menu") as HTMLElement;
+    expect(contextMenu).not.toBeNull();
+    fireEvent.click(within(contextMenu).getByText("Expand"));
     expect(onExpand).toHaveBeenCalledWith("front");
   });
 
