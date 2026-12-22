@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --match 'aerie-v*' --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build test test-short lint android android-aar docker devlab
+.PHONY: web build test test-short lint android android-aar docker devlab
 
 web:             ## build Aerie's TypeScript UI into web/dist
 	cd web && { [ -d node_modules ] || npm ci; } && npm run build
