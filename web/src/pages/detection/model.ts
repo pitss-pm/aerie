@@ -35,6 +35,7 @@ export type SensitivityPreset = {
 export const PEOPLE_SENSITIVITY_DEFAULTS = {
   face_min_size: 24,
   people_match_pct: 70,
+  face_merge_pct: 75,
   people_window_seconds: 30,
 } as const;
 
@@ -91,6 +92,7 @@ export const SENSITIVITY_LIMITS: Record<
   detection_min_area: { min: 0, max: 100000, step: 10, suffix: "px" },
   face_min_size: { min: 8, max: 200, step: 1, suffix: "px" },
   people_match_pct: { min: 50, max: 95, step: 1, suffix: "%" },
+  face_merge_pct: { min: 50, max: 100, step: 1, suffix: "%" },
   people_window_seconds: { min: 5, max: 300, step: 1, suffix: "s" },
 };
 
@@ -115,6 +117,7 @@ export function sensitivityDraftFrom(s?: Sensitivity | null): SensitivityDraft {
   const minArea = num(s?.detection_min_area);
   const faceSize = num(s?.face_min_size);
   const similarity = num(s?.people_min_similarity);
+  const merge = num(s?.face_merge_similarity);
   const window = num(s?.people_window_seconds);
   return {
     motion_threshold: clampSensitivityValue(
@@ -138,6 +141,10 @@ export function sensitivityDraftFrom(s?: Sensitivity | null): SensitivityDraft {
       "people_match_pct",
       similarity !== undefined ? similarity * 100 : SENSITIVITY_DEFAULTS.people_match_pct,
     ),
+    face_merge_pct: clampSensitivityValue(
+      "face_merge_pct",
+      merge && merge > 0 ? merge * 100 : SENSITIVITY_DEFAULTS.face_merge_pct,
+    ),
     people_window_seconds: clampSensitivityValue(
       "people_window_seconds",
       window && window > 0 ? window : SENSITIVITY_DEFAULTS.people_window_seconds,
@@ -157,6 +164,7 @@ export function sensitivityPayloadFrom(s: SensitivityDraft): SensitivityPayload 
     detection_min_area: clampSensitivityValue("detection_min_area", s.detection_min_area),
     face_min_size: clampSensitivityValue("face_min_size", s.face_min_size),
     people_min_similarity: Math.round(matchPct * 100) / 10000,
+    face_merge_similarity: clampSensitivityValue("face_merge_pct", s.face_merge_pct) / 100,
     people_window_seconds: clampSensitivityValue("people_window_seconds", s.people_window_seconds),
   };
 }
@@ -169,6 +177,7 @@ export function sameSensitivity(a: SensitivityDraft, b: SensitivityDraft): boole
     a.detection_min_area === b.detection_min_area &&
     a.face_min_size === b.face_min_size &&
     a.people_match_pct === b.people_match_pct &&
+    a.face_merge_pct === b.face_merge_pct &&
     a.people_window_seconds === b.people_window_seconds
   );
 }

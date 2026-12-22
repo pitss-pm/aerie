@@ -60,6 +60,14 @@ export function processor(n: OverviewNode): [number | null, boolean] {
   return [null, false];
 }
 
+// A battery this low and running down, or a machine this hot, is marked.
+export const LOW_BATTERY = 15;
+export const HOT = 85;
+export const lowBattery = (b: { level: number; charging: boolean }) => !b.charging && b.level <= LOW_BATTERY;
+
+// Whether a temperature was reported: -1 is unknown, and older nodes send none.
+export const knownTemp = (t?: number): t is number => typeof t === "number" && t > 0;
+
 export const PLATFORMS: Record<string, string> = {
   android: "Android",
   linux: "Linux",

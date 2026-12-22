@@ -77,6 +77,7 @@ export type Load = {
   net_out?: number;
   disk_read?: number;
   disk_write?: number;
+  temp?: number; // degrees Celsius; absent or negative if unknown
   mem_used?: number;
   pressure?: boolean;
   upload?: number;

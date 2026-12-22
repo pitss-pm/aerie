@@ -69,7 +69,26 @@ Every face observation carries the camera, event id, timestamp and score.
 An `Updated` event refreshes the observation's time; an ended event keeps
 its observation until the people window expires.
 
+## Merging alike faces
+
+Every 15 minutes unknown clusters that are at least
+`sensitivity.face_merge_similarity` alike (default 0.75, `1` switches it off)
+are merged, into each other or into a named person. Named people are never
+merged with each other. A merge cannot be undone.
+
+Founding faces are all below the match threshold to each other, so comparing
+them alone would merge little. Each person therefore also keeps up to 6 later
+looks (one byte per value). Two entries are compared as the best similarity of
+a founding face of either to a founding face or later look of the other. Each
+cluster folded away must be that alike to the one it joins, so look-alikes do
+not chain. The survivor is the named person, else the cluster with the most
+faces. It takes over the counts, cameras, events and observations, and the
+founding face of the other, which later faces are matched against too.
+
+Clusters saved before this have no later looks until they are seen again.
+
 ## Settings
+
 
 `GET /api/aerie/settings` returns, under `extras`:
 
@@ -83,7 +102,7 @@ its observation until the people window expires.
     "motion_threshold": 30, "motion_contour_area": 10,
     "detection_min_share": 0.001, "detection_min_area": 0,
     "face_min_size": 24, "people_min_similarity": 0.7,
-    "people_window_seconds": 30
+    "face_merge_similarity": 0.75, "people_window_seconds": 30
   }
 }
 ```
@@ -95,7 +114,7 @@ backward compatible: `people` defaults to `false`, `groups` to `{}`,
 `people_window_seconds` to `30`. Validation rejects:
 
 - `face_min_size` other than 0 or 8..1000;
-- `people_min_similarity` outside 0..1;
+- `people_min_similarity` or `face_merge_similarity` outside 0..1;
 - `people_window_seconds` other than 0 or 1..3600;
 - group names that are empty/whitespace or longer than 64 characters
   after trimming (names are stored trimmed; duplicates after trimming are
@@ -280,8 +299,7 @@ recordings stay in memory/storage as before.
 - One embedding per face crop (no multi-crop alignment or neural
   embeddings), so profile faces or heavy occlusion may cluster separately.
 - A newly observed face that is similar to two existing unknown clusters
-  joins only the closest one; old duplicate clusters are not merged
-  retroactively (the group counter dedupes them for counting).
+  joins only the closest one; the merge below can bring them together later.
 - Deleting an event does not remove face observations; they expire with the
   people window. People counts are computed from the node's in-memory
   observations, not shared across mesh nodes.

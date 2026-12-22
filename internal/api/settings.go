@@ -157,6 +157,7 @@ type sensitivityForm struct {
 	DetectionMinArea    int     `json:"detection_min_area"`
 	FaceMinSize         int     `json:"face_min_size"`
 	PeopleMinSimilarity float64 `json:"people_min_similarity"`
+	FaceMergeSimilarity float64 `json:"face_merge_similarity"`
 	PeopleWindowSeconds int     `json:"people_window_seconds"`
 }
 
@@ -168,6 +169,7 @@ func (f sensitivityForm) setting() config.SensitivitySetting {
 		DetectionMinArea:    f.DetectionMinArea,
 		FaceMinSize:         f.FaceMinSize,
 		PeopleMinSimilarity: f.PeopleMinSimilarity,
+		FaceMergeSimilarity: f.FaceMergeSimilarity,
 		PeopleWindowSeconds: f.PeopleWindowSeconds,
 	}
 }
@@ -181,6 +183,7 @@ func sensitivityFormOf(s config.SensitivitySetting) sensitivityForm {
 		DetectionMinArea:    e.DetectionMinArea,
 		FaceMinSize:         e.FaceMinSize,
 		PeopleMinSimilarity: e.PeopleMinSimilarity,
+		FaceMergeSimilarity: e.FaceMergeSimilarity,
 		PeopleWindowSeconds: e.PeopleWindowSeconds,
 	}
 }
