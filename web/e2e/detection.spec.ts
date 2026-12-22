@@ -360,6 +360,7 @@ test("master switch off shows the callout, disables children, resets and saves t
           detection_min_area: 0,
           face_min_size: 24,
           people_min_similarity: 0.7,
+          face_merge_similarity: 0.75,
           people_window_seconds: 30,
         },
       },
@@ -416,6 +417,7 @@ test("type, stage and camera changes show warnings and save with every displayed
           detection_min_area: 0,
           face_min_size: 24,
           people_min_similarity: 0.7,
+          face_merge_similarity: 0.75,
           people_window_seconds: 30,
         },
       },
@@ -480,6 +482,7 @@ test("sensitivity presets and custom thresholds save the percent as a share", as
           detection_min_area: 0,
           face_min_size: 24,
           people_min_similarity: 0.7,
+          face_merge_similarity: 0.75,
           people_window_seconds: 30,
         },
       },
@@ -511,6 +514,7 @@ test("sensitivity presets and custom thresholds save the percent as a share", as
     detection_min_area: 0,
     face_min_size: 24,
     people_min_similarity: 0.7,
+    face_merge_similarity: 0.75,
     people_window_seconds: 30,
   });
 
@@ -709,6 +713,7 @@ test("people counting, camera groups and face sensitivity save together and show
     detection_min_area: 0,
     face_min_size: 32,
     people_min_similarity: 0.8,
+    face_merge_similarity: 0.75,
     people_window_seconds: 45,
   });
 
