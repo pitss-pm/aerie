@@ -10,6 +10,7 @@ export type OverviewCamera = {
   rate: number;
   motion: boolean;
   persons?: number; // people in view, by the object detector
+  known?: string[]; // tags of the identified people among them
   fps: number;
   error?: string;
   upload: boolean;
@@ -38,7 +39,35 @@ export function mergeCameras(cameras: Camera[], overview?: OverviewCamera[]): Li
   return cameras.map((c) => ({ ...c, overview: byName.get(c.name) }));
 }
 
-export type CameraSection = { name: string; cameras: LiveCamera[]; persons: number };
+export type CameraSection = { name: string; cameras: LiveCamera[]; persons: number; atLeast: boolean };
+
+// peopleAcross counts the people in view of several cameras without counting
+// anyone twice. A node tags the people it can tell apart: a tag starting with
+// "~" comes from appearance and means something only on that node, any other
+// stands for a name. The answer is the fewest people there can be: the most on
+// one camera, the distinct names, or the distinct people of one node. atLeast
+// says there may be more.
+export function peopleAcross(cameras: LiveCamera[]): { persons: number; atLeast: boolean } {
+  const tags = new Set<string>();
+  const byNode = new Map<string, Set<string>>();
+  let most = 0;
+  let unidentified = 0;
+  for (const c of cameras) {
+    const known = c.overview?.known ?? [];
+    const seen = c.overview?.persons ?? 0;
+    most = Math.max(most, seen);
+    unidentified += Math.max(0, seen - known.length);
+    const node = byNode.get(c.overview?.active ?? "") ?? new Set<string>();
+    byNode.set(c.overview?.active ?? "", node);
+    for (const t of known) {
+      tags.add(t);
+      node.add(t);
+    }
+  }
+  const named = [...tags].filter((t) => !t.startsWith("~")).length;
+  const persons = Math.max(most, named, ...[...byNode.values()].map((s) => s.size));
+  return { persons, atLeast: tags.size + unidentified > persons && (unidentified > 0 || byNode.size > 1) };
+}
 
 // groupCameras splits the wall by camera group, in name order, with cameras in
 // no group last. A camera in several groups is listed in each, and a group with
@@ -49,7 +78,7 @@ export function groupCameras(cameras: LiveCamera[], groups: CameraGroups): Camer
   const section = (name: string, members: LiveCamera[]): CameraSection => ({
     name,
     cameras: members,
-    persons: members.reduce((sum, c) => sum + (c.overview?.persons ?? 0), 0),
+    ...peopleAcross(members),
   });
   const grouped = new Set(names.flatMap((n) => groups[n] ?? []));
   const sections = names.map((n) => section(n, cameras.filter((c) => groups[n]?.includes(c.name))));

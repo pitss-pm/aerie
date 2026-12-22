@@ -19,6 +19,9 @@ web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
 
+# Models fetched by detector/fetch-reid.sh.
+detector/models/
+
 # Test and tool output.
 web/test-results/
 web/playwright-report/

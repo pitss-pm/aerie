@@ -489,7 +489,7 @@ export default function Live() {
                     {g.name}
                   </Typography.Title>
                   <Tag icon={<VideoCameraOutlined />}>{count(g.cameras.length, "camera")}</Tag>
-                  <PersonCount count={g.persons} />
+                  <PersonCount count={g.persons} atLeast={g.atLeast} />
                 </div>
                 {wall(g.cameras)}
               </section>
