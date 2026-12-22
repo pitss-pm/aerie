@@ -96,6 +96,10 @@ type Node struct {
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
 
+	// ptz remembers how each camera is moved.
+	ptzMu sync.Mutex
+	ptz   map[string]ptzEntry
+
 	// sounds is how loud each camera with sound detection is.
 	soundMu sync.Mutex
 	sounds  map[string]*soundState
@@ -155,7 +159,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
 	n.best, n.objectQueues = map[string]float64{}, map[string]chan objectJob{}
-	n.sounds = map[string]*soundState{}
+	n.sounds, n.ptz = map[string]*soundState{}, map[string]ptzEntry{}
 	if url := cfg.Node.Detector.URL; url != "" {
 		n.detector = detect.NewRemote(url)
 	}

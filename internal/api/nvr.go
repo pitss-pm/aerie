@@ -90,6 +90,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/aerie/people", a.getPeople},
 		{"GET /api/aerie/discovery", a.getDiscovery},
 		{"POST /api/aerie/discovery", a.postDiscovery},
+		{"GET /api/aerie/ptz/{camera}", a.getPTZ},
+		{"POST /api/aerie/ptz/{camera}", a.postPTZ},
 		{"POST /api/aerie/cameras", a.addCamera},
 		{"PUT /api/aerie/cameras/{name}", a.renameCamera},
 		{"PUT /api/aerie/settings/cameras", a.putCameras},

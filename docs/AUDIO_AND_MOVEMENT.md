@@ -1,4 +1,4 @@
-# Sound and sound detection
+# Sound, sound detection and camera movement
 
 ## Sound
 
@@ -21,6 +21,18 @@ at or above it starts an event labelled `sound`, which ends after 5 quiet
 seconds. The page shows how loud each camera is now, to help choose. It works
 with the `rtsp` source and G.711 cameras, whether or not sound is recorded.
 It detects loudness only, not what made the sound.
+
+## Pan and tilt
+
+Cameras that offer PTZ over ONVIF get a move button on their live card; hold an
+arrow to move. It needs the camera's ONVIF login:
+
+```yaml
+discovery:
+  onvif: { username: admin, password: "{AERIE_ONVIF_PASSWORD}" }
+```
+
+A camera that refuses the login or cannot move says so on the button.
 
 ## Talking through a camera
 

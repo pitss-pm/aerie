@@ -450,3 +450,23 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	}
 	a.settingResult(w, err)
 }
+
+// getPTZ tells whether a camera can be moved, and if not why.
+func (a *nvrAPI) getPTZ(w http.ResponseWriter, r *http.Request) {
+	if err := a.s.n.CanMove(r.Context(), r.PathValue("camera")); err != nil {
+		writeJSON(w, map[string]any{"available": false, "reason": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"available": true})
+}
+
+func (a *nvrAPI) postPTZ(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Pan  float64 `json:"pan"`
+		Tilt float64 `json:"tilt"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.MoveCamera(r.Context(), r.PathValue("camera"), f.Pan, f.Tilt))
+}

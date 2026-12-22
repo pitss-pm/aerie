@@ -27,7 +27,8 @@ type Login struct {
 // onvifPorts are where cameras commonly serve ONVIF.
 var onvifPorts = []string{"8000", "80", "8899", "2020"}
 
-var errRefused = errors.New("refused the ONVIF login")
+// ErrRefused means a camera did not take the ONVIF login.
+var ErrRefused = errors.New("refused the ONVIF login")
 
 // streamAddress asks a camera over ONVIF where its video is. The password
 // itself is never sent, only a digest of it.
@@ -42,7 +43,7 @@ func streamAddress(ctx context.Context, host string, login Login) (*url.URL, err
 			} `xml:"Body>GetProfilesResponse>Profiles"`
 		}
 		if err := soap(ctx, client, endpoint, login, `<trt:GetProfiles/>`, &profiles); err != nil {
-			if errors.Is(err, errRefused) {
+			if errors.Is(err, ErrRefused) {
 				return nil, err
 			}
 			continue
@@ -96,7 +97,7 @@ func soap(ctx context.Context, client *http.Client, endpoint string, login Login
 		return err
 	}
 	if res.StatusCode == http.StatusUnauthorized || bytes.Contains(b, []byte("NotAuthorized")) {
-		return errRefused
+		return ErrRefused
 	}
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("ONVIF: %s", res.Status)
