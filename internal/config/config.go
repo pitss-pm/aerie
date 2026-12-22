@@ -45,6 +45,8 @@ type Config struct {
 	// storage before that was applied.
 	Saved       Settings      `yaml:"-"`
 	FileStorage StorageConfig `yaml:"-"`
+	// FileCameras are the cameras as the configuration file has them.
+	FileCameras map[string]CameraConfig `yaml:"-"`
 }
 
 // NodeConfig describes this device.
@@ -164,6 +166,12 @@ type DiscoveryConfig struct {
 	Interval Duration `yaml:"interval,omitempty"`
 	// Networks adds subnets (CIDR, /22 or smaller) to those of the cameras.
 	Networks []string `yaml:"networks,omitempty"`
+	// ONVIF is the account of cameras that stream at an address of their own:
+	// they are asked for it with this login.
+	ONVIF struct {
+		Username string `yaml:"username,omitempty"`
+		Password string `yaml:"password,omitempty"`
+	} `yaml:"onvif,omitempty"`
 }
 
 // NVRConfig turns on the extended NVR API and the optional static web UI.

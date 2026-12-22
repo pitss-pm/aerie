@@ -1,8 +1,10 @@
 # Working in Aerie
 
 Aerie is a Go NVR with a TypeScript UI (Vite, React, Ant Design) in `web/`.
-Recordings live in memory and go straight to remote storage; nothing of a
-camera is ever written to the local disk.
+Recordings live in memory and go straight to remote storage; no video or
+picture of a camera is written to the local disk. The camera list, whose
+addresses can hold passwords, is kept in `aerie.db` beside the settings file,
+readable by its owner only.
 
 ## Models
 

@@ -23,6 +23,7 @@ import (
 
 	"aerie/internal/archive"
 	"aerie/internal/buffer"
+	"aerie/internal/camdb"
 	"aerie/internal/config"
 	"aerie/internal/detect"
 	"aerie/internal/event"
@@ -93,6 +94,10 @@ type Node struct {
 
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
+
+	// cameras records each camera and where it was declared; nil without a
+	// settings file.
+	cameras *camdb.DB
 }
 
 // New builds a node from its configuration.
@@ -113,6 +118,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 		pool = *kept
 	}
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	pool = n.openCameras(pool)
 	n.pool = &pool
 	if cfg.Saved.Extras != nil {
 		n.extras = *cfg.Saved.Extras
@@ -560,6 +566,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	n.pool = p
 	n.mu.Unlock()
 	n.keep(p)
+	n.recordCameras(p)
 	n.log.Info("pool updated", "version", p.Version, "cameras", len(p.CameraNames()))
 	select {
 	case n.poolCh <- struct{}{}:

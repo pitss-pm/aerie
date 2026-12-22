@@ -42,6 +42,9 @@ type Found struct {
 	MAC string `json:"mac,omitempty"`
 	// Problem says why it cannot be used; empty when it sends video.
 	Problem string `json:"problem,omitempty"`
+	// URL is where its video is, when it told that itself. It can hold a
+	// password, so it is never shown.
+	URL string `json:"-"`
 }
 
 func parse(raw string) (*url.URL, bool) {
@@ -234,9 +237,32 @@ func ask(raw string) (*base.Response, error) {
 	return res, nil
 }
 
+// ownAddress asks a device over ONVIF for its stream and checks that it sends
+// video. Whatever host it names, only the device that was found is used.
+func ownAddress(ctx context.Context, address string, login Login) (string, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return "", err
+	}
+	u, err := streamAddress(ctx, host, login)
+	if err != nil {
+		return "", err
+	}
+	u.Host, u.User = address, nil
+	err = describe(u.String())
+	if errors.Is(err, errPassword) && login.Username != "" {
+		u.User = url.UserPassword(login.Username, login.Password)
+		err = describe(u.String())
+	}
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
 // Scan asks the candidates which of them are like a known camera. Addresses of
 // known cameras are left out.
-func Scan(ctx context.Context, known []Known, candidates []string) []Found {
+func Scan(ctx context.Context, known []Known, candidates []string, login Login) []Found {
 	taken := map[string]bool{}
 	prints := map[string][]Known{} // by fingerprint
 	var mu sync.Mutex
@@ -310,10 +336,27 @@ func Scan(ctx context.Context, known []Known, candidates []string) []Found {
 				problem = err
 			}
 		}
+		// It streams somewhere of its own: ask it where.
+		own := ""
+		if problem != nil && login.Password != "" && ctx.Err() == nil {
+			target, err := ownAddress(ctx, a, login)
+			if err == nil {
+				mu.Lock()
+				out = append(out, Found{Address: a, Like: alike[0].Name, MAC: MAC(a), URL: target})
+				mu.Unlock()
+				return
+			}
+			if errors.Is(err, errRefused) {
+				own = err.Error()
+			}
+		}
 		if problem != nil {
-			msg := "sends no video at the address your cameras use"
+			msg := "has its own stream address: add it from the camera's app, or set discovery.onvif to its ONVIF login"
 			if errors.Is(problem, errBasic) || errors.Is(problem, errPassword) {
 				msg = problem.Error()
+			}
+			if own != "" {
+				msg = own
 			}
 			mu.Lock()
 			out = append(out, Found{Address: a, Like: alike[0].Name, MAC: MAC(a), Problem: msg})

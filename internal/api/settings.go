@@ -392,9 +392,10 @@ func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 
 func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Action string `json:"action"` // scan, auto, add or remove
+		Action string `json:"action"` // scan, auto, add, create or remove
 		On     bool   `json:"on"`
 		Camera string `json:"camera"`
+		URL    string `json:"url"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
 		return
@@ -407,6 +408,8 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 		err = a.s.n.SetAutoDiscovery(f.On)
 	case "add":
 		err = a.s.n.AddCamera(f.Camera)
+	case "create":
+		err = a.s.n.CreateCamera(f.Camera, f.URL)
 	case "remove":
 		err = a.s.n.RemoveCamera(f.Camera)
 	default:

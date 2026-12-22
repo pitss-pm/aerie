@@ -286,6 +286,7 @@ func (c *Config) LoadSettings() error {
 	was := *c
 	was.Pool.Cameras = maps.Clone(c.Pool.Cameras)
 	c.FileStorage = c.Pool.Storage
+	c.FileCameras = maps.Clone(c.Pool.Cameras)
 	s.Apply(c)
 	c.ApplyDefaults()
 	if err := c.Validate(); err != nil {

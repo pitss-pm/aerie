@@ -2,7 +2,7 @@
 // not yet added or added by a search.
 
 import { useState } from "react";
-import { Alert, Button, Card, Skeleton, Switch, Tag, Typography } from "antd";
+import { Alert, Button, Card, Input, Skeleton, Switch, Tag, Typography } from "antd";
 import { PlusOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
 import { request } from "./api";
 import { capitalize } from "./format";
@@ -10,19 +10,26 @@ import { useDiscovery } from "./useDiscovery";
 import { FeedbackAlert, SectionHint } from "./ui";
 import type { Feedback } from "./types";
 
+const sourceNames = { yaml: "Configuration file", discovered: "Found by searching", manual: "Added by hand" };
+
 export default function CamerasTab({ active }: { active: boolean }) {
   const { data, error, loading, refresh } = useDiscovery(active);
   const [feedback, setFeedback] = useState<Feedback>();
   const [busy, setBusy] = useState<string>();
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
 
+  // run posts one action and tells whether it was accepted.
   const run = async (body: Record<string, unknown>, key: string, success?: string) => {
     setFeedback(undefined);
     setBusy(key);
     try {
       await request("/api/aerie/discovery", "POST", body);
       if (success) setFeedback({ kind: "ok", text: success });
+      return true;
     } catch (e) {
       setFeedback({ kind: "error", text: (e as Error).message });
+      return false;
     } finally {
       setBusy(undefined);
       refresh();
@@ -158,6 +165,50 @@ export default function CamerasTab({ active }: { active: boolean }) {
               </div>
             ))}
           </div>
+        </Card>
+      )}
+
+      {data.cameras && (
+        <Card className="settings-section-card" title="Your cameras" extra={<Tag>{data.cameras.length}</Tag>}>
+          <SectionHint>Cameras from the configuration file are changed there.</SectionHint>
+          <div className="discovery-list" style={{ marginTop: 10 }}>
+            {data.cameras.map((c) => (
+              <div className="discovery-row" key={c.name}>
+                <div className="discovery-main">
+                  <span className="discovery-name">{c.name}</span>
+                  <span className="discovery-meta">{c.address}</span>
+                </div>
+                <Tag>{sourceNames[c.source]}</Tag>
+                {c.source === "manual" && (
+                  <Button
+                    danger
+                    loading={busy === `remove:${c.name}`}
+                    disabled={!!busy}
+                    onClick={() => void run({ action: "remove", camera: c.name }, `remove:${c.name}`, "Removed.")}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+          <form
+            className="settings-actions"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run({ action: "create", camera: name, url }, "create", "Added.").then((ok) => {
+                if (!ok) return;
+                setName("");
+                setUrl("");
+              });
+            }}
+          >
+            <Input aria-label="Camera name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input.Password aria-label="Camera address" placeholder="rtsp://…" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <Button htmlType="submit" icon={<PlusOutlined />} loading={busy === "create"} disabled={!!busy || !name || !url}>
+              Add camera
+            </Button>
+          </form>
         </Card>
       )}
 
