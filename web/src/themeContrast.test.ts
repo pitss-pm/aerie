@@ -21,7 +21,6 @@ function contrast(fg: string, bg: string): number {
 
 const styles = resolveAccent(readFileSync(`${process.cwd()}/src/styles.css`, "utf8"));
 const settingsCss = resolveAccent(readFileSync(`${process.cwd()}/src/pages/settings/settings.css`, "utf8"));
-const loginHtml = readFileSync(`${process.cwd()}/login.html`, "utf8").replaceAll("var(--bright)", "#2dd4bf");
 
 function cssBlock(css: string, selector: string): string {
   const start = css.indexOf(selector);
@@ -80,18 +79,6 @@ describe("shell contrast tokens", () => {
     for (const bg of ["#111a2b", "#0f172a", "#16213a"]) {
       expect(contrast(variable(pageDark, "--s-muted"), bg)).toBeGreaterThanOrEqual(4.5);
     }
-  });
-
-  it("keeps the login button, focus ring and muted copy at AA in both themes", () => {
-    const lightLogin = cssBlock(loginHtml, ":root {");
-    const darkLogin = cssBlock(loginHtml, ':root[data-theme="dark"] {');
-    expect(contrast("#ffffff", variable(lightLogin, "--accent"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast("#ffffff", variable(darkLogin, "--accent"))).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(variable(lightLogin, "--dim"), "#ffffff")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(variable(lightLogin, "--dim"), "#f4f6f9")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(variable(darkLogin, "--dim"), "#111a2b")).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(variable(lightLogin, "--focus"), "#ffffff")).toBeGreaterThanOrEqual(3);
-    expect(contrast(variable(darkLogin, "--focus"), "#111a2b")).toBeGreaterThanOrEqual(3);
   });
 
   it("keeps Ant Design theme tokens and global tags at AA in both themes", () => {

@@ -6,6 +6,9 @@ export const browserNav = {
   go(url: string) {
     if (typeof window !== "undefined") window.location.href = url;
   },
+  replace(url: string) {
+    if (typeof window !== "undefined") window.location.replace(url);
+  },
 };
 
 let redirecting = false;
