@@ -1,19 +1,25 @@
-// Cameras tab: automatic discovery, manual search, and the cameras found but
-// not yet added or added by a search.
+// Cameras tab: current cameras with rename, manual add by URL, automatic
+// discovery, manual search, and the cameras found but not yet added.
 
 import { useState } from "react";
-import { Alert, Button, Card, Skeleton, Switch, Tag, Typography } from "antd";
-import { PlusOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Input, Select, Skeleton, Switch, Tag, Typography } from "antd";
+import { EditOutlined, PlusOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
 import { request } from "./api";
 import { capitalize } from "./format";
 import { useDiscovery } from "./useDiscovery";
 import { FeedbackAlert, SectionHint } from "./ui";
 import type { Feedback } from "./types";
 
-export default function CamerasTab({ active }: { active: boolean }) {
+const CAMERA_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+export default function CamerasTab({ active, onChanged }: { active: boolean; onChanged?: () => void }) {
   const { data, error, loading, refresh } = useDiscovery(active);
   const [feedback, setFeedback] = useState<Feedback>();
   const [busy, setBusy] = useState<string>();
+  const [editing, setEditing] = useState<{ old: string; value: string }>();
+  const [newName, setNewName] = useState("");
+  const [newUrl, setNewUrl] = useState("");
+  const [newLike, setNewLike] = useState<string>();
 
   const run = async (body: Record<string, unknown>, key: string, success?: string) => {
     setFeedback(undefined);
@@ -21,11 +27,71 @@ export default function CamerasTab({ active }: { active: boolean }) {
     try {
       await request("/api/aerie/discovery", "POST", body);
       if (success) setFeedback({ kind: "ok", text: success });
+      if (body.action === "add" || body.action === "remove") onChanged?.();
     } catch (e) {
       setFeedback({ kind: "error", text: (e as Error).message });
     } finally {
       setBusy(undefined);
       refresh();
+    }
+  };
+
+  const saveRename = async () => {
+    if (!editing) return;
+    const old = editing.old;
+    const next = editing.value.trim();
+    if (!next) {
+      setFeedback({ kind: "error", text: "Enter a new camera name." });
+      return;
+    }
+    if (!CAMERA_NAME.test(next)) {
+      setFeedback({ kind: "error", text: "Camera name must be 1 to 64 letters, digits, _ or -." });
+      return;
+    }
+    if (next === old) {
+      setEditing(undefined);
+      return;
+    }
+    setFeedback(undefined);
+    setBusy(`rename:${old}`);
+    try {
+      await request(`/api/aerie/cameras/${encodeURIComponent(old)}`, "PUT", { name: next });
+      setFeedback({ kind: "ok", text: `Renamed to ${next}. New recordings use the new name.` });
+      setEditing(undefined);
+      refresh();
+      onChanged?.();
+    } catch (e) {
+      setFeedback({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const addManual = async () => {
+    const name = newName.trim();
+    const url = newUrl.trim();
+    if (!CAMERA_NAME.test(name)) {
+      setFeedback({ kind: "error", text: "Camera name must be 1 to 64 letters, digits, _ or -." });
+      return;
+    }
+    if (!url) {
+      setFeedback({ kind: "error", text: "Enter the camera URL." });
+      return;
+    }
+    setFeedback(undefined);
+    setBusy("manual-add");
+    try {
+      await request("/api/aerie/cameras", "POST", { name, url, like: newLike ?? "" });
+      setFeedback({ kind: "ok", text: "Camera added." });
+      setNewName("");
+      setNewUrl("");
+      setNewLike(undefined);
+      refresh();
+      onChanged?.();
+    } catch (e) {
+      setFeedback({ kind: "error", text: (e as Error).message });
+    } finally {
+      setBusy(undefined);
     }
   };
 
@@ -57,10 +123,119 @@ export default function CamerasTab({ active }: { active: boolean }) {
       ? `Last searched at ${new Date(data.last).toLocaleTimeString()}.` + (data.found.length ? ` ${data.found.length} found.` : " Nothing new.")
       : "Not searched since the last restart.";
   const scanning = data.scanning || busy === "scan";
+  const cameras = data.cameras ?? [];
 
   return (
     <>
       {error && <Alert type="warning" showIcon title="The last refresh failed" description={error} style={{ marginBottom: 16 }} />}
+      <FeedbackAlert feedback={feedback} />
+
+      <Card
+        className="settings-section-card"
+        title="Cameras"
+        extra={<Tag>{cameras.length}</Tag>}
+      >
+        <SectionHint>
+          Rename a camera or add one with its stream URL. Renaming starts a new name for future recordings; earlier
+          recordings stay under the old name.
+        </SectionHint>
+        {cameras.length === 0 ? (
+          <Typography.Text type="secondary" style={{ display: "block", marginTop: 10 }}>
+            No cameras in the pool yet.
+          </Typography.Text>
+        ) : (
+          <div className="discovery-list" style={{ marginTop: 10 }}>
+            {cameras.map((name) => (
+              <div className="discovery-row" key={name}>
+                {editing?.old === name ? (
+                  <>
+                    <div className="discovery-main">
+                      <Input
+                        aria-label={`New name for ${name}`}
+                        value={editing.value}
+                        onChange={(e) => setEditing({ old: name, value: e.target.value })}
+                        onPressEnter={() => void saveRename()}
+                      />
+                    </div>
+                    <div className="camera-rename-actions">
+                      <Button type="primary" loading={busy === `rename:${name}`} disabled={!!busy} onClick={() => void saveRename()}>
+                        Save
+                      </Button>
+                      <Button disabled={busy === `rename:${name}`} onClick={() => setEditing(undefined)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="discovery-main">
+                      <span className="discovery-name">{name}</span>
+                    </div>
+                    <Button
+                      icon={<EditOutlined />}
+                      disabled={!!busy}
+                      onClick={() => setEditing({ old: name, value: name })}
+                    >
+                      Rename
+                    </Button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      <Card className="settings-section-card" title="Add camera manually">
+        <SectionHint>Use the camera's RTSP or stream URL. Choose an existing camera to copy its recording and detection settings.</SectionHint>
+        <div className="camera-add-form">
+          <div className="camera-field">
+            <label htmlFor="camera-add-name">Camera name</label>
+            <Input
+              id="camera-add-name"
+              placeholder="front_door"
+              value={newName}
+              disabled={!!busy}
+              onChange={(e) => setNewName(e.target.value)}
+              onPressEnter={() => void addManual()}
+            />
+          </div>
+          <div className="camera-field">
+            <label htmlFor="camera-add-url">Camera URL</label>
+            <Input
+              id="camera-add-url"
+              placeholder="rtsp://user:password@192.168.1.20/stream1"
+              value={newUrl}
+              disabled={!!busy}
+              onChange={(e) => setNewUrl(e.target.value)}
+              onPressEnter={() => void addManual()}
+            />
+          </div>
+          <div className="camera-field">
+            <label htmlFor="camera-add-like">Copy settings from</label>
+            <Select
+              id="camera-add-like"
+              allowClear
+              placeholder="Default settings"
+              value={newLike}
+              disabled={!!busy}
+              onChange={(v) => setNewLike(v)}
+              options={cameras.map((name) => ({ value: name, label: name }))}
+            />
+          </div>
+        </div>
+        <div className="camera-add-actions">
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            loading={busy === "manual-add"}
+            disabled={!!busy}
+            onClick={() => void addManual()}
+          >
+            Add camera
+          </Button>
+        </div>
+      </Card>
 
       <Card className="settings-section-card" title="Find cameras">
         <div className="setting-row">
@@ -88,8 +263,6 @@ export default function CamerasTab({ active }: { active: boolean }) {
           {data.scanning && <SyncOutlined spin />}
           <span>{scanText}</span>
         </div>
-
-        <FeedbackAlert feedback={feedback} />
 
         <div className="settings-actions">
           <Button

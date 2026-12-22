@@ -80,6 +80,48 @@ pool: {cameras: {yard: {url: "rtsp://x/1"}, door: {url: "rtsp://x/2"}}}`))
 	}
 }
 
+func TestDiscoveryManualAndRename(t *testing.T) {
+	c, err := Parse([]byte(`node: {id: n}
+pool: {cameras: {yard: {url: "rtsp://x/1", motion: {enabled: true}}, door: {url: "rtsp://x/2"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Settings{Discovery: &DiscoverySettings{
+		Renamed: map[string]string{"yard": "front"},
+		Moved:   map[string]string{"front": "10.0.0.5:554"},
+		Manual:  map[string]ManualCamera{"gate": {URL: "rtsp://10.0.0.9/live", Like: "front"}},
+	}}
+	s.Apply(c)
+	c.ApplyDefaults()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, old := c.Pool.Cameras["yard"]; old {
+		t.Fatal("old name was kept after rename")
+	}
+	front, ok := c.Pool.Cameras["front"]
+	if !ok || front.URL != "rtsp://10.0.0.5:554/1" {
+		t.Fatalf("front after rename and move: %+v ok=%v", front, ok)
+	}
+	gate, ok := c.Pool.Cameras["gate"]
+	if !ok || gate.URL != "rtsp://10.0.0.9/live" || gate.Motion.Enabled == nil || !*gate.Motion.Enabled {
+		t.Fatalf("manual camera: %+v ok=%v", gate, ok)
+	}
+	// Without a template the manual camera still gets safe defaults.
+	c2, err := Parse([]byte(`node: {id: n}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(Settings{Discovery: &DiscoverySettings{Manual: map[string]ManualCamera{"cam": {URL: "rtsp://10.0.0.10/live"}}}}).Apply(c2)
+	c2.ApplyDefaults()
+	if err := c2.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cam, ok := c2.Pool.Cameras["cam"]; !ok || cam.URL == "" || !cam.IsEnabled() || !cam.UploadEnabled() || !cam.Motion.On() {
+		t.Fatalf("default manual camera: %+v", c2.Pool.Cameras)
+	}
+}
+
 func TestExtrasSwitchesAndPersistence(t *testing.T) {
 	var zero ExtraSetting
 	if !zero.EnabledOn() || !zero.MotionOn() || !zero.DetectionOn() || !zero.EventsOn() ||

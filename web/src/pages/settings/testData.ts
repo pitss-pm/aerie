@@ -109,6 +109,7 @@ export function makeDiscovery(overrides: Partial<DiscoveryData> = {}): Discovery
     last: "2026-12-22T10:00:00Z",
     found: [],
     added: [],
+    cameras: ["front", "garden"],
     ...overrides,
   };
 }

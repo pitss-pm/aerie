@@ -390,6 +390,28 @@ func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, a.s.n.Discovery())
 }
 
+func (a *nvrAPI) addCamera(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+		Like string `json:"like"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.AddManualCamera(f.Name, f.URL, f.Like))
+}
+
+func (a *nvrAPI) renameCamera(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Name string `json:"name"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.RenameCamera(r.PathValue("name"), f.Name))
+}
+
 func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	var f struct {
 		Action string `json:"action"` // scan, auto, add or remove

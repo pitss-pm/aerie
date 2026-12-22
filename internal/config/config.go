@@ -792,6 +792,9 @@ func (p *PoolConfig) ApplyDefaults() {
 
 var cameraName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
+// ValidCameraName reports whether name can be used for a camera.
+func ValidCameraName(name string) bool { return cameraName.MatchString(name) }
+
 // Validate checks the configuration.
 func (c *Config) Validate() error {
 	var errs []error
