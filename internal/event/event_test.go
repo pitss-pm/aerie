@@ -333,6 +333,47 @@ func TestFacesOnEvents(t *testing.T) {
 	}
 }
 
+// Merging two library entries into one moves a person's face on every event,
+// keeping the better score and the strongest-first order.
+func TestMergePersonOnEvents(t *testing.T) {
+	s := New(10, 24*time.Hour)
+	s.now = func() time.Time { return testBase.Add(time.Minute) }
+	s.Start("yard", trk("e1", "motion", 0, detect.Box{X1: 1, Y1: 1, X2: 9, Y2: 9}, 0.5))
+	s.Start("door", trk("e2", "motion", 1, detect.Box{X1: 1, Y1: 1, X2: 9, Y2: 9}, 0.5))
+	s.Start("gate", trk("e3", "motion", 2, detect.Box{X1: 1, Y1: 1, X2: 9, Y2: 9}, 0.5))
+	s.MergeFaces("e1", []Face{
+		{PersonID: "p_from", Score: 0.5},
+		{PersonID: "p_x", Score: 0.8},
+		{PersonID: "p_y", Score: 0.95},
+	})
+	s.MergeFaces("e2", []Face{{PersonID: "p_from", Score: 0.9}})
+	s.MergeFaces("e3", []Face{{PersonID: "p_other", Score: 0.7}})
+
+	before := s.Changes()
+	s.MergePerson("p_from", "p_x", "Alice", true)
+	if got := s.Changes() - before; got != 2 {
+		t.Fatalf("changed %d events, want 2", got)
+	}
+
+	// The duplicate keeps the better score and stays strongest first.
+	e, _ := s.Get("e1")
+	if len(e.Faces) != 2 || e.Faces[0].PersonID != "p_y" || e.Faces[0].Score != 0.95 ||
+		e.Faces[1].PersonID != "p_x" || e.Faces[1].Score != 0.8 || e.Faces[1].Name != "Alice" || !e.Faces[1].Known {
+		t.Fatalf("e1 faces: %+v", e.Faces)
+	}
+	// A lone face is repointed and takes the merged name.
+	e, _ = s.Get("e2")
+	if len(e.Faces) != 1 || e.Faces[0].PersonID != "p_x" || e.Faces[0].Score != 0.9 ||
+		e.Faces[0].Name != "Alice" || !e.Faces[0].Known {
+		t.Fatalf("e2 faces: %+v", e.Faces)
+	}
+	// Events without the merged-away person are untouched.
+	e, _ = s.Get("e3")
+	if len(e.Faces) != 1 || e.Faces[0].PersonID != "p_other" || e.Faces[0].Name != "" || e.Faces[0].Known {
+		t.Fatalf("e3 faces: %+v", e.Faces)
+	}
+}
+
 // Every method may run at once on different events; the race detector checks
 // that the locking is complete.
 func TestConcurrentAccess(t *testing.T) {

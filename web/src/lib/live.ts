@@ -9,6 +9,7 @@ export type OverviewCamera = {
   active: string;
   rate: number;
   motion: boolean;
+  persons?: number; // people in view, by the object detector
   fps: number;
   error?: string;
   upload: boolean;
@@ -18,7 +19,9 @@ export type OverviewCamera = {
   pending_segments: number;
 };
 
-export type Overview = { cameras?: OverviewCamera[] };
+export type CameraGroups = Record<string, string[]>;
+
+export type Overview = { cameras?: OverviewCamera[]; groups?: CameraGroups | null };
 
 // LiveCamera is a camera from /api/cameras with its overview figures, when
 // the overview could be read. The API names the pending segment count
@@ -33,6 +36,26 @@ export function mergeCameras(cameras: Camera[], overview?: OverviewCamera[]): Li
   if (!overview?.length) return cameras;
   const byName = new Map(overview.map((c) => [c.name, c]));
   return cameras.map((c) => ({ ...c, overview: byName.get(c.name) }));
+}
+
+export type CameraSection = { name: string; cameras: LiveCamera[]; persons: number };
+
+// groupCameras splits the wall by camera group, in name order, with cameras in
+// no group last. A camera in several groups is listed in each, and a group with
+// nothing to show is left out. Without any group there is nothing to split:
+// the answer is empty.
+export function groupCameras(cameras: LiveCamera[], groups: CameraGroups): CameraSection[] {
+  const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+  const section = (name: string, members: LiveCamera[]): CameraSection => ({
+    name,
+    cameras: members,
+    persons: members.reduce((sum, c) => sum + (c.overview?.persons ?? 0), 0),
+  });
+  const grouped = new Set(names.flatMap((n) => groups[n] ?? []));
+  const sections = names.map((n) => section(n, cameras.filter((c) => groups[n]?.includes(c.name))));
+  if (!cameras.some((c) => grouped.has(c.name))) return [];
+  sections.push(section("Ungrouped", cameras.filter((c) => !grouped.has(c.name))));
+  return sections.filter((s) => s.cameras.length > 0);
 }
 
 // prettyCameraName turns API names like cpplus_55 or front_yard into display

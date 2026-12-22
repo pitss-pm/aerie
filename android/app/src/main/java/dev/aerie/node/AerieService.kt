@@ -39,6 +39,8 @@ class AerieService : Service() {
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
             if (level >= 0) Mobile.setBattery((level * 100 / scale).toLong(), charging)
+            val tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+            if (tenths > 0) Mobile.setTemperature(tenths / 10.0)
         }
     }
 

@@ -1,9 +1,10 @@
 // Formatting and content for the bottom status bar: strings, thresholds and
 // titles for the live node overview.
+import { HOT, knownTemp, lowBattery } from "../pages/mesh/format";
 import type { NodeLoad, Overview, OverviewNode, OverviewStorage } from "../hooks/useSystemOverview";
 
-export type BarIconName = "storage" | "cpu" | "disk" | "net" | "mesh";
-export type BarItemId = "storage" | "mem" | "space" | "total" | "cpu" | "net" | "disk" | "mesh";
+export type BarIconName = "storage" | "cpu" | "disk" | "net" | "mesh" | "battery" | "temp";
+export type BarItemId = "storage" | "mem" | "space" | "total" | "cpu" | "net" | "disk" | "mesh" | "temp" | "battery";
 
 export type BarItem = {
   id: BarItemId;
@@ -113,6 +114,30 @@ export function statusbarModel(o: Overview, tight: boolean): BarItem[] {
         ? `The whole machine uses ${l.cpu!.toFixed(0)}% of its processor, Aerie ${Math.max(l.own ?? 0, 0).toFixed(1)}%`
         : "Processor use by Aerie",
       bad: false,
+    });
+  }
+
+  if (knownTemp(l.temp)) {
+    const t = `${Math.round(l.temp)} °C`;
+    items.push({
+      id: "temp",
+      icon: "temp",
+      to: MESH_TO,
+      text: tight ? t : `Temp ${t}`,
+      title: `Temperature of this device: ${t}${l.temp >= HOT ? ", hot" : ""}`,
+      bad: l.temp >= HOT,
+    });
+  }
+
+  if (me.battery) {
+    const { level, charging } = me.battery;
+    items.push({
+      id: "battery",
+      icon: "battery",
+      to: MESH_TO,
+      text: `${tight ? "" : "Battery "}${level}%${charging ? " ⚡" : ""}`,
+      title: `Battery of this device: ${level}%${charging ? ", charging" : lowBattery(me.battery) ? ", low" : ""}`,
+      bad: lowBattery(me.battery),
     });
   }
 

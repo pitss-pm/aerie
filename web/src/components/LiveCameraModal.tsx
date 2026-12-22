@@ -14,6 +14,7 @@ import {
   ReloadOutlined,
   SoundOutlined,
   ThunderboltOutlined,
+  UserOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Link } from "react-router-dom";
@@ -273,6 +274,11 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
           <span>{pretty}</span>
           {stateTag}
           {here && <Tag color={badgeColor}>{streamBadge[badge]}</Tag>}
+          {!!ov?.persons && (
+            <Tag color="blue" icon={<UserOutlined />} aria-label={`${ov.persons} ${ov.persons === 1 ? "person" : "people"} in view`}>
+              {ov.persons}
+            </Tag>
+          )}
           {ov?.motion && (
             <Tag color="orange" icon={<ThunderboltOutlined />}>
               motion

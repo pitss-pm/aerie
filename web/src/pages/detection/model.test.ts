@@ -103,6 +103,7 @@ describe("draft and payload", () => {
     detection_min_area: 0,
     face_min_size: 24,
     people_min_similarity: 0.7,
+    face_merge_similarity: 0.75,
     people_window_seconds: 30,
   };
 
@@ -200,6 +201,7 @@ describe("draft and payload", () => {
       detection_min_area: 120,
       face_min_size: 32,
       people_min_similarity: 0.85,
+      face_merge_similarity: 0.8,
       people_window_seconds: 60,
     });
     expect(draft).toEqual({
@@ -209,6 +211,7 @@ describe("draft and payload", () => {
       detection_min_area: 120,
       face_min_size: 32,
       people_match_pct: 85,
+      face_merge_pct: 80,
       people_window_seconds: 60,
     });
     expect(sensitivityPayloadFrom(draft)).toEqual({
@@ -218,8 +221,12 @@ describe("draft and payload", () => {
       detection_min_area: 120,
       face_min_size: 32,
       people_min_similarity: 0.85,
+      face_merge_similarity: 0.8,
       people_window_seconds: 60,
     });
+    // Full merge similarity is shown as 100% and saved as 1; 100% means off.
+    expect(sensitivityDraftFrom({ face_merge_similarity: 1 }).face_merge_pct).toBe(100);
+    expect(sensitivityPayloadFrom({ ...draft, face_merge_pct: 100 }).face_merge_similarity).toBe(1);
     // 0.05% in the UI is 0.0005 as an API share, and 0.5% is 0.005.
     expect(sensitivityPayloadFrom({ ...draft, detection_min_size_pct: 0.05 }).detection_min_share).toBe(0.0005);
     expect(sensitivityPayloadFrom({ ...draft, detection_min_size_pct: 0.5 }).detection_min_share).toBe(0.005);
@@ -232,6 +239,7 @@ describe("draft and payload", () => {
         motion_contour_area: 0,
         detection_min_share: 0,
         face_min_size: 0,
+        face_merge_similarity: 0,
         people_window_seconds: 0,
       }),
     ).toEqual(SENSITIVITY_DEFAULTS);
@@ -244,6 +252,7 @@ describe("draft and payload", () => {
         detection_min_area: 250,
         face_min_size: 40,
         people_min_similarity: 0.75,
+        face_merge_similarity: 0.8,
         people_window_seconds: 45,
       },
     };
@@ -269,6 +278,9 @@ describe("draft and payload", () => {
     expect(clampSensitivityValue("people_match_pct", 0)).toBe(50);
     expect(clampSensitivityValue("people_match_pct", 99)).toBe(95);
     expect(clampSensitivityValue("people_match_pct", 72.6)).toBe(73);
+    expect(clampSensitivityValue("face_merge_pct", 0)).toBe(50);
+    expect(clampSensitivityValue("face_merge_pct", 120)).toBe(100);
+    expect(clampSensitivityValue("face_merge_pct", 72.6)).toBe(73);
     expect(clampSensitivityValue("people_window_seconds", 1)).toBe(5);
     expect(clampSensitivityValue("people_window_seconds", 999)).toBe(300);
     expect(clampSensitivityValue("people_window_seconds", 44.4)).toBe(44);
@@ -282,6 +294,7 @@ describe("draft and payload", () => {
         detection_min_area: -20,
         face_min_size: 1,
         people_match_pct: 100,
+        face_merge_pct: 100,
         people_window_seconds: 999,
       }),
     ).toEqual({
@@ -291,6 +304,7 @@ describe("draft and payload", () => {
       detection_min_area: 0,
       face_min_size: 8,
       people_min_similarity: 0.95,
+      face_merge_similarity: 1,
       people_window_seconds: 300,
     });
   });
@@ -310,9 +324,10 @@ describe("draft and payload", () => {
       expect(preset.values.motion_threshold).not.toBe(99);
     }
     // People settings are independent of the motion presets.
-    const withPeople = { ...SENSITIVITY_DEFAULTS, face_min_size: 40, people_match_pct: 80, people_window_seconds: 60 };
+    const withPeople = { ...SENSITIVITY_DEFAULTS, face_min_size: 40, people_match_pct: 80, face_merge_pct: 90, people_window_seconds: 60 };
     expect(sensitivityPresetKey(withPeople)).toBe("balanced");
     expect(sameSensitivity(SENSITIVITY_DEFAULTS, withPeople)).toBe(false);
+    expect(sameSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS, face_merge_pct: 90 })).toBe(false);
     expect(sameSensitivity(SENSITIVITY_DEFAULTS, { ...SENSITIVITY_DEFAULTS })).toBe(true);
     const custom = { ...SENSITIVITY_DEFAULTS, detection_min_size_pct: 1.5 };
     expect(sensitivityPresetKey(custom)).toBe("custom");

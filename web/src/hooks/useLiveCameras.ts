@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Camera } from "../types";
-import { mergeCameras, type Overview, type OverviewCamera } from "../lib/live";
+import { mergeCameras, type CameraGroups, type Overview, type OverviewCamera } from "../lib/live";
 import { useDocumentVisible } from "./useVisibility";
 
 const CAMERAS_EVERY = 10000;
@@ -17,6 +17,8 @@ export function useLiveCameras() {
   const visible = useDocumentVisible();
   const [cameras, setCameras] = useState<Camera[]>();
   const [overview, setOverview] = useState<OverviewCamera[]>([]);
+  // Kept through a failed poll, so that the wall does not reshuffle.
+  const [groups, setGroups] = useState<CameraGroups>({});
   const [error, setError] = useState<string>();
   const [overviewError, setOverviewError] = useState<string>();
   const [overviewReady, setOverviewReady] = useState(false);
@@ -55,6 +57,7 @@ export function useLiveCameras() {
       const data = await api<Overview>("/api/aerie/overview");
       if (!alive.current || seq !== overviewSeq.current) return;
       if (Array.isArray(data?.cameras)) setOverview(data.cameras);
+      setGroups(data?.groups ?? {});
       setOverviewError(undefined);
       setOverviewReady(true);
     } catch (e) {
@@ -101,5 +104,5 @@ export function useLiveCameras() {
   }, [fetchCameras, fetchOverview]);
 
   const live = useMemo(() => (cameras ? mergeCameras(cameras, overview) : undefined), [cameras, overview]);
-  return { cameras: live, error, overviewError, overviewReady, loading: refreshing, refresh, reload: refresh };
+  return { cameras: live, groups, error, overviewError, overviewReady, loading: refreshing, refresh, reload: refresh };
 }
