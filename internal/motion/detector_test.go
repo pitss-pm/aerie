@@ -21,7 +21,8 @@ type golden struct {
 }
 
 func defaults(w, h int, mask ...string) config.MotionConfig {
-	c := config.MotionConfig{Width: w, Height: h, Mask: mask}
+	on := true
+	c := config.MotionConfig{Width: w, Height: h, Mask: mask, ImproveContrast: &on}
 	c.ApplyDefaults()
 	return c
 }
