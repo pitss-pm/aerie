@@ -471,7 +471,7 @@ unsaved-changes confirmation before leaving.
 
 | View | URL | Content |
 |---|---|---|
-| Cameras | `?tab=cameras` | network discovery (`/api/aerie/discovery`) |
+| Cameras | `?tab=cameras` | rename cameras, add a camera manually by URL, network discovery (`/api/aerie/discovery`) |
 | Storage (default) | no query, or `?tab=storage` | backend, file size and retention |
 | Memory | `?tab=memory` | memory budget, recording length, per-camera memory |
 | Features | `?tab=features` | TogetherSummary and a read-only "Detection has its own page" card linking to `/detection` (no detection switches) |
@@ -505,6 +505,12 @@ selection between the 13 sections.
 
 ### Aerie tabs
 
+- **Cameras**: lists the pool cameras with inline Rename, an Add camera
+  manually form (name, stream URL, optional copy-settings template), network
+  discovery and found/added camera lists. Renaming calls
+  `PUT /api/aerie/cameras/{name}` and moves camera switches, groups and
+  discovery records; manual adds call `POST /api/aerie/cameras` and persist
+  with the settings file.
 - **Storage**: usage, backend select/fields, Test and save with switch
   confirmation, File size and Retention. `TogetherSummary` ("What these
   settings add up to") sits at the top of Storage, Memory and Features
@@ -627,6 +633,7 @@ raw "Not Found"/"404 page not found". All other JSON writes still need
 | System | `GET /api/aerie/stats` (5s), `GET /api/health`, `GET /api/aerie/overview` (5s), `GET /api/version`, `GET /api/stats`, `GET /api/stats/history`, `GET /api/recordings/summary`, `GET /api/recordings/storage`, `GET /api/logs/aerie` |
 | Mesh | `GET /api/aerie/overview` (2s) |
 | Detection | `GET /api/aerie/settings`, `GET /api/labels`, `GET /api/events?limit=24` (`X-Total-Count`), `GET /api/events/summary?timezone=…`, `GET /api/aerie/overview` (5s serial, best effort), `GET /api/aerie/people` (5s serial while Count people is on and visible), `PUT /api/aerie/settings/extras` (`{enabled, motion, detection, events, people, types, cameras, groups, sensitivity}` with `face_min_size`, `people_min_similarity`, `people_window_seconds`) |
+| Cameras settings | `GET /api/aerie/discovery`, `POST /api/aerie/discovery`, `POST /api/aerie/cameras` (`{name, url, like}`), `PUT /api/aerie/cameras/{name}` (`{name}`) |
 | Settings | `GET/PUT /api/aerie/settings`, `GET/PUT /api/aerie/retention`, `POST /api/aerie/retention/preview`, `GET/POST /api/aerie/discovery`, `PUT /api/aerie/settings/storage`, `/memory`, `/recording`, `/files`, `/extras` (`enabled`/`motion`/`detection`/`events` plus optional `types`/`cameras` maps and `sensitivity` block; `GET` extras returns both maps as objects and effective `sensitivity` values), `/cameras` |
 | Settings read-only views | `GET /api/config`, `/api/labels`, `/api/users`, `/api/profile`, `/api/health`, `/api/version` |
 
@@ -689,6 +696,10 @@ were left untouched. `live-*`, `review-*`,
 `timeline-review-*`, `timeline-theme-*`, `system-*`,
 `detection-*` and `settings-features-moved.png` were already
 current-shell captures.
+
+The Live camera actions menu and the Cameras settings manual-add and rename
+controls are captured in `live-camera-actions-menu.png` and
+`settings-cameras-rename-add.png` at 1440px desktop.
 
 The Faces and Detection people/group additions are captured in
 `faces-library.png`, `faces-search-live-recordings.png`,

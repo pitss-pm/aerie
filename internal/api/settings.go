@@ -390,12 +390,33 @@ func (a *nvrAPI) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, a.s.n.Discovery())
 }
 
+func (a *nvrAPI) addCamera(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Name string `json:"name"`
+		URL  string `json:"url"`
+		Like string `json:"like"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.AddManualCamera(f.Name, f.URL, f.Like))
+}
+
+func (a *nvrAPI) renameCamera(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Name string `json:"name"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.RenameCamera(r.PathValue("name"), f.Name))
+}
+
 func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Action string `json:"action"` // scan, auto, add, create or remove
+		Action string `json:"action"` // scan, auto, add or remove
 		On     bool   `json:"on"`
 		Camera string `json:"camera"`
-		URL    string `json:"url"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
 		return
@@ -408,8 +429,6 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 		err = a.s.n.SetAutoDiscovery(f.On)
 	case "add":
 		err = a.s.n.AddCamera(f.Camera)
-	case "create":
-		err = a.s.n.CreateCamera(f.Camera, f.URL)
 	case "remove":
 		err = a.s.n.RemoveCamera(f.Camera)
 	default:

@@ -177,6 +177,10 @@ type DiscoverySettings struct {
 	Auto *bool `yaml:"auto,omitempty"`
 	// Added are the cameras found, by name.
 	Added map[string]AddedCamera `yaml:"added,omitempty"`
+	// Manual are cameras added by URL in the UI, by name.
+	Manual map[string]ManualCamera `yaml:"manual,omitempty"`
+	// Renamed maps a configured camera's name to the name chosen in the UI.
+	Renamed map[string]string `yaml:"renamed,omitempty"`
 	// Moved gives configured cameras their new address.
 	Moved map[string]string `yaml:"moved,omitempty"`
 	// MACs tells a camera apart when its address changes.
@@ -189,6 +193,26 @@ type DiscoverySettings struct {
 type AddedCamera struct {
 	Address string `yaml:"address"` // host:port
 	Like    string `yaml:"like"`
+}
+
+// ManualCamera is one that was added by URL in the UI.
+type ManualCamera struct {
+	URL  string `yaml:"url"`
+	Like string `yaml:"like,omitempty"`
+}
+
+// ManualCameraConfig builds the camera for a manual addition, copying the
+// settings of like when it exists or using safe defaults.
+func ManualCameraConfig(rawURL, like string, p *PoolConfig) CameraConfig {
+	if like != "" {
+		if base, ok := p.Cameras[like]; ok {
+			base.URL = rawURL
+			base.FFmpeg.Inputs = nil
+			return base
+		}
+	}
+	on := true
+	return CameraConfig{URL: rawURL, Enabled: &on, Upload: &on, Motion: MotionConfig{Enabled: &on}}
 }
 
 // FileSetting is how large uploaded files are.
@@ -332,8 +356,20 @@ func (r RecordingSetting) Apply(p *PoolConfig) {
 	}
 }
 
-// Apply adds the found cameras to p and gives moved ones their address.
+// Apply renames cameras, follows moved ones and adds manual and found cameras.
 func (d DiscoverySettings) Apply(p *PoolConfig) {
+	if p.Cameras == nil {
+		p.Cameras = map[string]CameraConfig{}
+	}
+	for from, to := range d.Renamed {
+		if _, taken := p.Cameras[to]; taken {
+			continue
+		}
+		if cam, ok := p.Cameras[from]; ok {
+			p.Cameras[to] = cam
+			delete(p.Cameras, from)
+		}
+	}
 	for name, address := range d.Moved {
 		if cam, ok := p.Cameras[name]; ok {
 			if u, ok := withHost(cam.URL, address); ok {
@@ -341,6 +377,12 @@ func (d DiscoverySettings) Apply(p *PoolConfig) {
 				p.Cameras[name] = cam
 			}
 		}
+	}
+	for name, a := range d.Manual {
+		if _, ok := p.Cameras[name]; ok || a.URL == "" {
+			continue
+		}
+		p.Cameras[name] = ManualCameraConfig(a.URL, a.Like, p)
 	}
 	for name, a := range d.Added {
 		if _, ok := p.Cameras[name]; ok {

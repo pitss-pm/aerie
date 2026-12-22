@@ -238,6 +238,20 @@ func (d *DB) Sync(cams map[string]config.CameraConfig, found func(name string) b
 	})
 }
 
+// Rename gives a camera another name, keeping the rest of its row.
+func (d *DB) Rename(from, to string) error {
+	return d.change(func(tx *sql.Tx, have map[string]row) error {
+		if _, ok := have[from]; !ok {
+			return nil
+		}
+		if _, err := tx.Exec(`DELETE FROM cameras WHERE name = ?`, to); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE cameras SET name = ?, removed = 0, updated_at = datetime('now') WHERE name = ?`, to, from)
+		return err
+	})
+}
+
 // Sources tells where each camera was declared.
 func (d *DB) Sources() (map[string]string, error) {
 	out := map[string]string{}

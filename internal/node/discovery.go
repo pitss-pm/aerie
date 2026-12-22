@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +14,6 @@ import (
 	"aerie/internal/camdb"
 	"aerie/internal/config"
 	"aerie/internal/discover"
-	"aerie/internal/redact"
 )
 
 type discovery struct {
@@ -39,8 +39,9 @@ type Discovery struct {
 	Last     time.Time        `json:"last,omitzero"`
 	Found    []discover.Found `json:"found"` // not added
 	Added    []AddedCamera    `json:"added"`
-	// Cameras are all cameras, with where each was declared.
-	Cameras []DeclaredCamera `json:"cameras"`
+	Cameras  []string         `json:"cameras"` // all camera names, sorted
+	// Declared says where each camera was declared.
+	Declared []DeclaredCamera `json:"declared"`
 }
 
 // AddedCamera is one that was found earlier.
@@ -78,39 +79,6 @@ func (n *Node) declared() []DeclaredCamera {
 	return out
 }
 
-// CreateCamera adds a camera by hand.
-func (n *Node) CreateCamera(name, address string) error {
-	if n.cameras == nil {
-		return bad("Adding cameras needs node.settings_file.")
-	}
-	name, address = strings.TrimSpace(name), strings.TrimSpace(address)
-	if discover.Address(address) == "" {
-		return bad("Enter the camera's address, which starts with rtsp://.")
-	}
-	n.saveMu.Lock()
-	defer n.saveMu.Unlock()
-	cur := n.Pool()
-	if _, ok := cur.Cameras[name]; ok {
-		return bad("There is already a camera with that name.")
-	}
-	p := *cur
-	p.Cameras = maps.Clone(cur.Cameras)
-	if p.Cameras == nil {
-		p.Cameras = map[string]config.CameraConfig{}
-	}
-	p.Cameras[name] = config.CameraConfig{URL: address}
-	if r := n.saved.Recording; r != nil {
-		r.Apply(&p)
-	}
-	p.Version = cur.Version + 1
-	if err := n.UpdatePool(&p); err != nil {
-		return bad("%s", redact.String(err.Error()))
-	}
-	s := n.saved
-	s.PoolVersion = p.Version
-	return n.save(s)
-}
-
 // SetNetworks names the networks this device is on, where Go cannot ask.
 func (n *Node) SetNetworks(cidrs []string) {
 	n.disco.mu.Lock()
@@ -124,14 +92,25 @@ func (n *Node) SetCandidates(f func() []string) { n.disco.candidates = f }
 func (n *Node) savedDiscovery() config.DiscoverySettings {
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
+	return n.savedDiscoveryLocked()
+}
+
+func (n *Node) savedDiscoveryLocked() config.DiscoverySettings {
 	var d config.DiscoverySettings
 	if n.saved.Discovery != nil {
 		d = *n.saved.Discovery
 	}
-	d.Added, d.Moved, d.MACs = maps.Clone(d.Added), maps.Clone(d.Moved), maps.Clone(d.MACs)
+	d.Added, d.Manual = maps.Clone(d.Added), maps.Clone(d.Manual)
+	d.Renamed, d.Moved, d.MACs = maps.Clone(d.Renamed), maps.Clone(d.Moved), maps.Clone(d.MACs)
 	d.Ignored = slices.Clone(d.Ignored)
 	if d.Added == nil {
 		d.Added = map[string]config.AddedCamera{}
+	}
+	if d.Manual == nil {
+		d.Manual = map[string]config.ManualCamera{}
+	}
+	if d.Renamed == nil {
+		d.Renamed = map[string]string{}
 	}
 	if d.Moved == nil {
 		d.Moved = map[string]string{}
@@ -152,7 +131,8 @@ func (n *Node) autoDiscovery() bool {
 // Discovery returns a snapshot.
 func (n *Node) Discovery() Discovery {
 	d := n.savedDiscovery()
-	out := Discovery{Auto: n.autoDiscovery(), Found: []discover.Found{}, Added: []AddedCamera{}, Cameras: n.declared()}
+	out := Discovery{Auto: n.autoDiscovery(), Found: []discover.Found{}, Added: []AddedCamera{},
+		Cameras: slices.Sorted(maps.Keys(n.Pool().Cameras)), Declared: n.declared()}
 	for _, name := range slices.Sorted(maps.Keys(d.Added)) {
 		out.Added = append(out.Added, AddedCamera{name, d.Added[name].Address, d.Added[name].Like})
 	}
@@ -466,6 +446,7 @@ func (n *Node) RemoveCamera(name string) error {
 	if !ok {
 		for _, c := range n.declared() {
 			if c.Name == name && c.Source != camdb.YAML {
+				delete(d.Manual, name)
 				return n.changeCameras(d, nil, []string{name})
 			}
 		}
@@ -479,4 +460,165 @@ func (n *Node) RemoveCamera(name string) error {
 	delete(d.Added, name)
 	delete(d.MACs, name)
 	return n.changeCameras(d, nil, []string{name})
+}
+
+// AddManualCamera adds a camera from a URL typed in the UI. When like names
+// an existing camera, its settings are copied; otherwise safe defaults are
+// used. The change is saved and shared through the mesh.
+func (n *Node) AddManualCamera(name, rawURL, like string) error {
+	name, rawURL, like = strings.TrimSpace(name), strings.TrimSpace(rawURL), strings.TrimSpace(like)
+	if !config.ValidCameraName(name) {
+		return bad("Camera name must be 1 to 64 letters, digits, _ or -.")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return bad("Enter a valid camera URL, for example rtsp://192.168.1.20/stream1.")
+	}
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	if _, exists := cur.Cameras[name]; exists {
+		return bad("A camera named %q already exists.", name)
+	}
+	if like != "" {
+		if _, ok := cur.Cameras[like]; !ok {
+			return bad("There is no camera %q to copy settings from.", like)
+		}
+	}
+	p := *cur
+	p.Cameras = maps.Clone(cur.Cameras)
+	p.Cameras[name] = config.ManualCameraConfig(rawURL, like, cur)
+	p.Version = cur.Version + 1
+	if err := n.UpdatePool(&p); err != nil {
+		return err
+	}
+	d := n.savedDiscoveryLocked()
+	d.Manual[name] = config.ManualCamera{URL: rawURL, Like: like}
+	s := n.saved
+	s.Discovery, s.PoolVersion = &d, p.Version
+	n.log.Info("camera added manually", "camera", name, "like", like)
+	return n.save(s)
+}
+
+// RenameCamera renames a camera in the pool and updates every saved setting
+// that refers to it. New recordings use the new name; earlier recordings stay
+// under the old one.
+func (n *Node) RenameCamera(oldName, newName string) error {
+	oldName, newName = strings.TrimSpace(oldName), strings.TrimSpace(newName)
+	if !config.ValidCameraName(newName) {
+		return bad("Camera name must be 1 to 64 letters, digits, _ or -.")
+	}
+	if oldName == newName {
+		return nil
+	}
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	cam, ok := cur.Cameras[oldName]
+	if !ok {
+		return bad("There is no camera %q.", oldName)
+	}
+	if _, taken := cur.Cameras[newName]; taken {
+		return bad("A camera named %q already exists.", newName)
+	}
+	p := *cur
+	p.Cameras = maps.Clone(cur.Cameras)
+	delete(p.Cameras, oldName)
+	p.Cameras[newName] = cam
+	p.Version = cur.Version + 1
+	// The row moves first, so that it keeps where the camera was declared.
+	n.renameRecord(oldName, newName)
+	if err := n.UpdatePool(&p); err != nil {
+		n.renameRecord(newName, oldName)
+		return err
+	}
+
+	d := n.savedDiscoveryLocked()
+	if a, ok := d.Manual[oldName]; ok {
+		delete(d.Manual, oldName)
+		d.Manual[newName] = a
+	} else if a, ok := d.Added[oldName]; ok {
+		delete(d.Added, oldName)
+		d.Added[newName] = a
+	} else {
+		chained := false
+		for from, to := range d.Renamed {
+			if to == oldName {
+				if newName == from {
+					delete(d.Renamed, from)
+				} else {
+					d.Renamed[from] = newName
+				}
+				chained = true
+			}
+		}
+		if !chained {
+			d.Renamed[oldName] = newName
+		}
+	}
+	if address, ok := d.Moved[oldName]; ok {
+		delete(d.Moved, oldName)
+		d.Moved[newName] = address
+	}
+	if mac, ok := d.MACs[oldName]; ok {
+		delete(d.MACs, oldName)
+		d.MACs[newName] = mac
+	}
+	for name, a := range d.Added {
+		if a.Like == oldName {
+			a.Like = newName
+			d.Added[name] = a
+		}
+	}
+	for name, a := range d.Manual {
+		if a.Like == oldName {
+			a.Like = newName
+			d.Manual[name] = a
+		}
+	}
+	n.disco.mu.Lock()
+	for i := range n.disco.found {
+		if n.disco.found[i].Like == oldName {
+			n.disco.found[i].Like = newName
+		}
+	}
+	n.disco.mu.Unlock()
+
+	savedCams := maps.Clone(n.saved.Cameras)
+	if savedCams != nil {
+		if setting, ok := savedCams[oldName]; ok {
+			delete(savedCams, oldName)
+			savedCams[newName] = setting
+		}
+	}
+	n.extrasMu.Lock()
+	extras := n.extras
+	if extras.Cameras != nil {
+		cams := maps.Clone(extras.Cameras)
+		if v, ok := cams[oldName]; ok {
+			delete(cams, oldName)
+			cams[newName] = v
+		}
+		extras.Cameras = cams
+	}
+	if extras.Groups != nil {
+		groups := make(map[string][]string, len(extras.Groups))
+		for group, list := range extras.Groups {
+			clean := slices.Clone(list)
+			for i, camera := range clean {
+				if camera == oldName {
+					clean[i] = newName
+				}
+			}
+			groups[group] = clean
+		}
+		extras.Groups = groups
+	}
+	n.extras = extras
+	n.extrasMu.Unlock()
+
+	s := n.saved
+	s.Discovery, s.Cameras, s.Extras, s.PoolVersion = &d, savedCams, &extras, p.Version
+	n.log.Info("camera renamed", "from", oldName, "to", newName)
+	return n.save(s)
 }
