@@ -18,6 +18,8 @@ const ICONS: Record<BarIconName, string> = {
   cpu: "M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4",
   net: "M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4",
   disk: "M3 13h18v7H3zM3 13l3-9h12l3 9M7 16.500h.01",
+  battery: "M2 7h17v10H2zM22 11v2M6 11v2M10 11v2",
+  temp: "M14 14.760V3.500a2.500 2.500 0 0 0-5 0v11.260a4.500 4.500 0 1 0 5 0z",
 };
 const CHECK = "M20 6 9 17l-5-5";
 const WARN = "M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z";

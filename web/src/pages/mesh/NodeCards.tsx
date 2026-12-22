@@ -3,7 +3,7 @@
 import { useId, useState, type PointerEvent, type ReactNode } from "react";
 import { Card, Tag, Typography } from "antd";
 import { CHART_H, CHART_W, chartWindow, networkTop, nearestSample, seriesPath, type Series } from "./chart";
-import { countOf, duration, platformName, processor, rate, size, sum, traffic } from "./format";
+import { countOf, duration, HOT, knownTemp, lowBattery, platformName, processor, rate, size, sum, traffic } from "./format";
 import { nodeConnections, queuedUploadBytes, streamsOn, type Sample, type Tracking } from "./tracking";
 import type { Overview, OverviewNode } from "./types";
 
@@ -133,10 +133,16 @@ function NodeCard({ node: n, overview, points, now }: { node: OverviewNode; over
             label="Battery"
             value={
               <>
-                {n.battery.level}%{n.battery.charging ? ", charging" : n.battery.level <= 15 ? ", low" : ""}
-                <Meter percent={n.battery.level} low={!n.battery.charging && n.battery.level <= 15} label="Battery level" />
+                {n.battery.level}%{n.battery.charging ? ", charging" : lowBattery(n.battery) ? ", low" : ""}
+                <Meter percent={n.battery.level} low={lowBattery(n.battery)} label="Battery level" />
               </>
             }
+          />
+        )}
+        {knownTemp(l.temp) && (
+          <Row
+            label="Temperature"
+            value={l.temp >= HOT ? <span className="mesh-bad">⚠ {Math.round(l.temp)} °C, hot</span> : `${Math.round(l.temp)} °C`}
           />
         )}
         <Row label={whole ? "Download" : "Download (Aerie)"} value={rate(down)} />

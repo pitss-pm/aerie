@@ -23,7 +23,8 @@ also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 | `src/theme.tsx` | Theme provider: parses `aerie-ui-theme` (plain mode or JSON theme value), follows `prefers-color-scheme` in `system` mode, writes `data-theme`/`color-scheme` and antd tokens (`themeTokens()`: contrast-corrected primary teal `#0f766e`, accessible semantic colours, secondary/description/placeholder text tokens, slate surfaces, `Layout.headerHeight: 48`). |
 | `src/styles.css` | Shell CSS (frame, rail, header, drawer, skip link, theme menu, status bar, light/dark CSS variables, contrast-corrected status/tag colours) and page styles shared with Live. |
 | `src/hooks/useRouteLocationKey.ts`, `src/hooks/useDocumentTitle.ts` | Router location change key for pages that keep view state in the URL query (so in-app `Link` navigation resyncs them) and the StrictMode-safe per-page `document.title` hook. |
-| `src/components/StatusBar.tsx` | Fixed 32px bottom bar on every page: eight live items, right-side health indicator, 2s serial overview poll paused while hidden. |
+| `src/components/StatusBar.tsx` | Fixed 32px bottom bar on every page: up to ten live items, right-side health indicator, 2s serial overview poll paused while hidden. |
+| `src/components/PersonCount.tsx` | The person icon and number for the people the object detector sees: on each Live camera and on each camera group's header (the Live wall is split by the camera groups of the Detection settings, with the rest under "Ungrouped"). |
 | `src/lib/statusbar.ts` | Pure status bar formatting/model helpers: `barSize`, `barRate`, `barPair`, `statusbarModel`, `statusbarHealthy`. |
 | `src/components/NotFound.tsx` | Styled 404 (`Result` + "Go to Live"), updates `document.title`. |
 | `src/components/ErrorBoundary.tsx` | Render-error fallback with a Reload action so a page error never blanks the shell. |
@@ -96,7 +97,9 @@ the UI in a Node stage before the Go binary.
 - **Status bar:** on every page, in this exact order: Storage (`<name> <used> of <total> ↑
   <rate>` or `<name>: uploads failing` red; compact `<name> <pct>%`),
   Memory (`Mem <used>/<budget>`), Disk free (`Disk <free> free`, red under
-  5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`), Net (`Net ↓
+  5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`),
+  Temperature (`Temp <n> °C`, red from 85 °C), Battery (`Battery <n>%`, `⚡`
+  while plugged in, red at 15% or less when not), Net (`Net ↓
   <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`) and
   Mesh (`<n> node(s)`). Compact labels under 640px: `Mem`, `Disk`, `CPU `,
   `Total `, `Net ` and `Disk read … write …` become `747 MB/5 GB`, `6 GB

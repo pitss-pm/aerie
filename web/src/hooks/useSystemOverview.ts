@@ -69,6 +69,7 @@ export type NodeLoad = {
   disk_free?: number;
   disk_read?: number;
   disk_write?: number;
+  temp?: number; // degrees Celsius; absent or negative if unknown
   clients?: number;
   viewers?: number;
   cameras?: Record<string, number>;

@@ -63,7 +63,9 @@ type Node struct {
 	handoff    map[string]time.Time
 	stopping   map[string]chan struct{}
 	fetching   map[string]time.Time
-	battery    struct {
+	// temperature is what SetTemperature last said, 0 if never.
+	temperature float64
+	battery     struct {
 		known    bool
 		level    int
 		charging bool
@@ -503,6 +505,11 @@ func (n *Node) advert() mesh.Advert {
 	}
 	bat := n.battery
 	n.mu.Unlock()
+	if !bat.known { // nobody reported one, so take what the system says
+		if b, ok := n.sys.Battery(); ok {
+			bat.known, bat.level, bat.charging = true, b.Level, b.Charging
+		}
+	}
 	sort.Strings(active)
 	var battery *mesh.Battery
 	if bat.known {
@@ -534,6 +541,14 @@ func (n *Node) weight(budget int64) float64 {
 		w /= 2
 	}
 	return math.Max(1, math.Min(w, 64))
+}
+
+// SetTemperature reports the device temperature in degrees Celsius (Android,
+// which hides its sensors from programs).
+func (n *Node) SetTemperature(celsius float64) {
+	n.mu.Lock()
+	n.temperature = celsius
+	n.mu.Unlock()
 }
 
 // SetBattery reports the device battery (Android).

@@ -89,6 +89,11 @@ func (n *Node) load() *mesh.Load {
 	l := &mesh.Load{Load: n.sys.Load(), Sent: up.Bytes, MemUsed: n.store.Used(), Pressure: n.gov.Pressure(),
 		Clients: n.Clients.Load(), Viewers: n.Viewers.Load(),
 		UploadQueues: up.Cameras, UploadActive: up.InProgress, UploadLog: recent(up.Log, 10)}
+	n.mu.Lock()
+	if n.temperature > 0 {
+		l.Temp = n.temperature
+	}
+	n.mu.Unlock()
 	rings := n.store.Rings()
 	if len(rings) > 0 {
 		l.Buffers = make(map[string]mesh.Buffer, len(rings))

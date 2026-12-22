@@ -14,6 +14,11 @@ func read() counters {
 		return string(b)
 	}
 	c := counters{at: time.Now()}
+	sys := os.DirFS("/sys")
+	c.temp = sysTemp(sys)
+	if b, ok := sysBattery(sys); ok {
+		c.battery = &b
+	}
 	c.busy, c.total = parseStat(file("/proc/stat"))
 	c.netIn, c.netOut = parseNet(file("/proc/net/dev"))
 	c.diskRead, c.diskWrite = parseDisks(file("/proc/diskstats"))
