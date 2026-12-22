@@ -390,6 +390,23 @@ describe("LiveCameraCard", () => {
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Front: ERROR"));
   });
 
+  it("shows how many people are in view", () => {
+    stubCardFetch();
+    const withPeople: LiveCamera = { ...hereCamera, overview: { ...hereCamera.overview!, persons: 2 } };
+    const { rerender } = render(<LiveCameraCard camera={withPeople} onExpand={() => {}} onNotify={() => {}} />);
+    expect(screen.getByRole("img", { name: "2 people in view" })).toHaveTextContent("2");
+
+    const elsewhere: LiveCamera = { ...offlineCamera, overview: { ...offlineCamera.overview!, persons: 1 } };
+    rerender(<LiveCameraCard camera={elsewhere} onExpand={() => {}} onNotify={() => {}} />);
+    expect(screen.getByRole("img", { name: "1 person in view" })).toBeInTheDocument();
+  });
+
+  it("shows no person chip when nobody is in view", () => {
+    stubCardFetch();
+    render(<LiveCameraCard camera={hereCamera} onExpand={() => {}} onNotify={() => {}} />);
+    expect(screen.queryByRole("img", { name: /in view/ })).toBeNull();
+  });
+
   it("shows an elsewhere camera without a snapshot button", async () => {
     stubCardFetch();
     render(<LiveCameraCard camera={offlineCamera} onExpand={() => {}} onNotify={() => {}} />);

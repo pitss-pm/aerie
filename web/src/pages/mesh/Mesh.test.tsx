@@ -263,6 +263,70 @@ describe("Mesh node badges", () => {
   });
 });
 
+describe("Mesh node temperature and battery", () => {
+  it("shows the temperature row and marks a hot machine", async () => {
+    const warm = makeOverview();
+    warm.nodes[0].load = { ...warm.nodes[0].load!, temp: 72.4 };
+    stubFetch(() => jsonResponse(warm));
+    const first = render(<Mesh />);
+    await screen.findByText("Wire map");
+    let lab = nodeCard("lab");
+    expect(within(lab).getByText("Temperature")).toBeInTheDocument();
+    expect(within(lab).getByText("72 °C")).toBeInTheDocument();
+    first.unmount();
+
+    const hot = makeOverview();
+    hot.nodes[0].load = { ...hot.nodes[0].load!, temp: 91 };
+    stubFetch(() => jsonResponse(hot));
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+    lab = nodeCard("lab");
+    expect(within(lab).getByText("⚠ 91 °C, hot")).toHaveClass("mesh-bad");
+  });
+
+  it("hides the temperature row when the node reports none", async () => {
+    for (const temp of [undefined, -1, 0]) {
+      const o = makeOverview();
+      o.nodes[0].load = { ...o.nodes[0].load!, temp };
+      stubFetch(() => jsonResponse(o));
+      const { unmount } = render(<Mesh />);
+      await screen.findByText("Wire map");
+      expect(within(nodeCard("lab")).queryByText("Temperature")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("marks a low battery and its meter, but not while charging", async () => {
+    const low = makeOverview();
+    low.nodes[1].battery = { level: 10, charging: false };
+    stubFetch(() => jsonResponse(low));
+    const first = render(<Mesh />);
+    await screen.findByText("Wire map");
+    let phone = nodeCard("phone");
+    expect(within(phone).getByText("10%, low")).toBeInTheDocument();
+    expect(within(phone).getByRole("meter", { name: "Battery level" })).toHaveClass("low");
+    first.unmount();
+
+    const charging = makeOverview();
+    charging.nodes[1].battery = { level: 10, charging: true };
+    stubFetch(() => jsonResponse(charging));
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+    phone = nodeCard("phone");
+    expect(within(phone).getByText("10%, charging")).toBeInTheDocument();
+    expect(within(phone).getByRole("meter", { name: "Battery level" })).not.toHaveClass("low");
+  });
+
+  it("hides the battery row on a node without one", async () => {
+    const o = makeOverview();
+    o.nodes[1].battery = undefined;
+    stubFetch(() => jsonResponse(o));
+    render(<Mesh />);
+    await screen.findByText("Wire map");
+    expect(within(nodeCard("phone")).queryByText("Battery")).not.toBeInTheDocument();
+  });
+});
+
 describe("Sparkline hover readout", () => {
   it("recomputes the readout from the current points when a later poll updates them", () => {
     const points: Sample[] = [
