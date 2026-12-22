@@ -164,6 +164,81 @@ describe("statusbarModel", () => {
     expect(net.title).toBe("Network traffic of Aerie");
   });
 
+  it("shows the device temperature and battery between CPU and network", () => {
+    const o = makeBarOverview();
+    o.nodes[0].load!.temp = 72.6;
+    o.nodes[0].battery = { level: 80, charging: false };
+    const items = statusbarModel(o, false);
+    expect(items.map((i) => i.id)).toEqual([
+      "storage",
+      "mem",
+      "space",
+      "total",
+      "cpu",
+      "temp",
+      "battery",
+      "net",
+      "disk",
+      "mesh",
+    ]);
+    const temp = items.find((i) => i.id === "temp")!;
+    expect(temp.icon).toBe("temp");
+    expect(temp.to).toBe("/mesh");
+    expect(temp.text).toBe("Temp 73 °C");
+    expect(temp.title).toBe("Temperature of this device: 73 °C");
+    expect(temp.bad).toBe(false);
+    const battery = items.find((i) => i.id === "battery")!;
+    expect(battery.icon).toBe("battery");
+    expect(battery.to).toBe("/mesh");
+    expect(battery.text).toBe("Battery 80%");
+    expect(battery.title).toBe("Battery of this device: 80%");
+    expect(battery.bad).toBe(false);
+  });
+
+  it("marks a hot device and a low battery red, and shows charging", () => {
+    const o = makeBarOverview();
+    o.nodes[0].load!.temp = 90;
+    o.nodes[0].battery = { level: 10, charging: false };
+    let items = statusbarModel(o, false);
+    const temp = items.find((i) => i.id === "temp")!;
+    expect(temp.bad).toBe(true);
+    expect(temp.title).toBe("Temperature of this device: 90 °C, hot");
+    const battery = items.find((i) => i.id === "battery")!;
+    expect(battery.bad).toBe(true);
+    expect(battery.title).toBe("Battery of this device: 10%, low");
+
+    o.nodes[0].battery = { level: 10, charging: true };
+    items = statusbarModel(o, false);
+    const charging = items.find((i) => i.id === "battery")!;
+    expect(charging.text).toBe("Battery 10% ⚡");
+    expect(charging.title).toBe("Battery of this device: 10%, charging");
+    expect(charging.bad).toBe(false);
+
+    // 15% is the last low level, 16% is not low.
+    o.nodes[0].battery = { level: 15, charging: false };
+    expect(statusbarModel(o, false).find((i) => i.id === "battery")!.bad).toBe(true);
+    o.nodes[0].battery = { level: 16, charging: false };
+    expect(statusbarModel(o, false).find((i) => i.id === "battery")!.bad).toBe(false);
+  });
+
+  it("uses compact temperature and battery text", () => {
+    const o = makeBarOverview();
+    o.nodes[0].load!.temp = 72.6;
+    o.nodes[0].battery = { level: 80, charging: false };
+    const items = statusbarModel(o, true);
+    expect(items.find((i) => i.id === "temp")!.text).toBe("73 °C");
+    expect(items.find((i) => i.id === "battery")!.text).toBe("80%");
+  });
+
+  it("hides an unknown temperature and a node without a battery", () => {
+    const o = makeBarOverview();
+    o.nodes[0].load!.temp = -1;
+    expect(statusbarModel(o, false).map((i) => i.id)).not.toContain("temp");
+    o.nodes[0].load!.temp = 0;
+    expect(statusbarModel(o, false).map((i) => i.id)).not.toContain("temp");
+    expect(statusbarModel(o, false).map((i) => i.id)).not.toContain("battery");
+  });
+
   it("handles one node, several nodes, and no nodes without crashing", () => {
     const one = makeBarOverview();
     expect(statusbarModel(one, false).find((i) => i.id === "mesh")!.text).toBe("1 node");
