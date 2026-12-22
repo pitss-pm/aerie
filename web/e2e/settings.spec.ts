@@ -715,6 +715,7 @@ test("Cameras tab adds, removes and scans, and shows the API token error", async
   await tab(page, "Cameras").click();
 
   const find = card(page, "Find cameras");
+  const feedback = page.locator(".settings-feedback");
   await expect(find.getByText(/Last searched at .* 2 found\./)).toBeVisible();
   const found = card(page, "Found, not added");
   await expect(found.getByText("192.168.1.50:554")).toBeVisible();
@@ -727,16 +728,16 @@ test("Cameras tab adds, removes and scans, and shows the API token error", async
   await expect(added.getByText("10.0.0.9:554 · set up like front")).toBeVisible();
 
   await find.getByRole("switch", { name: "Add new cameras automatically" }).click();
-  await expect(find.getByText("Saved.", { exact: true })).toBeVisible();
+  await expect(feedback.getByText("Saved.", { exact: true })).toBeVisible();
   await expect(find.getByRole("switch", { name: "Add new cameras automatically" })).toBeChecked();
 
   await found.getByRole("button", { name: /Add/ }).click();
-  await expect(find.getByText("Added.", { exact: true })).toBeVisible();
+  await expect(feedback.getByText("Added.", { exact: true })).toBeVisible();
   await expect(added.getByText("cam-new")).toBeVisible();
 
   const oldRow = added.locator(".discovery-row").filter({ hasText: "cam-old" });
   await oldRow.getByRole("button", { name: /Remove/ }).click();
-  await expect(find.getByText("Removed.", { exact: true })).toBeVisible();
+  await expect(feedback.getByText("Removed.", { exact: true })).toBeVisible();
   await expect(added.getByText("cam-old")).toHaveCount(0);
 
   await find.getByRole("button", { name: /Search now/ }).click();
@@ -763,7 +764,7 @@ test("Cameras tab adds, removes and scans, and shows the API token error", async
   await page.reload();
   await tab(page, "Cameras").click();
   await page.getByRole("button", { name: /Search now/ }).click();
-  await expect(card(page, "Find cameras").getByText("Set api.token to change settings here.")).toBeVisible();
+  await expect(feedback.getByText("Set api.token to change settings here.")).toBeVisible();
 });
 
 test("in-app navigation while on Settings keeps the URL, panel and tab in sync", async ({ page }) => {
