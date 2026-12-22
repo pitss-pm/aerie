@@ -401,9 +401,11 @@ func (m *MotionConfig) ApplyDefaults() {
 	if m.FrameAlpha == 0 {
 		m.FrameAlpha = 0.01
 	}
+	// Adaptive contrast stretch can turn slow exposure drift on a static
+	// scene into steady false motion. Keep it off unless explicitly enabled.
 	if m.ImproveContrast == nil {
-		on := true
-		m.ImproveContrast = &on
+		off := false
+		m.ImproveContrast = &off
 	}
 	if m.OffDelay == 0 {
 		m.OffDelay = Duration(30 * time.Second)

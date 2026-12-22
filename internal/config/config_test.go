@@ -50,7 +50,7 @@ func TestMissingEnvIsAnError(t *testing.T) {
 }
 
 func TestDefaults(t *testing.T) {
-	c, err := Parse([]byte("node: {id: n1}\npool:\n  cameras:\n    a: {url: rtsp://x/y}\n"))
+	c, err := Parse([]byte("node: {id: n1}\npool:\n  cameras:\n    a: {url: rtsp://x/y, motion: {enabled: true}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +60,13 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.Pool.Storage.Type != "discard" || c.Memory.Min != 64<<20 {
 		t.Error("defaults not applied")
+	}
+	if cam.Motion.ImproveContrast == nil || *cam.Motion.ImproveContrast {
+		t.Error("improve_contrast must default off to avoid false motion")
+	}
+	on, err := Parse([]byte("node: {id: n1}\npool:\n  cameras:\n    a: {url: rtsp://x/y, motion: {enabled: true, improve_contrast: true}}\n"))
+	if err != nil || on.Pool.Cameras["a"].Motion.ImproveContrast == nil || !*on.Pool.Cameras["a"].Motion.ImproveContrast {
+		t.Errorf("explicit improve_contrast true was lost: %v", err)
 	}
 }
 
