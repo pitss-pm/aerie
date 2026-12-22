@@ -22,7 +22,8 @@ event picture ─► detect faces ─► crop + align/embed ─► match known p
    frame that motion analysis already produces. Cascade parameters are
    `MinSize = sensitivity.face_min_size` (default 24 px), `MaxSize =
    max(w, h)`, shift 0.1, scale 1.1; overlapping detections are clustered
-   with IoU 0.2 and sorted strongest first.
+   with IoU 0.2, detections scoring below 20 are dropped
+   (`DefaultMinScore`), and the rest are sorted strongest first.
 2. **Crop and embedding** - `faces.EmbedGray` cuts a square crop around the
    detected box, resamples it by area averaging to 24x24 grayscale, removes
    mean and contrast (z-score) and appends its horizontal and vertical

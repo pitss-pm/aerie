@@ -54,6 +54,18 @@ func NewDetector(cfg config.MotionConfig) *Detector {
 // of the whole picture, such as a camera switching to night vision.
 func (d *Detector) Calibrating() bool { return d.calibrating }
 
+// DetectMotion takes the next luma plane and returns motion boxes only once
+// the average has settled. Frames while calibrating still update the average
+// but do not report motion, so startup and night-vision changes do not create
+// false events.
+func (d *Detector) DetectMotion(luma []byte) []Box {
+	boxes := d.Detect(luma)
+	if d.Calibrating() {
+		return nil
+	}
+	return boxes
+}
+
 // Detect takes the luma plane of the next picture.
 func (d *Detector) Detect(luma []byte) []Box {
 	d.shrink(luma)

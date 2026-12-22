@@ -40,6 +40,9 @@ func sampleFace(t *testing.T) ([]byte, int, int, Box) {
 
 func TestDetectSample(t *testing.T) {
 	gray, w, h, box := sampleFace(t)
+	if got := DetectGray(gray, w, h, 0); len(got) == 0 || got[0].Score < DefaultMinScore {
+		t.Fatalf("sample face score below threshold: %+v", got)
+	}
 	if box.X1 < 0 || box.Y1 < 0 || box.X2 > w || box.Y2 > h || box.empty() {
 		t.Fatalf("box outside picture: %+v in %dx%d", box, w, h)
 	}
@@ -64,6 +67,28 @@ func TestDetectSample(t *testing.T) {
 	}
 	if got := DetectGray(gray, 0, h, 0); len(got) != 0 {
 		t.Fatalf("zero width found %+v", got)
+	}
+}
+
+// A textured pattern that the cascade accepts with a low score must not be
+// returned as a face; otherwise floor tiles and wall edges fill the library.
+func TestDetectDropsLowScorePattern(t *testing.T) {
+	const w, h = 640, 360
+	gray := make([]byte, w*h)
+	seed := int64(58) * 2654435761
+	for y := range h {
+		for x := range w {
+			s := &seed
+			*s = *s*6364136223846793005 + 1442695040888963407
+			if (*s>>60)%5 == 0 {
+				gray[y*w+x] = byte(40 + ((*s >> 48) % 176))
+			} else {
+				gray[y*w+x] = byte(80 + ((x*58 + y) % 60))
+			}
+		}
+	}
+	if dets := DetectGray(gray, w, h, 24); len(dets) != 0 {
+		t.Fatalf("low score false positives kept: %+v", dets)
 	}
 }
 

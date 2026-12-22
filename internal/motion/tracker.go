@@ -311,7 +311,7 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 			break
 		}
 		at := clock.tick(time.Now())
-		boxes := d.Detect(frame[:luma])
+		boxes := d.DetectMotion(frame[:luma])
 		t.add(camera, at, len(boxes), cfg.OffDelay.D())
 		t.mu.Lock()
 		hook := t.onFrame

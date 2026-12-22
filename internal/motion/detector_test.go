@@ -122,6 +122,36 @@ func TestGoldenBoxes(t *testing.T) {
 	}
 }
 
+// Startup and light changes calibrate the average without producing events.
+func TestDetectMotionSuppressesCalibration(t *testing.T) {
+	const w, h = 160, 120
+	d := NewDetector(defaults(w, h))
+	frame := make([]byte, w*h)
+	for i := range frame {
+		frame[i] = 90
+	}
+	if boxes := d.DetectMotion(frame); len(boxes) != 0 || !d.Calibrating() {
+		t.Fatalf("first calibrating frame reported boxes: %v", boxes)
+	}
+	for i := 0; i < 100 && d.Calibrating(); i++ {
+		if boxes := d.DetectMotion(frame); len(boxes) != 0 {
+			t.Fatalf("calibrating frame %d reported boxes: %v", i, boxes)
+		}
+	}
+	if d.Calibrating() {
+		t.Fatal("detector did not settle on a static picture")
+	}
+	moved := append([]byte(nil), frame...)
+	for y := 30; y < 80; y++ {
+		for x := 40; x < 100; x++ {
+			moved[y*w+x] = 200
+		}
+	}
+	if boxes := d.DetectMotion(moved); len(boxes) == 0 {
+		t.Fatal("settled detector missed a real change")
+	}
+}
+
 // TestVideo compares on real video: MOTION_VIDEO=w,h,file.yuv,golden.json
 func TestVideo(t *testing.T) {
 	var w, h int
