@@ -2,12 +2,12 @@
 
 Aerie is a cloud-first, self-hosted NVR made of three cooperating parts:
 
-1. **Aerie UI** — a TypeScript / React 19 / Ant Design app in `web/`, served
+1. **Aerie UI** - a TypeScript / React 19 / Ant Design app in `web/`, served
    under `/aerie/` and embedded into the Go binary at build time.
-2. **Node backend** — a single Go binary that reads cameras, keeps a RAM ring
+2. **Node backend** - a single Go binary that reads cameras, keeps a RAM ring
    buffer, uploads to storage, serves the HTTP API and streams live/recorded
    video.
-3. **Mesh** — a leaderless UDP mesh that shares cameras between nodes and
+3. **Mesh** - a leaderless UDP mesh that shares cameras between nodes and
    moves them when a node joins, leaves, runs low on battery or loses its
    network.
 
@@ -56,7 +56,7 @@ and routing), [FEATURES.md](FEATURES.md) (feature status) and
 
 ```mermaid
 flowchart TB
-  subgraph UI["web/ — Vite + React 19 + TypeScript + Ant Design v6"]
+  subgraph UI["web/ - Vite + React 19 + TypeScript + Ant Design v6"]
     Entry["index.html + main.tsx<br/>pre-paint theme script"]
     Theme["theme.tsx<br/>light / dark / system, tokens"]
     Router["HashRouter<br/>App.tsx shell + routes"]
@@ -204,16 +204,16 @@ flowchart TB
   assets, `X-Frame-Options: SAMEORIGIN`).
 - **Settings and Detection APIs.** `GET/PUT /api/aerie/settings/extras`
   carries `{enabled, motion, detection, events, types, cameras, sensitivity}`:
-  - `enabled` — master detection switch; when off, motion analysis, tracking
+  - `enabled` - master detection switch; when off, motion analysis, tracking
     and event creation stop, recordings/uploads continue.
-  - `motion` — run ffmpeg motion analysis per camera.
-  - `detection` — run the detector/tracker (follow what moves).
-  - `events` — keep tracked objects as events.
-  - `types` — per-label switches (built-in `motion` plus labels from
+  - `motion` - run ffmpeg motion analysis per camera.
+  - `detection` - run the detector/tracker (follow what moves).
+  - `events` - keep tracked objects as events.
+  - `types` - per-label switches (built-in `motion` plus labels from
     `/api/labels`); explicit `false` drops that label before tracking.
-  - `cameras` — per-camera detection switches; explicit `false` skips motion
+  - `cameras` - per-camera detection switches; explicit `false` skips motion
     analysis and detection for that camera.
-  - `sensitivity` — optional `{motion_threshold, motion_contour_area,
+  - `sensitivity` - optional `{motion_threshold, motion_contour_area,
     detection_min_share, detection_min_area}`. Zero or missing values keep
     the defaults (30, 10, 0.001, camera `detection.min_area`). The motion
     threshold/contour area override the camera motion config in the detector

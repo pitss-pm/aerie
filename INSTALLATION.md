@@ -41,8 +41,8 @@ make build
 `make build` runs `make web` first (installs `web/node_modules` with
 `npm ci` if missing, then `npm run build`) and then builds:
 
-- `bin/aerie` — the node binary, with `web/dist` embedded
-- `bin/aerie-devlab` — a local development bench (synthetic RTSP cameras and
+- `bin/aerie` - the node binary, with `web/dist` embedded
+- `bin/aerie-devlab` - a local development bench (synthetic RTSP cameras and
   an in-memory S3 endpoint)
 
 Other useful targets:
@@ -123,27 +123,27 @@ The main sections are:
 
 Important settings:
 
-- **`api.listen`** — `:5080` by default. Keep `5080/tcp` reachable only from
+- **`api.listen`** - `:5080` by default. Keep `5080/tcp` reachable only from
   your LAN or reverse proxy.
-- **`api.token`** — when set, every API endpoint except `/api/health` needs
+- **`api.token`** - when set, every API endpoint except `/api/health` needs
   `Authorization: Bearer <token>` (or `?token=` for media players). The web
   UI signs in at `/login` with user `admin` and the token as the password.
   Set the token with an environment variable (`{AERIE_API_TOKEN}`), never in
   a committed file.
-- **`mesh.secret`** — at least 16 characters, identical on every node. Keep
+- **`mesh.secret`** - at least 16 characters, identical on every node. Keep
   it in an environment variable or an `env` file with mode `0600`.
-- **`node.settings_file`** — a writable path (for example
+- **`node.settings_file`** - a writable path (for example
   `/state/settings.yml`) where changes made in Settings, the Detection page
   and camera discovery are saved. Without it, UI changes last until the next
   restart. In Docker, mount a writable volume for it (the rest of the
   container can stay read-only).
-- **`node.disks`** — directories the web UI may record to when storage type
+- **`node.disks`** - directories the web UI may record to when storage type
   is `disk`.
-- **`nvr.config`** — optional NVR configuration file (cameras, zones, labels
+- **`nvr.config`** - optional NVR configuration file (cameras, zones, labels
   and model defaults). Leave `nvr.ui_dir` unset to serve only Aerie's embedded
   UI at `/aerie/`; when `nvr.ui_dir` is set, that directory is served at `/`
   and Aerie's UI remains at `/aerie/`.
-- **`pool.storage`** — `s3` (AWS, R2, B2, MinIO, GCS), `gdrive`, `onedrive`,
+- **`pool.storage`** - `s3` (AWS, R2, B2, MinIO, GCS), `gdrive`, `onedrive`,
   `dropbox`, `webdav`, `azure`, `http` or `discard`. See
   [docs/STORAGE.md](docs/STORAGE.md).
 

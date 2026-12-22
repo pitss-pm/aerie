@@ -247,7 +247,7 @@ Static UI routes:
   filter, sorting, pagination) and an HLS player. The player uses MSE with a
   seek-aware fragment loader (native HLS only when Media Source is missing),
   defers seeks while scrubbing, shows buffering after 3 s, downloads a clip as
-  MP4, remembers speed (0.5–16×, or 0.5–2× on Safari) and mute, and supports
+  MP4, remembers speed (0.5-16×, or 0.5-2× on Safari) and mute, and supports
   real browser fullscreen with an overlay fallback. Keyboard shortcuts: Space
   or K play/pause, ←/→ ±10 s, ↑/↓ ±1 s, M mute, F fullscreen, Escape closes
   fullscreen. Camera, day, range and filter live in the hash query
@@ -279,7 +279,7 @@ Static UI routes:
   reviewed are disabled with an honest note because the node answers 501 for
   those endpoints. **Motion** mode shows per-camera preview tiles from
   `/api/preview` ("No Preview Found" when no recording covers the segment),
-  playback controls (play/pause, 4–16× speed, next/previous motion, seek,
+  playback controls (play/pause, 4-16× speed, next/previous motion, seek,
   motion-only) and opens Playback URLs. The event drawer probes the clip
   endpoint instead of trusting `has_clip`, and offers downloads, Open in
   playback, Copy link, Prev/Next (arrow keys; Esc closes and focus returns to
@@ -325,7 +325,7 @@ Static UI routes:
   stats endpoints are probed and each has its own 6 s timeout and settlement,
   so one hung endpoint cannot block version, history, days, storage or logs;
   on a standalone node without `nvr.config` the page shows one honest
-  "Not available – extended stats API is off" notice instead of raw 404s.
+  "Not available - extended stats API is off" notice instead of raw 404s.
 - **Mesh** shows the mesh overview from `/api/aerie/overview` every 2s:
   summary, wire map, node cards and links/cameras/queues/uploads tables.
 - **Detection** (`/detection`) is the detection control center. It reads
@@ -341,11 +341,11 @@ Static UI routes:
   values), a **Sensitivity** section with High sensitivity / Balanced / Low
   sensitivity presets (plus a "Custom" chip when edited) and four slider +
   number controls for Motion threshold, Minimum motion area, Minimum
-  detection size (% of picture, stored as a 0–1 share) and Minimum detection
+  detection size (% of picture, stored as a 0-1 share) and Minimum detection
   area. A "People counting & faces" subgroup inside Sensitivity adds three
-  slider + number controls: Minimum face size (px, 8–200, default 24),
-  Person match threshold (%, 50–95, default 70, stored as the 0–1
-  `people_min_similarity`) and Count window (seconds, 5–300, default 30); they
+  slider + number controls: Minimum face size (px, 8-200, default 24),
+  Person match threshold (%, 50-95, default 70, stored as the 0-1
+  `people_min_similarity`) and Count window (seconds, 5-300, default 30); they
   are independent of the motion presets (presets keep the chosen people
   values). The page also has built-in "Motion detection" plus one card per
   `/api/labels` label, the three stages ("Analyse video for motion", "Follow
@@ -539,7 +539,7 @@ selection between the 13 sections.
   unchanged. Number fields pass `inputmode="numeric"` to AntD InputNumber.
   Backend missing-field validation focuses the missing input and clears
   `aria-invalid`/error status when edited.
-- **Per-camera limits**: Keep accepts 1–604800 seconds and Limit (MB) is
+- **Per-camera limits**: Keep accepts 1-604800 seconds and Limit (MB) is
   empty or a whole number of at least `max(1, 2 × smallest file)`, matching
   the backend rule and the card copy (which shows the current bound).
 - **Unsaved changes**: editable forms register dirty state through

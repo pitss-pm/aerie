@@ -1,4 +1,4 @@
-# Aerie — cloud-first, self-hosted NVR
+# Aerie - cloud-first, self-hosted NVR
 
 <img src="web/logo.svg" alt="Aerie" width="110">
 

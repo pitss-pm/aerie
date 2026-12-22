@@ -110,7 +110,7 @@ nvr:
 With `nvr.config` set, `/api/stats` answers in the extended stats format.
 Aerie's own is always at `/api/aerie/stats`. Without it the extended stats,
 history, recordings and logs routes are not registered, and the System page
-shows "Not available – extended stats API is off on this node." states instead
+shows "Not available - extended stats API is off on this node." states instead
 of raw 404s. Whole-machine CPU, network and disk counters, detectors,
 processes, GPU/NPU and embeddings depend on backend collectors that are not
 implemented yet; on non-Linux platforms network and disk counters are unknown

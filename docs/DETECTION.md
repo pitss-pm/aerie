@@ -56,16 +56,16 @@ In the web UI, detection settings live on the **Detection** page
   four exact thresholds. Lower values are more sensitive; higher values ignore
   small flickers from sensor noise, rain or night lighting, so fewer false
   motion events are kept. Zero or missing values mean the defaults.
-  - `motion_threshold` (Motion threshold, 1–255): pixel brightness change
+  - `motion_threshold` (Motion threshold, 1-255): pixel brightness change
     needed to count as motion. Default 30; higher = less sensitive.
-  - `motion_contour_area` (Minimum motion area, 1–10000 at the analysis frame
+  - `motion_contour_area` (Minimum motion area, 1-10000 at the analysis frame
     height): smallest changed patch kept. Default 10; higher ignores small
     noise.
-  - `detection_min_share` (Minimum detection size, 0–1 share of the picture,
+  - `detection_min_share` (Minimum detection size, 0-1 share of the picture,
     shown as a percent in the UI, e.g. 0.3% = 0.003): smallest detected motion
     box before tracking/events. Default 0.001 (0.1%); higher filters small
     moving noise.
-  - `detection_min_area` (Minimum detection area, 0–1000000 analysed pixels):
+  - `detection_min_area` (Minimum detection area, 0-1000000 analysed pixels):
     smallest box kept. 0 uses the camera's `detection.min_area` and the size
     share only.
 - **Detection types** - built-in "Motion detection" (labelled `motion`) plus
