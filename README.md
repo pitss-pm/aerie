@@ -19,7 +19,7 @@ Android app alongside.
 
 ```text
 ┌───────────────────────────── Aerie UI  (/aerie/) ─────────────────────────────┐
-│  Live · Events · Playback · Review · Detection · System · Mesh · Settings       │
+│  Live · Events · Playback · Review · Detection · Faces · System · Mesh · Settings│
 │  fixed rail · header · bottom status bar · light / dark / system · phone ready │
 └──────────────────────────────────────┬────────────────────────────────────────┘
                                        │ HTTP + WebSocket (/api, /live/mse, /vod, /ws)
@@ -169,6 +169,7 @@ phone layouts and a fixed bottom status bar on every page.
 | **Playback** | `/playback` | Day recordings with shared timeline, hour strip, seek-aware HLS/MSE player, keyboard shortcuts, fullscreen, clip download |
 | **Review** | `/review` | Rolling last 24 h or chosen day, motion/event timeline, Motion mode, multi-select, detail drawer with clip/download links |
 | **Detection** | `/detection` | Detection control center: master switch, per-type and per-camera switches, pipeline stages, live activity tiles and recent detections |
+| **Faces** | `/faces` | Go face library (known and unknown people, photo enrollment, rename/delete) and face search: live camera streams of the person on top, then chronologically sorted recordings with clip playback/download and Playback/Events links |
 | **System** | `/system` | Node health, memory/upload/archive/buffer cards, sparklines, cameras, mesh summary, storage, logs |
 | **Mesh** | `/mesh` | Mesh summary, wire map, node cards with charts, links, cameras, queues and uploads |
 | **Settings** | `/settings` | Cameras and discovery, storage, memory, features summary, UI preferences and read-only configuration views |
@@ -185,6 +186,10 @@ phone layouts and a fixed bottom status bar on every page.
   <tr>
     <td><img src="docs/screenshots/detection-overview.png" alt="Detection screen"></td>
     <td><img src="docs/screenshots/system-overview.png" alt="System screen"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/faces-library.png" alt="Faces screen"></td>
+    <td><img src="docs/screenshots/faces-search-live-recordings.png" alt="Face search with live streams and recordings"></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/mesh-overview.png" alt="Mesh screen"></td>
