@@ -34,7 +34,19 @@ discovery:
 
 A camera that refuses the login or cannot move says so on the button.
 
-## Talking through a camera
+## Speaking through a camera
 
-Not supported: it needs an audio channel back to the camera (ONVIF
-backchannel), and the cameras this was built against offer none.
+The megaphone button on a live card takes up to 300 characters, in English or
+Hindi, and plays them through the camera's speaker. It needs `espeak-ng` and
+`ffmpeg` on the node (both are in the Docker image). For automations:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text": "Hello, who is there?", "voice": "en"}' http://aerie:5080/api/aerie/say/front_door
+```
+
+Aerie announces an audio stream to the camera over RTSP and records into it.
+Cameras need not advertise this, and one without a speaker may accept the
+sound and stay silent.
+
+Live two-way talk from a microphone is not implemented.

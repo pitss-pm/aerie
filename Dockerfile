@@ -16,8 +16,8 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /aerie ./cmd/aerie
 
 FROM alpine:3.21
-# ffmpeg is only used by cameras with source: ffmpeg.
-RUN apk add --no-cache ffmpeg ca-certificates tzdata
+# ffmpeg decodes and converts video and sound; espeak-ng speaks to cameras.
+RUN apk add --no-cache ffmpeg espeak-ng ca-certificates tzdata
 COPY --from=build /aerie /usr/local/bin/aerie
 USER 65534:65534
 EXPOSE 5080/tcp 7946/udp
