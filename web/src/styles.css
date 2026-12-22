@@ -416,3 +416,20 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
   max-width: 160px;
   text-align: center;
 }
+
+.say-pad {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+}
+
+.say-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.say-actions .ant-select {
+  width: 140px;
+}

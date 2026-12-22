@@ -10,6 +10,7 @@ import (
 	"aerie/internal/config"
 	"aerie/internal/node"
 	"aerie/internal/redact"
+	"aerie/internal/speech"
 )
 
 func (a *nvrAPI) page(body []byte) http.HandlerFunc {
@@ -472,4 +473,20 @@ func (a *nvrAPI) postPTZ(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.settingResult(w, a.s.n.MoveCamera(r.Context(), r.PathValue("camera"), f.Pan, f.Tilt))
+}
+
+// getSay tells whether text can be spoken through cameras.
+func (a *nvrAPI) getSay(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"available": a.s.n.CanSpeak(), "voices": speech.Voices, "max_length": speech.MaxText})
+}
+
+func (a *nvrAPI) postSay(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Text  string `json:"text"`
+		Voice string `json:"voice"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.Say(r.Context(), r.PathValue("camera"), f.Text, f.Voice))
 }
