@@ -1,0 +1,97 @@
+/* The accent colour shades behind every page. theme.tsx sets data-accent on
+   <html>; teal is the default. ACCENTS in theme.tsx holds the same values. */
+:root {
+  --accent-200: #9fe9dd;
+  --accent-300: #5eead4;
+  --accent-400: #2dd4bf;
+  --accent-500: #14b8a6;
+  --accent-700: #0f766e;
+  --accent-800: #115e59;
+  --accent-900: #134e4a;
+  --accent-950: #042f2e;
+  --accent-glow: #0f2f2c;
+  --accent-400-rgb: 45 212 191;
+  --accent-500-rgb: 20 184 166;
+  --accent-700-rgb: 15 118 110;
+  --accent-50: #e6fffa;
+  --accent-tint-b: #eef8f6;
+  --accent-tint-c: #e3f4f2;
+  --accent-soft: #0f2b2a;
+  --accent-deep: #0c2a2e;
+}
+:root[data-accent="blue"] {
+  --accent-200: #bfdbfe;
+  --accent-300: #93c5fd;
+  --accent-400: #60a5fa;
+  --accent-500: #3b82f6;
+  --accent-700: #1d4ed8;
+  --accent-800: #1e40af;
+  --accent-900: #1e3a8a;
+  --accent-950: #0b1530;
+  --accent-glow: #101f45;
+  --accent-400-rgb: 96 165 250;
+  --accent-500-rgb: 59 130 246;
+  --accent-700-rgb: 29 78 216;
+  --accent-50: #eff6ff;
+  --accent-tint-b: #eef4fd;
+  --accent-tint-c: #e3edfb;
+  --accent-soft: #13233f;
+  --accent-deep: #0f2140;
+}
+:root[data-accent="violet"] {
+  --accent-200: #ddd6fe;
+  --accent-300: #c4b5fd;
+  --accent-400: #a78bfa;
+  --accent-500: #8b5cf6;
+  --accent-700: #6d28d9;
+  --accent-800: #5b21b6;
+  --accent-900: #4c1d95;
+  --accent-950: #1e0a45;
+  --accent-glow: #231546;
+  --accent-400-rgb: 167 139 250;
+  --accent-500-rgb: 139 92 246;
+  --accent-700-rgb: 109 40 217;
+  --accent-50: #f5f3ff;
+  --accent-tint-b: #f3f1fc;
+  --accent-tint-c: #ebe7fa;
+  --accent-soft: #211a40;
+  --accent-deep: #1e1842;
+}
+:root[data-accent="rose"] {
+  --accent-200: #fecdd3;
+  --accent-300: #fda4af;
+  --accent-400: #fb7185;
+  --accent-500: #f43f5e;
+  --accent-700: #be123c;
+  --accent-800: #9f1239;
+  --accent-900: #881337;
+  --accent-950: #3b0413;
+  --accent-glow: #38101f;
+  --accent-400-rgb: 251 113 133;
+  --accent-500-rgb: 244 63 94;
+  --accent-700-rgb: 190 18 60;
+  --accent-50: #fff1f2;
+  --accent-tint-b: #fcf0f2;
+  --accent-tint-c: #fae5e9;
+  --accent-soft: #331521;
+  --accent-deep: #2e1222;
+}
+:root[data-accent="orange"] {
+  --accent-200: #fed7aa;
+  --accent-300: #fdba74;
+  --accent-400: #fb923c;
+  --accent-500: #f97316;
+  --accent-700: #c2410c;
+  --accent-800: #9a3412;
+  --accent-900: #7c2d12;
+  --accent-950: #2c0d04;
+  --accent-glow: #33190c;
+  --accent-400-rgb: 251 146 60;
+  --accent-500-rgb: 249 115 22;
+  --accent-700-rgb: 194 65 12;
+  --accent-50: #fff7ed;
+  --accent-tint-b: #fcf4ec;
+  --accent-tint-c: #faeadb;
+  --accent-soft: #2e1b10;
+  --accent-deep: #2b170d;
+}

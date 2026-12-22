@@ -7,8 +7,8 @@
   --s-soft: #f1f5f9;
   --s-line: #e2e8f0;
   --s-effect: #64748b;
-  --s-summary-bg: linear-gradient(135deg, #ecfdf8 0%, #eff6ff 100%);
-  --s-summary-line: #14b8a6;
+  --s-summary-bg: linear-gradient(135deg, var(--accent-50) 0%, #eff6ff 100%);
+  --s-summary-line: var(--accent-500);
   max-width: 1080px;
   margin: 0 auto;
 }
@@ -18,8 +18,8 @@
   --s-soft: #16213a;
   --s-line: #1e293b;
   --s-effect: #64748b;
-  --s-summary-bg: linear-gradient(135deg, #0f2f2c 0%, #111a2b 100%);
-  --s-summary-line: #2dd4bf;
+  --s-summary-bg: linear-gradient(135deg, var(--accent-glow) 0%, #111a2b 100%);
+  --s-summary-line: var(--accent-400);
 }
 
 .settings-page .ant-tabs-nav {
@@ -69,18 +69,18 @@
   color: inherit;
 }
 .settings-nav-tab:focus-visible {
-  outline: 2px solid #0f766e;
+  outline: 2px solid var(--accent-700);
   outline-offset: 1px;
 }
 :root[data-theme="dark"] .settings-nav-tab:focus-visible {
-  outline-color: #2dd4bf;
+  outline-color: var(--accent-400);
 }
 .settings-nav-tab.is-active {
-  background: #0f766e;
+  background: var(--accent-700);
   color: #fff;
 }
 :root[data-theme="dark"] .settings-nav-tab.is-active {
-  background: #115e59;
+  background: var(--accent-800);
 }
 .settings-nav-tab .anticon {
   font-size: 15px;
@@ -176,7 +176,7 @@
   border-radius: 12px;
   font-size: 22px;
   color: #fff;
-  background: linear-gradient(135deg, #0f766e, #0369a1);
+  background: linear-gradient(135deg, var(--accent-700), #0369a1);
   flex: none;
 }
 .settings-hero h1 {

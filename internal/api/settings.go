@@ -13,19 +13,20 @@ import (
 	"aerie/internal/speech"
 )
 
-func (a *nvrAPI) page(body []byte) http.HandlerFunc {
+// appPage sends an old page address to its route in the app, keeping the query.
+// Without a session it asks to sign in first and comes back, as the app's
+// hash route would be lost on the way through the sign-in page.
+func (a *nvrAPI) appPage(route string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.s.token != "" && !a.s.session(r) {
-			// Keep the page the user asked for so signing in returns to it.
 			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
-		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Cache-Control", "no-store")
-		// The settings page is shown inside the UI's own.
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'")
-		w.Write(body)
+		to := "/aerie/#" + route
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 	}
 }
 

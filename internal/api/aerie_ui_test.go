@@ -182,13 +182,13 @@ func TestStandaloneLogin(t *testing.T) {
 		t.Fatalf("overview with a session: %d", r.StatusCode)
 	}
 	if r := do("GET", "/aerie/mesh", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login?next=%2Faerie%2Fmesh" {
-		t.Fatalf("static page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
+		t.Fatalf("old mesh page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
 	if r := do("GET", "/aerie/settings?tab=memory", "", nil); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/login?next=%2Faerie%2Fsettings%3Ftab%3Dmemory" {
-		t.Fatalf("static settings page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
+		t.Fatalf("old settings page without a session: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
-	if r := do("GET", "/aerie/mesh", "", c); r.StatusCode != http.StatusOK {
-		t.Fatalf("static page with a session: %d", r.StatusCode)
+	if r := do("GET", "/aerie/mesh", "", c); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/aerie/#/mesh" {
+		t.Fatalf("old mesh page with a session: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
 
 	// Signing out clears the cookie and returns to the login page.
@@ -227,18 +227,21 @@ func TestConfiguredLoginPageServed(t *testing.T) {
 	}
 }
 
-// The storage redirect lands in the React Settings storage tab, and the
-// static pages' back links return to the React app.
+// The storage redirect lands in the React Settings storage tab, and the old
+// settings and mesh page addresses keep their query on the way into the app.
 func TestRedirectsAndLinks(t *testing.T) {
 	s := newTestAPI(t)
 	s.EnableAerie(slog.New(slog.DiscardHandler))
 	if r := getPath(s, "/aerie/storage"); r.StatusCode != http.StatusFound || r.Header.Get("Location") != "/aerie/#/settings?tab=storage" {
 		t.Fatalf("/aerie/storage: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
-	for _, p := range []string{"/aerie/settings", "/aerie/mesh"} {
-		body := readBody(t, getPath(s, p))
-		if !strings.Contains(body, `href="/aerie/"`) || strings.Contains(body, `href="/"`) {
-			t.Errorf("%s back link does not point at /aerie/", p)
+	for p, want := range map[string]string{
+		"/aerie/settings":            "/aerie/#/settings",
+		"/aerie/settings?tab=memory": "/aerie/#/settings?tab=memory",
+		"/aerie/mesh":                "/aerie/#/mesh",
+	} {
+		if r := getPath(s, p); r.StatusCode != http.StatusFound || r.Header.Get("Location") != want {
+			t.Errorf("%s: %d %q, want 302 %q", p, r.StatusCode, r.Header.Get("Location"), want)
 		}
 	}
 }

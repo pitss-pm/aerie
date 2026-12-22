@@ -3,7 +3,7 @@
    inline so light and dark themes agree with the rest of the app. */
 
 .timeline {
-  --timeline-accent: #14b8a6;
+  --timeline-accent: var(--accent-500);
   width: 100%;
   min-width: 0;
 }

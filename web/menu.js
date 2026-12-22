@@ -3,7 +3,6 @@
 // and a status bar on every page.
 (() => {
   if (top !== self) return; // a page shown inside the settings has no bar
-  const own = location.pathname.startsWith("/aerie/");
   const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   const icon = (d, size = 14) => {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -105,23 +104,22 @@
       p.title = title; p.setAttribute("aria-label", title); p.hidden = !value; p.style.display = value ? "flex" : "none"; p.style.color = bad ? "#eb6263" : "inherit";
     };
   };
-  const ownSettings = own ? "/aerie/#/settings?tab=" : "/settings#";
-  const set = { storage: part("storage", ownSettings + "storage"), mem: part("cpu", ownSettings + "memory"), space: part("disk", "/aerie/mesh"), total: part("net", "/aerie/mesh"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
+  const set = { storage: part("storage", "/settings#storage"), mem: part("cpu", "/settings#memory"), space: part("disk", "/aerie/mesh"), total: part("net", "/aerie/mesh"), cpu: part("cpu", "/aerie/mesh"), net: part("net", "/aerie/mesh"), disk: part("disk", "/aerie/mesh"), mesh: part("mesh", "/aerie/mesh") };
   bar.firstChild.addEventListener("click", e => { if (location.pathname === "/settings") { e.preventDefault(); show("storage"); } });
 
   function place() {
-    const native = own ? null : document.querySelector('div[class*="bottom-0"][class*="h-8"][class*="justify-between"]');
+    const native = document.querySelector('div[class*="bottom-0"][class*="h-8"][class*="justify-between"]');
     const root = document.getElementById("pageRoot");
     if (native) {
       if (bar.parentElement !== native) { native.prepend(bar); bar.style.position = ""; }
       if (root?.style.top) root.style.top = "";
-    } else if (own || root) {
+    } else if (root) {
       if (bar.parentElement === document.body) return;
       document.body.append(bar);
-      Object.assign(bar.style, { position: "fixed", left: 0, right: 0, zIndex: 40, height: own ? "32px" : "26px", padding: "0 12px",
-        background: own ? "var(--panel)" : "hsl(var(--background-alt, 0 0% 9%))", [own ? "bottom" : "top"]: 0, [own ? "borderTop" : "borderBottom"]: own ? "1px solid var(--line)" : "1px solid #8884" });
+      Object.assign(bar.style, { position: "fixed", left: 0, right: 0, top: 0, zIndex: 40, height: "26px", padding: "0 12px",
+        background: "hsl(var(--background-alt, 0 0% 9%))", borderBottom: "1px solid #8884" });
       // Phones have no status bar of their own, so make room at the top.
-      if (root && !own) root.style.top = "26px";
+      if (root) root.style.top = "26px";
     }
   }
 
@@ -151,14 +149,14 @@
       try {
         const r = await fetch("/api/aerie/overview");
         if (r.status === 401) return;
-        if (r.ok) { const o = await r.json(); draw(o); window.dispatchEvent(new CustomEvent("aerie-overview", { detail: o })); }
-        else throw 0;
-      } catch { set.storage("Aerie does not answer", "Trying again", true); window.dispatchEvent(new CustomEvent("aerie-overview", { detail: null })); }
+        if (!r.ok) throw 0;
+        draw(await r.json());
+      } catch { set.storage("Aerie does not answer", "Trying again", true); }
     }
     setTimeout(poll, 2000);
   }
 
-  const update = () => { if (!own) { menu(); settings(); } place(); };
+  const update = () => { menu(); settings(); place(); };
   let queued = false;
   new MutationObserver(() => { if (!queued) { queued = true; setTimeout(() => { queued = false; update(); }, 30); } }).observe(document.documentElement, { childList: true, subtree: true });
   addEventListener("hashchange", () => { const k = location.hash.slice(1); if (TABS[k]) show(k); });

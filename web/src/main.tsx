@@ -4,6 +4,7 @@ import { HashRouter } from "react-router-dom";
 import App from "./App";
 import { ThemeProvider } from "./theme";
 import "antd/dist/reset.css";
+import "./accents.css";
 import "./styles.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

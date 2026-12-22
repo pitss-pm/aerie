@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ThemeProvider, parseStoredTheme, storedTheme, useTheme } from "./theme";
+import { ThemeProvider, parseStoredAccent, parseStoredTheme, storedTheme, useTheme } from "./theme";
 import { stubAntdEnvironment } from "./test/helpers";
 import indexHtml from "../index.html?raw";
 
 function Probe() {
-  const { mode, dark, setMode } = useTheme();
+  const { mode, dark, setMode, accent, setAccent } = useTheme();
   return (
     <div>
       <span data-testid="mode">{mode}</span>
@@ -14,6 +14,9 @@ function Probe() {
       <button onClick={() => setMode("light")}>light</button>
       <button onClick={() => setMode("dark")}>dark</button>
       <button onClick={() => setMode("system")}>system</button>
+      <span data-testid="accent">{accent}</span>
+      <button onClick={() => setAccent("violet")}>violet</button>
+      <button onClick={() => setAccent("teal")}>teal</button>
     </div>
   );
 }
@@ -174,6 +177,33 @@ describe("ThemeProvider", () => {
       light.remove();
       dark.remove();
     }
+  });
+});
+
+describe("accent", () => {
+  it("reads colorScheme and falls back to teal", () => {
+    expect(parseStoredAccent('{"theme":"dark","colorScheme":"rose"}')).toBe("rose");
+    for (const raw of [null, "", "dark", "null", "{not json", '{"colorScheme":"default"}', '{"colorScheme":"toString"}']) {
+      expect(parseStoredAccent(raw)).toBe("teal");
+    }
+  });
+
+  it("applies and stores the choice alongside the mode", async () => {
+    const user = userEvent.setup();
+    stubSystem(false);
+    render(<ThemeProvider><Probe /></ThemeProvider>);
+    expect(document.documentElement.dataset.accent).toBe("teal");
+
+    await user.click(screen.getByRole("button", { name: "violet" }));
+    expect(document.documentElement.dataset.accent).toBe("violet");
+    expect(localStorage.getItem("aerie-ui-theme")).toBe('{"theme":"system","colorScheme":"violet"}');
+
+    await user.click(screen.getByRole("button", { name: "dark" }));
+    expect(localStorage.getItem("aerie-ui-theme")).toBe('{"theme":"dark","colorScheme":"violet"}');
+
+    await user.click(screen.getByRole("button", { name: "teal" }));
+    expect(localStorage.getItem("aerie-ui-theme")).toBe("dark");
+    expect(screen.getByTestId("accent")).toHaveTextContent("teal");
   });
 });
 
