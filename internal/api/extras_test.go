@@ -253,7 +253,8 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		t.Fatalf("groups must default to an empty object: %#v", got["groups"])
 	}
 	sens := sensOf(got)
-	if sens["face_min_size"] != float64(24) || sens["people_min_similarity"] != 0.70 || sens["people_window_seconds"] != float64(30) {
+	if sens["face_min_size"] != float64(24) || sens["people_min_similarity"] != 0.70 ||
+		sens["face_merge_similarity"] != 0.75 || sens["people_window_seconds"] != float64(30) {
 		t.Fatalf("default face sensitivity: %#v", sens)
 	}
 
@@ -263,7 +264,7 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		`"types":{},"cameras":{},` +
 		`"groups":{" outside ":["yard","door","yard"],"empty":[]},` +
 		`"sensitivity":{"motion_threshold":35,"motion_contour_area":12,"detection_min_share":0.002,"detection_min_area":150,` +
-		`"face_min_size":40,"people_min_similarity":0.85,"people_window_seconds":45}}`
+		`"face_min_size":40,"people_min_similarity":0.85,"face_merge_similarity":0.9,"people_window_seconds":45}}`
 	w := do("PUT", "/api/aerie/settings/extras", body)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"success": true`) {
 		t.Fatalf("put extras: %d %s", w.Code, w.Body.String())
@@ -291,7 +292,7 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 	sens = sensOf(got)
 	wantSens := map[string]float64{
 		"motion_threshold": 35, "motion_contour_area": 12, "detection_min_share": 0.002, "detection_min_area": 150,
-		"face_min_size": 40, "people_min_similarity": 0.85, "people_window_seconds": 45,
+		"face_min_size": 40, "people_min_similarity": 0.85, "face_merge_similarity": 0.9, "people_window_seconds": 45,
 	}
 	for k, v := range wantSens {
 		if sens[k] != v {
@@ -303,7 +304,8 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if saved.Extras == nil || !saved.Extras.PeopleOn() || saved.Extras.Sensitivity.FaceMinSize != 40 ||
-		saved.Extras.Sensitivity.PeopleMinSimilarity != 0.85 || saved.Extras.Sensitivity.PeopleWindowSeconds != 45 ||
+		saved.Extras.Sensitivity.PeopleMinSimilarity != 0.85 || saved.Extras.Sensitivity.FaceMergeSimilarity != 0.9 ||
+		saved.Extras.Sensitivity.PeopleWindowSeconds != 45 ||
 		strings.Join(saved.Extras.Groups["outside"], ",") != "yard,door" {
 		t.Fatalf("extras not persisted: %+v", saved.Extras)
 	}
@@ -320,6 +322,8 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"face_min_size":-1}}`,
 		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"people_min_similarity":-0.01}}`,
 		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"people_min_similarity":1.01}}`,
+		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"face_merge_similarity":-0.01}}`,
+		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"face_merge_similarity":1.01}}`,
 		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"people_window_seconds":-1}}`,
 		`{"people":true,"groups":{"outside":["yard"]},"sensitivity":{"people_window_seconds":3601}}`,
 		`{"people":true,"groups":{"":["yard"]}}`,
@@ -347,17 +351,18 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 
 	// Valid boundaries are accepted.
 	w = do("PUT", "/api/aerie/settings/extras", `{"people":true,"groups":{"outside":["yard"]},`+
-		`"sensitivity":{"face_min_size":8,"people_min_similarity":1,"people_window_seconds":3600}}`)
+		`"sensitivity":{"face_min_size":8,"people_min_similarity":1,"face_merge_similarity":1,"people_window_seconds":3600}}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("boundary extras: %d %s", w.Code, w.Body.String())
 	}
 	w = do("PUT", "/api/aerie/settings/extras", `{"people":false,"groups":{"outside":["door"]},`+
-		`"sensitivity":{"face_min_size":1000,"people_min_similarity":0.0001,"people_window_seconds":1}}`)
+		`"sensitivity":{"face_min_size":1000,"people_min_similarity":0.0001,"face_merge_similarity":0.0001,"people_window_seconds":1}}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("boundary extras: %d %s", w.Code, w.Body.String())
 	}
 	if n.Extras().PeopleOn() || !reflect.DeepEqual(n.Extras().Groups, map[string][]string{"outside": {"door"}}) ||
-		n.Extras().Sensitivity.FaceMinSize != 1000 || n.Extras().Sensitivity.PeopleWindowSeconds != 1 {
+		n.Extras().Sensitivity.FaceMinSize != 1000 || n.Extras().Sensitivity.FaceMergeSimilarity != 0.0001 ||
+		n.Extras().Sensitivity.PeopleWindowSeconds != 1 {
 		t.Fatalf("boundary extras stored: %+v", n.Extras())
 	}
 
@@ -375,7 +380,8 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		t.Fatalf("older payload did not clear groups: %#v", got["groups"])
 	}
 	sens = sensOf(got)
-	if sens["face_min_size"] != float64(24) || sens["people_min_similarity"] != 0.70 || sens["people_window_seconds"] != float64(30) {
+	if sens["face_min_size"] != float64(24) || sens["people_min_similarity"] != 0.70 ||
+		sens["face_merge_similarity"] != 0.75 || sens["people_window_seconds"] != float64(30) {
 		t.Fatalf("older payload face defaults: %#v", sens)
 	}
 }

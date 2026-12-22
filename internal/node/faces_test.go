@@ -424,6 +424,69 @@ func TestPeopleGroupDedupesUnknownClusters(t *testing.T) {
 	}
 }
 
+// Merging alike face clusters points their events at the survivor, keeping the
+// best score when an event showed both, and 100% switches merging off.
+func TestMergeFacesRepointsEvents(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.yml")
+	n := testNodeWith(t, ", settings_file: "+file)
+	gray, w, h := sampleFrame(t)
+	small := make([]byte, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			small[y*w+x] = gray[max(y-3, 0)*w+max(x-3, 0)]
+		}
+	}
+	at := time.Now().Truncate(time.Second)
+	set := func(people, merge float64) {
+		t.Helper()
+		if err := n.SetExtras(config.ExtraSetting{Sensitivity: config.SensitivitySetting{
+			PeopleMinSimilarity: people, FaceMergeSimilarity: merge,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A strict match threshold gives the two frames separate unknown clusters.
+	set(0.99, 0.75)
+	e1 := startTestEvent(n, "yard", "e1", at)
+	e2 := startTestEvent(n, "door", "e2", at.Add(time.Second))
+	m1 := n.ProcessFaces("yard", e1.ID, at, gray, w, h)
+	m2 := n.ProcessFaces("door", e2.ID, at.Add(time.Second), small, w, h)
+	if len(m1) != 1 || len(m2) != 1 || m1[0].PersonID == m2[0].PersonID {
+		t.Fatalf("expected two unknown clusters: %+v %+v", m1, m2)
+	}
+	// e2 also shows the survivor, with a better score than the other cluster.
+	if got := n.ProcessFaces("door", e2.ID, at.Add(2*time.Second), gray, w, h); len(got) != 1 ||
+		got[0].PersonID != m1[0].PersonID || got[0].Score < 0.99 {
+		t.Fatalf("survivor on e2: %+v", got)
+	}
+	if _, ok := n.RenameFace(m1[0].PersonID, "Alice"); !ok {
+		t.Fatal("rename failed")
+	}
+
+	// A threshold of 1 switches merging off.
+	set(0.99, 1)
+	if got := n.MergeFaces(); got != 0 {
+		t.Fatalf("merge at 1 folded %d clusters", got)
+	}
+
+	set(0.99, 0.70)
+	if got := n.MergeFaces(); got != 1 {
+		t.Fatalf("merged %d clusters, want 1", got)
+	}
+	if _, ok := n.FaceLibrary().Summary(m2[0].PersonID); ok {
+		t.Fatal("merged-away cluster is still in the library")
+	}
+	e, _ := n.Events().Get(e2.ID)
+	if len(e.Faces) != 1 || e.Faces[0].PersonID != m1[0].PersonID || e.Faces[0].Name != "Alice" ||
+		!e.Faces[0].Known || e.Faces[0].Score < 0.99 {
+		t.Fatalf("event faces after merge: %+v", e.Faces)
+	}
+	if got := n.MergeFaces(); got != 0 {
+		t.Fatalf("second merge folded %d clusters", got)
+	}
+}
+
 // detected() queues frames for the face worker without blocking the motion
 // loop, and the faces end up on the event with an observation for the
 // people counter.

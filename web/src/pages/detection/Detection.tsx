@@ -139,6 +139,16 @@ const PEOPLE_SENSITIVITY_CONTROLS: SensitivityControl[] = [
     maxLabel: "95% · stricter",
   },
   {
+    key: "face_merge_pct",
+    id: "sensitivity-face-merge",
+    label: "Unknown face merge threshold",
+    help: "Every 15 minutes, unknown faces at least this alike are merged with each other or into a saved person. A merge cannot be undone; 100% turns it off.",
+    range: "50–100%",
+    format: (v) => (v >= 100 ? "Off" : `${v}%`),
+    minLabel: "50% · looser",
+    maxLabel: "100% · off",
+  },
+  {
     key: "people_window_seconds",
     id: "sensitivity-people-window",
     label: "Count window",
@@ -357,6 +367,7 @@ function DetectionForm({
         ...sensitivity,
         face_min_size: d.sensitivity.face_min_size,
         people_match_pct: d.sensitivity.people_match_pct,
+        face_merge_pct: d.sensitivity.face_merge_pct,
         people_window_seconds: d.sensitivity.people_window_seconds,
       },
     }));

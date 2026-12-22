@@ -21,6 +21,8 @@ const (
 	// faces, so a person standing still is refreshed without re-analysing
 	// every motion frame.
 	faceUpdateEvery = 2 * time.Second
+	// faceMergeEvery is how often alike unnamed faces are merged.
+	faceMergeEvery = 15 * time.Minute
 )
 
 // faceJob is one frame copied for asynchronous face work.
@@ -185,6 +187,9 @@ func (n *Node) ProcessFaces(camera, eventID string, at time.Time, frame []byte, 
 	if len(inputs) == 0 {
 		return nil
 	}
+	// The match and its link to the event must not straddle a merge.
+	n.faceLinks.Lock()
+	defer n.faceLinks.Unlock()
 	matches := n.faceLib.Recognize(camera, eventID, at, inputs, sens.PeopleMinSimilarity)
 	if len(matches) == 0 {
 		return nil
@@ -195,6 +200,36 @@ func (n *Node) ProcessFaces(camera, eventID string, at time.Time, frame []byte, 
 	}
 	n.events.MergeFaces(eventID, out)
 	return out
+}
+
+// mergeFacesLoop merges alike faces now and then until ctx ends.
+func (n *Node) mergeFacesLoop(ctx context.Context) {
+	t := time.NewTicker(faceMergeEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			n.MergeFaces()
+		}
+	}
+}
+
+// MergeFaces folds unnamed face clusters into the people they are alike
+// enough to, points their events at them and tells how many it folded away.
+func (n *Node) MergeFaces() int {
+	minSim := n.Extras().Sensitivity.Effective().FaceMergeSimilarity
+	n.faceLinks.Lock()
+	defer n.faceLinks.Unlock()
+	merged := n.faceLib.MergeSimilar(minSim)
+	for _, m := range merged {
+		n.events.MergePerson(m.From, m.Into, m.Name, m.Known)
+	}
+	if len(merged) > 0 {
+		n.log.Info("merged alike faces", "merged", len(merged), "similarity", minSim)
+	}
+	return len(merged)
 }
 
 // FaceLibrary returns the face library keeping known people and unknown

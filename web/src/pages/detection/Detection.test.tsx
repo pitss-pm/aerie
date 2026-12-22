@@ -381,6 +381,7 @@ describe("Detection page", () => {
           detection_min_area: 0,
           face_min_size: 24,
           people_min_similarity: 0.7,
+          face_merge_similarity: 0.75,
           people_window_seconds: 30,
         },
       },
@@ -454,6 +455,7 @@ describe("Detection page", () => {
           detection_min_area: 0,
           face_min_size: 24,
           people_min_similarity: 0.7,
+          face_merge_similarity: 0.75,
           people_window_seconds: 30,
         },
       },
@@ -504,6 +506,7 @@ describe("Detection page", () => {
         detection_min_area: 0,
         face_min_size: 24,
         people_min_similarity: 0.7,
+        face_merge_similarity: 0.75,
         people_window_seconds: 30,
       },
     });
@@ -688,7 +691,7 @@ describe("Detection page", () => {
     expect(countWindow).toHaveValue("30");
     expect(screen.getByRole("heading", { level: 3, name: "People counting & faces" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "People counting and faces sensitivity" })).toBeInTheDocument();
-    expect(screen.getAllByRole("slider")).toHaveLength(7);
+    expect(screen.getAllByRole("slider")).toHaveLength(8);
     expect(screen.getByRole("slider", { name: "Motion threshold" })).toHaveAttribute("aria-valuenow", "30");
     expect(screen.getByRole("slider", { name: "Minimum face size" })).toHaveAttribute("aria-valuenow", "24");
     expect(screen.getByRole("slider", { name: "Person match threshold" })).toHaveAttribute("aria-valuenow", "70");
@@ -742,7 +745,7 @@ describe("Detection page", () => {
     for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
-    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Count window"]) {
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Unknown face merge threshold", "Count window"]) {
       expect(screen.getByLabelText(label, { selector: "input" })).toBeDisabled();
     }
     expect(threshold).toHaveValue("20");
@@ -751,7 +754,7 @@ describe("Detection page", () => {
     for (const name of [/High sensitivity/, /Balanced/, /Low sensitivity/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
-    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Count window"]) {
+    for (const label of ["Motion threshold", "Minimum motion area", "Minimum detection size", "Minimum detection area", "Minimum face size", "Person match threshold", "Unknown face merge threshold", "Count window"]) {
       expect(screen.getByLabelText(label, { selector: "input" })).toBeEnabled();
     }
     expect(threshold).toHaveValue("20");
@@ -937,6 +940,7 @@ describe("Detection page", () => {
         detection_min_area: 0,
         face_min_size: 24,
         people_min_similarity: 0.7,
+        face_merge_similarity: 0.75,
         people_window_seconds: 30,
       },
     });
@@ -1239,5 +1243,40 @@ describe("Detection page", () => {
       },
     });
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  });
+
+  it("edits the unknown face merge threshold, shows Off at 100 and saves it as a share", async () => {
+    const user = userEvent.setup();
+    const state = makeState();
+    mockApi(state);
+    renderDetection();
+    await screen.findByRole("switch", { name: "Enable detection" });
+
+    const merge = screen.getByLabelText("Unknown face merge threshold", { selector: "input" });
+    const slider = screen.getByRole("slider", { name: "Unknown face merge threshold" });
+    expect(merge).toHaveValue("75");
+    expect(slider).toHaveAttribute("aria-valuenow", "75");
+
+    // The slider tooltip shows the percent, and Off once merging is at 100%.
+    fireEvent.mouseEnter(slider);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("75%");
+    fireEvent.change(merge, { target: { value: "100" } });
+    fireEvent.blur(merge);
+    await waitFor(() => expect(merge).toHaveValue("100"));
+    expect(slider).toHaveAttribute("aria-valuenow", "100");
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Off"));
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({ sensitivity: { face_merge_similarity: 1 } });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+
+    // A lower percent is saved back as its 0..1 share.
+    fireEvent.change(merge, { target: { value: "50" } });
+    fireEvent.blur(merge);
+    await waitFor(() => expect(merge).toHaveValue("50"));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(2));
+    expect(state.requests[1].body).toMatchObject({ sensitivity: { face_merge_similarity: 0.5 } });
   });
 });
