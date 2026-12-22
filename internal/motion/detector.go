@@ -24,6 +24,7 @@ type Detector struct {
 	avg         []float32
 	moving      int // pictures in a row with motion
 	calibrating bool
+	settled     bool
 
 	contrast  [contrastHistory][2]uint8
 	contrastN int
@@ -55,12 +56,19 @@ func NewDetector(cfg config.MotionConfig) *Detector {
 func (d *Detector) Calibrating() bool { return d.calibrating }
 
 // DetectMotion takes the next luma plane and returns motion boxes only once
-// the average has settled. Frames while calibrating still update the average
-// but do not report motion, so startup and night-vision changes do not create
-// false events.
+// the average has settled. Frames while calibrating and the first clean
+// picture after it still update the average but do not report motion, so
+// startup and night-vision changes do not create false events.
 func (d *Detector) DetectMotion(luma []byte) []Box {
 	boxes := d.Detect(luma)
 	if d.Calibrating() {
+		d.settled = false
+		return nil
+	}
+	if !d.settled {
+		if len(boxes) == 0 {
+			d.settled = true
+		}
 		return nil
 	}
 	return boxes

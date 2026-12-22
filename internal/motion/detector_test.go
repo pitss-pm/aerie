@@ -142,6 +142,14 @@ func TestDetectMotionSuppressesCalibration(t *testing.T) {
 	if d.Calibrating() {
 		t.Fatal("detector did not settle on a static picture")
 	}
+	for i := 0; i < 100 && !d.settled; i++ {
+		if boxes := d.DetectMotion(frame); len(boxes) != 0 {
+			t.Fatalf("settling frame %d reported boxes: %v", i, boxes)
+		}
+	}
+	if !d.settled {
+		t.Fatal("detector did not settle after calibration")
+	}
 	moved := append([]byte(nil), frame...)
 	for y := 30; y < 80; y++ {
 		for x := 40; x < 100; x++ {
