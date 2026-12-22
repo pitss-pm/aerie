@@ -98,7 +98,7 @@ pool:
 	n, stop := start("  cameras:\n" + pool)
 	waitFor(t, 100*time.Second, "uploads", func() bool {
 		st := n.Status().Archive
-		return st.Cameras["avc"].Recordings >= 4 && st.Cameras["hevc"].Recordings >= 4
+		return st.Cameras["avc"].Recordings >= 8 && st.Cameras["hevc"].Recordings >= 8
 	})
 	stop()
 
@@ -123,11 +123,12 @@ pool:
 			Motion   int     `json:"motion"`
 		}
 		_, b := get("/api/" + cam + "/recordings")
-		if err := json.Unmarshal(b, &recs); err != nil || len(recs) < 4 {
+		if err := json.Unmarshal(b, &recs); err != nil || len(recs) < 8 {
 			t.Fatalf("%s recordings: %s", cam, b)
 		}
-		// The test picture moves all the time. Only one camera is analysed.
-		for _, r := range recs[1:4] {
+		// The test picture moves all the time. Only one camera is analysed, and
+		// it reports nothing until the detector has settled.
+		for _, r := range recs[5:7] {
 			if (r.Motion > 0) != (cam == "avc") {
 				t.Fatalf("%s motion: %s", cam, b)
 			}
@@ -137,7 +138,7 @@ pool:
 		want := to - from
 		path := fmt.Sprintf("%s/start/%.3f/end/%.3f", cam, from, to)
 		code, playlist := get("/vod/" + path + "/master.m3u8")
-		if code != 200 || strings.Count(string(playlist), "#EXTINF") != 4 {
+		if code != 200 || strings.Count(string(playlist), "#EXT-X-MAP") != 4 {
 			t.Fatalf("%s playlist: %d %s", cam, code, playlist)
 		}
 		code, mp4 := get("/api/" + path + "/clip.mp4")
