@@ -78,6 +78,10 @@ type SensitivitySetting struct {
 	// PeopleMinSimilarity is how alike two faces must be to count as the
 	// same person, 0 to 1. Higher is stricter; 0 uses the default (0.70).
 	PeopleMinSimilarity float64 `yaml:"people_min_similarity,omitempty"`
+	// FaceMergeSimilarity is how alike an unnamed face cluster must be to
+	// another person to be merged into it, 0 to 1. 0 uses the default
+	// (0.75); 1 switches merging off.
+	FaceMergeSimilarity float64 `yaml:"face_merge_similarity,omitempty"`
 	// PeopleWindowSeconds is how long a face counts toward the people
 	// counter, in seconds, 1 to 3600. 0 uses the default (30).
 	PeopleWindowSeconds int `yaml:"people_window_seconds,omitempty"`
@@ -101,6 +105,9 @@ func (s SensitivitySetting) Effective() SensitivitySetting {
 	if s.PeopleMinSimilarity == 0 {
 		s.PeopleMinSimilarity = 0.70
 	}
+	if s.FaceMergeSimilarity == 0 {
+		s.FaceMergeSimilarity = 0.75
+	}
 	if s.PeopleWindowSeconds == 0 {
 		s.PeopleWindowSeconds = 30
 	}
@@ -123,6 +130,8 @@ func (s SensitivitySetting) Validate() error {
 		return errors.New("Face size must be 0 or 8 to 1000 pixels.")
 	case !(s.PeopleMinSimilarity >= 0 && s.PeopleMinSimilarity <= 1):
 		return errors.New("People match similarity must be 0 to 1.")
+	case !(s.FaceMergeSimilarity >= 0 && s.FaceMergeSimilarity <= 1):
+		return errors.New("Face merge similarity must be 0 to 1.")
 	case s.PeopleWindowSeconds != 0 && (s.PeopleWindowSeconds < 1 || s.PeopleWindowSeconds > 3600):
 		return errors.New("People time window must be 0 or 1 to 3600 seconds.")
 	}

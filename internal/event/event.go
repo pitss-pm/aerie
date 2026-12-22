@@ -5,6 +5,7 @@
 package event
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"sync"
@@ -392,6 +393,11 @@ func (s *Store) SetClip(id string, has bool, start, end time.Time) {
 	}
 }
 
+// compareFaces orders the people of an event, strongest match first.
+func compareFaces(a, b Face) int {
+	return cmp.Or(cmp.Compare(b.Score, a.Score), strings.Compare(a.PersonID, b.PersonID))
+}
+
 // MergeFaces adds or updates the people matched in an event's picture,
 // keeping the best score per person, strongest match first. The faces slice
 // is replaced rather than edited in place, so copies already handed to
@@ -415,15 +421,7 @@ func (s *Store) MergeFaces(id string, faces []Face) bool {
 		}
 		next[i].Name, next[i].Known = f.Name, f.Known
 	}
-	slices.SortStableFunc(next, func(a, b Face) int {
-		if a.Score != b.Score {
-			if a.Score > b.Score {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.PersonID, b.PersonID)
-	})
+	slices.SortStableFunc(next, compareFaces)
 	e.Faces = next
 	return true
 }
@@ -444,6 +442,28 @@ func (s *Store) RenamePerson(id, name string, known bool) {
 			}
 		}
 		e.Faces = next
+	}
+}
+
+// MergePerson shows the person into wherever from was, keeping the better
+// score, after two entries of the face library were merged.
+func (s *Store) MergePerson(from, into, name string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.events {
+		i := slices.IndexFunc(e.Faces, func(x Face) bool { return x.PersonID == from })
+		if i < 0 {
+			continue
+		}
+		moved := Face{PersonID: into, Name: name, Known: known, Score: e.Faces[i].Score}
+		next := slices.Delete(append([]Face(nil), e.Faces...), i, i+1)
+		if j := slices.IndexFunc(next, func(x Face) bool { return x.PersonID == into }); j >= 0 {
+			moved.Score = max(moved.Score, next[j].Score)
+			next = slices.Delete(next, j, j+1)
+		}
+		e.Faces = append(next, moved)
+		slices.SortStableFunc(e.Faces, compareFaces)
+		s.changes++
 	}
 }
 

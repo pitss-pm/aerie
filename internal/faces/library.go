@@ -122,6 +122,8 @@ type person struct {
 	Name      string             `json:"name,omitempty"`
 	Known     bool               `json:"known"`
 	Embedding Descriptor         `json:"embedding,omitempty"`
+	Aliases   []Descriptor       `json:"aliases,omitempty"` // anchors of merged clusters
+	Samples   []sample           `json:"samples,omitempty"` // later looks, for merging
 	Thumbnail []byte             `json:"thumbnail,omitempty"`
 	FaceCount int                `json:"face_count"`
 	FirstSeen float64            `json:"first_seen"`
@@ -319,7 +321,7 @@ func (l *Library) Recognize(camera, eventID string, at time.Time, inputs []FaceI
 			if len(p.Embedding) == 0 {
 				continue
 			}
-			if sim := Similarity(in.Embedding, p.Embedding); sim > bestSim {
+			if sim := p.likeness(in.Embedding); sim > bestSim {
 				bestID, bestSim = id, sim
 			}
 		}
@@ -328,6 +330,7 @@ func (l *Library) Recognize(camera, eventID string, at time.Time, inputs []FaceI
 		if bestID != "" && bestSim >= minSim {
 			p = l.people[bestID]
 			score = bestSim
+			p.keepSample(in.Embedding)
 		} else {
 			bestID = l.newIDLocked()
 			p = &person{

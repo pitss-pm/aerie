@@ -87,10 +87,12 @@ type Node struct {
 	extras       config.ExtraSetting
 
 	// Face library and the worker that matches faces from event frames.
-	faceLib  *faces.Library
-	faceQ    chan faceJob
-	faceMu   sync.Mutex
-	faceLast map[string]time.Time
+	faceLib *faces.Library
+	faceQ   chan faceJob
+	faceMu  sync.Mutex
+	// faceLinks keeps the library and the events agreeing on who is who.
+	faceLinks sync.Mutex
+	faceLast  map[string]time.Time
 
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
@@ -181,6 +183,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.sys.Run(ctx)
 	go n.measure(ctx)
 	go n.discoverLoop(ctx)
+	go n.mergeFacesLoop(ctx)
 	saved := make(chan struct{})
 	go func() { defer close(saved); n.keepEvents(ctx) }()
 

@@ -8,6 +8,7 @@ export type Sensitivity = {
   detection_min_area?: number;
   face_min_size?: number;
   people_min_similarity?: number;
+  face_merge_similarity?: number;
   people_window_seconds?: number;
 };
 
@@ -74,6 +75,7 @@ export type SensitivityDraft = {
   detection_min_area: number;
   face_min_size: number;
   people_match_pct: number;
+  face_merge_pct: number;
   people_window_seconds: number;
 };
 
@@ -86,6 +88,7 @@ export type SensitivityPayload = {
   detection_min_area: number;
   face_min_size: number;
   people_min_similarity: number;
+  face_merge_similarity: number;
   people_window_seconds: number;
 };
 

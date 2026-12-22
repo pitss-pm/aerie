@@ -178,12 +178,13 @@ func TestSensitivitySetting(t *testing.T) {
 	if err := zero.Validate(); err != nil {
 		t.Fatalf("zero sensitivity must be valid: %v", err)
 	}
-	if eff := zero.Effective(); eff.MotionThreshold != 30 || eff.MotionArea != 10 || eff.DetectionMinShare != 0.001 || eff.DetectionMinArea != 0 {
+	if eff := zero.Effective(); eff.MotionThreshold != 30 || eff.MotionArea != 10 || eff.DetectionMinShare != 0.001 || eff.DetectionMinArea != 0 ||
+		eff.FaceMergeSimilarity != 0.75 {
 		t.Fatalf("defaults: %+v", eff)
 	}
 
 	set := SensitivitySetting{MotionThreshold: 50, MotionArea: 40, DetectionMinShare: 0.005, DetectionMinArea: 120,
-		FaceMinSize: 40, PeopleMinSimilarity: 0.8, PeopleWindowSeconds: 45}
+		FaceMinSize: 40, PeopleMinSimilarity: 0.8, FaceMergeSimilarity: 0.9, PeopleWindowSeconds: 45}
 	if err := set.Validate(); err != nil {
 		t.Fatalf("valid sensitivity rejected: %v", err)
 	}
@@ -193,16 +194,16 @@ func TestSensitivitySetting(t *testing.T) {
 
 	// New people/face thresholds default when unset and validate their ranges.
 	def := zero.Effective()
-	if def.FaceMinSize != 24 || def.PeopleMinSimilarity != 0.70 || def.PeopleWindowSeconds != 30 {
+	if def.FaceMinSize != 24 || def.PeopleMinSimilarity != 0.70 || def.FaceMergeSimilarity != 0.75 || def.PeopleWindowSeconds != 30 {
 		t.Fatalf("face defaults: %+v", def)
 	}
-	if eff := (SensitivitySetting{FaceMinSize: 8, PeopleMinSimilarity: 0.01, PeopleWindowSeconds: 1}).Effective(); eff.FaceMinSize != 8 ||
-		eff.PeopleMinSimilarity != 0.01 || eff.PeopleWindowSeconds != 1 {
+	if eff := (SensitivitySetting{FaceMinSize: 8, PeopleMinSimilarity: 0.01, FaceMergeSimilarity: 0.01, PeopleWindowSeconds: 1}).Effective(); eff.FaceMinSize != 8 ||
+		eff.PeopleMinSimilarity != 0.01 || eff.FaceMergeSimilarity != 0.01 || eff.PeopleWindowSeconds != 1 {
 		t.Fatalf("explicit face settings overridden: %+v", eff)
 	}
 	for _, ok := range []SensitivitySetting{
-		{FaceMinSize: 8, PeopleMinSimilarity: 0, PeopleWindowSeconds: 0},
-		{FaceMinSize: 1000, PeopleMinSimilarity: 1, PeopleWindowSeconds: 3600},
+		{FaceMinSize: 8, PeopleMinSimilarity: 0, FaceMergeSimilarity: 0, PeopleWindowSeconds: 0},
+		{FaceMinSize: 1000, PeopleMinSimilarity: 1, FaceMergeSimilarity: 1, PeopleWindowSeconds: 3600},
 	} {
 		if err := ok.Validate(); err != nil {
 			t.Errorf("face boundary rejected %+v: %v", ok, err)
@@ -211,6 +212,7 @@ func TestSensitivitySetting(t *testing.T) {
 	for _, badS := range []SensitivitySetting{
 		{FaceMinSize: -1}, {FaceMinSize: 7}, {FaceMinSize: 1001},
 		{PeopleMinSimilarity: -0.01}, {PeopleMinSimilarity: 1.01}, {PeopleMinSimilarity: math.NaN()},
+		{FaceMergeSimilarity: -0.01}, {FaceMergeSimilarity: 1.01}, {FaceMergeSimilarity: math.NaN()},
 		{PeopleWindowSeconds: -1}, {PeopleWindowSeconds: 3601},
 	} {
 		if err := badS.Validate(); err == nil {
