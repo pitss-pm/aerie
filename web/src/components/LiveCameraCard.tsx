@@ -18,7 +18,7 @@ import {
 import MsePlayer from "./MsePlayer";
 import StillPreview from "./StillPreview";
 import LiveStreamStats from "./LiveStreamStats";
-import LiveContextMenu from "./LiveContextMenu";
+import LiveContextMenu, { LiveMoreMenu } from "./LiveContextMenu";
 import { useAutoLive } from "../hooks/useAutoLive";
 import { useDocumentVisible, useInView } from "../hooks/useVisibility";
 import { rate as formatRate } from "../lib/format";
@@ -351,15 +351,24 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                       onClick={() => onExpand(c.name)}
                     />
                   </Tooltip>
-                  <Tooltip title="More actions">
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<EllipsisOutlined />}
-                      aria-label={`More actions for ${pretty}`}
-                      onClick={() => setMenuOpen(true)}
-                    />
-                  </Tooltip>
+                  <LiveMoreMenu
+                    camera={c}
+                    here={here}
+                    showStats={showStats}
+                    onToggleStats={() => setShowStats((v) => !v)}
+                    onReload={reloadFromMenu}
+                    onSnapshot={() => void takeSnapshot()}
+                    onExpand={() => onExpand(c.name)}
+                  >
+                    <Tooltip title="More actions">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<EllipsisOutlined />}
+                        aria-label={`More actions for ${pretty}`}
+                      />
+                    </Tooltip>
+                  </LiveMoreMenu>
                 </div>
 
                 {here && (
@@ -399,15 +408,24 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                   </span>
                 </div>
                 <div className="cam-actions cam-actions-off" onClick={stop} onAuxClick={stop} onKeyDown={(e) => e.stopPropagation()}>
-                  <Tooltip title="More actions">
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<EllipsisOutlined />}
-                      aria-label={`More actions for ${pretty}`}
-                      onClick={() => setMenuOpen(true)}
-                    />
-                  </Tooltip>
+                  <LiveMoreMenu
+                    camera={c}
+                    here={here}
+                    showStats={showStats}
+                    onToggleStats={() => setShowStats((v) => !v)}
+                    onReload={reloadFromMenu}
+                    onSnapshot={() => void takeSnapshot()}
+                    onExpand={() => onExpand(c.name)}
+                  >
+                    <Tooltip title="More actions">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<EllipsisOutlined />}
+                        aria-label={`More actions for ${pretty}`}
+                      />
+                    </Tooltip>
+                  </LiveMoreMenu>
                 </div>
                 <div className="cam-bottom">
                   {state === "disabled" ? (

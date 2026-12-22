@@ -273,6 +273,7 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 
 .live-card-media { position: relative; }
 .live-context-target { position: relative; }
+.live-more-anchor { display: inline-flex; }
 .live-menu-name { font-weight: 600; }
 
 .cam-media { position: relative; cursor: zoom-in; background: #000; overflow: hidden; }
