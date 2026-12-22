@@ -253,13 +253,10 @@ type piece struct {
 // pieces cuts a camera's recordings to [from, to]. Times without recordings
 // are skipped, as the UI expects.
 func (a *nvrAPI) pieces(cam string, from, to time.Time) []piece {
-	return piecesOf(a.s.n.Archive().Range(cam, from, to), from, to)
-}
-
-func piecesOf(recs []archive.Recording, from, to time.Time) []piece {
 	var out []piece
 	var base time.Duration
-	for _, rec := range recs {
+	// With the recording still being written, so that the last minutes play.
+	for _, rec := range a.s.n.Archive().RangeNow(cam, from, to) {
 		p := piece{start: rec.Start, total: rec.End.Sub(rec.Start), base: base, size: rec.Size}
 		p.in, p.out = max(from.Sub(rec.Start), 0), min(to.Sub(rec.Start), p.total)
 		if p.out-p.in < 50*time.Millisecond {
@@ -505,7 +502,7 @@ func (a *nvrAPI) media(w http.ResponseWriter, r *http.Request, cam, name string)
 // recording finds the recording that starts at start.
 func (a *nvrAPI) recording(cam string, start time.Time) (archive.Recording, bool) {
 	ms := start.UnixMilli()
-	for _, rec := range a.s.n.Archive().Range(cam, start, start) {
+	for _, rec := range a.s.n.Archive().RangeNow(cam, start, start) {
 		if rec.Start.UnixMilli() == ms {
 			return rec, true
 		}
@@ -662,7 +659,7 @@ func (a *nvrAPI) clip(w http.ResponseWriter, r *http.Request, cam, rest string) 
 // writeClip sends the recordings between from and to as one MP4, as an
 // attachment or inline.
 func (a *nvrAPI) writeClip(w http.ResponseWriter, r *http.Request, cam string, from, to time.Time, attachment bool) {
-	ps := piecesOf(a.s.n.Archive().RangeNow(cam, from, to), from, to)
+	ps := a.pieces(cam, from, to)
 	if len(ps) == 0 {
 		fail(w, http.StatusNotFound, "No recordings found.")
 		return
