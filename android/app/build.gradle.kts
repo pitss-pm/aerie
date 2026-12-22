@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val aerieVersionName: String = providers.gradleProperty("aerieVersionName").orNull ?: "0.1.0"
+val aerieVersionCode: Int = providers.gradleProperty("aerieVersionCode").orNull?.toIntOrNull() ?: 1
+
 android {
     namespace = "dev.aerie.node"
     compileSdk = 35
@@ -10,8 +13,8 @@ android {
         applicationId = "dev.aerie.node"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = aerieVersionCode
+        versionName = aerieVersionName
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
