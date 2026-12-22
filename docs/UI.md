@@ -697,6 +697,10 @@ were left untouched. `live-*`, `review-*`,
 `detection-*` and `settings-features-moved.png` were already
 current-shell captures.
 
+The Live camera actions menu and the Cameras settings manual-add and rename
+controls are captured in `live-camera-actions-menu.png` and
+`settings-cameras-rename-add.png` at 1440px desktop.
+
 The Faces and Detection people/group additions are captured in
 `faces-library.png`, `faces-search-live-recordings.png`,
 `faces-dark.png`, `faces-mobile.png` (390×844),
