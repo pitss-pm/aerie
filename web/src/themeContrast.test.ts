@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { themeTokens } from "./theme";
+import { resolveAccent } from "./test/accents";
 
 // WCAG relative luminance and contrast for hex colours (#rrggbb).
 function luminance(hex: string): number {
@@ -18,9 +19,9 @@ function contrast(fg: string, bg: string): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-const styles = readFileSync(`${process.cwd()}/src/styles.css`, "utf8");
-const settingsCss = readFileSync(`${process.cwd()}/src/pages/settings/settings.css`, "utf8");
-const loginHtml = readFileSync(`${process.cwd()}/login.html`, "utf8");
+const styles = resolveAccent(readFileSync(`${process.cwd()}/src/styles.css`, "utf8"));
+const settingsCss = resolveAccent(readFileSync(`${process.cwd()}/src/pages/settings/settings.css`, "utf8"));
+const loginHtml = readFileSync(`${process.cwd()}/login.html`, "utf8").replaceAll("var(--bright)", "#2dd4bf");
 
 function cssBlock(css: string, selector: string): string {
   const start = css.indexOf(selector);

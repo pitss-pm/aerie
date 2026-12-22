@@ -12,16 +12,16 @@
   --f-dim: #4b5b74;
   --f-line: #dce5ef;
   --f-line-strong: #b8c6d6;
-  --f-accent: #14b8a6;
-  --f-accent-strong: #0f766e;
-  --f-accent-soft: #e6fffa;
-  --f-accent-line: rgba(15, 118, 110, 0.28);
-  --f-accent-glow: rgba(20, 184, 166, 0.28);
+  --f-accent: var(--accent-500);
+  --f-accent-strong: var(--accent-700);
+  --f-accent-soft: var(--accent-50);
+  --f-accent-line: rgb(var(--accent-700-rgb) / 0.28);
+  --f-accent-glow: rgb(var(--accent-500-rgb) / 0.28);
   --f-hero-a: #ffffff;
-  --f-hero-b: #eef8f6;
-  --f-hero-c: #e3f4f2;
-  --f-hero-border: rgba(15, 118, 110, 0.22);
-  --f-grid-line: rgba(15, 118, 110, 0.07);
+  --f-hero-b: var(--accent-tint-b);
+  --f-hero-c: var(--accent-tint-c);
+  --f-hero-border: rgb(var(--accent-700-rgb) / 0.22);
+  --f-grid-line: rgb(var(--accent-700-rgb) / 0.07);
   --f-ok-fg: #0f5f4b;
   --f-ok-bg: #e6fff4;
   --f-ok-border: #a7f3d0;
@@ -31,14 +31,14 @@
   --f-unknown-fg: #92400e;
   --f-unknown-bg: #fffbeb;
   --f-unknown-border: #fde68a;
-  --f-badge-bg: #0f766e;
+  --f-badge-bg: var(--accent-700);
   --f-badge-fg: #ffffff;
   --f-bad-fg: #b91c1c;
   --f-bad-bg: #fef2f2;
   --f-bad-border: #fecaca;
   --f-thumb-bg: #e2e8f0;
   --f-thumb-fg: #475569;
-  --f-focus: #0f766e;
+  --f-focus: var(--accent-700);
   --f-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
   --f-shadow-strong: 0 16px 40px rgba(15, 23, 42, 0.1);
 }
@@ -52,16 +52,16 @@
   --f-dim: #94a3b8;
   --f-line: #24324a;
   --f-line-strong: #3b4f6b;
-  --f-accent: #2dd4bf;
-  --f-accent-strong: #5eead4;
-  --f-accent-soft: #0f2b2a;
-  --f-accent-line: rgba(45, 212, 191, 0.32);
-  --f-accent-glow: rgba(45, 212, 191, 0.22);
+  --f-accent: var(--accent-400);
+  --f-accent-strong: var(--accent-300);
+  --f-accent-soft: var(--accent-soft);
+  --f-accent-line: rgb(var(--accent-400-rgb) / 0.32);
+  --f-accent-glow: rgb(var(--accent-400-rgb) / 0.22);
   --f-hero-a: #101c31;
   --f-hero-b: #0e2330;
-  --f-hero-c: #0c2a2e;
-  --f-hero-border: rgba(45, 212, 191, 0.25);
-  --f-grid-line: rgba(45, 212, 191, 0.08);
+  --f-hero-c: var(--accent-deep);
+  --f-hero-border: rgb(var(--accent-400-rgb) / 0.25);
+  --f-grid-line: rgb(var(--accent-400-rgb) / 0.08);
   --f-ok-fg: #86efac;
   --f-ok-bg: #12261c;
   --f-ok-border: #1f4d33;
@@ -71,14 +71,14 @@
   --f-unknown-fg: #fcd34d;
   --f-unknown-bg: #2a2110;
   --f-unknown-border: #5a4317;
-  --f-badge-bg: #2dd4bf;
-  --f-badge-fg: #042f2e;
+  --f-badge-bg: var(--accent-400);
+  --f-badge-fg: var(--accent-950);
   --f-bad-fg: #fca5a5;
   --f-bad-bg: #2a1518;
   --f-bad-border: #5b2328;
   --f-thumb-bg: #1e293b;
   --f-thumb-fg: #94a3b8;
-  --f-focus: #5eead4;
+  --f-focus: var(--accent-300);
   --f-shadow: 0 14px 36px rgba(0, 0, 0, 0.32);
   --f-shadow-strong: 0 20px 48px rgba(0, 0, 0, 0.45);
 }
@@ -292,29 +292,29 @@
 }
 .faces-page .ant-btn-primary,
 .faces-modal .ant-btn-primary {
-  background: #0f766e;
-  border-color: #0f766e;
+  background: var(--accent-700);
+  border-color: var(--accent-700);
   color: #ffffff;
-  box-shadow: 0 6px 16px rgba(15, 118, 110, 0.24);
+  box-shadow: 0 6px 16px rgb(var(--accent-700-rgb) / 0.24);
 }
 .faces-page .ant-btn-primary:not(:disabled):hover,
 .faces-modal .ant-btn-primary:not(:disabled):hover {
-  background: #115e59 !important;
-  border-color: #115e59 !important;
+  background: var(--accent-800) !important;
+  border-color: var(--accent-800) !important;
   color: #ffffff !important;
 }
 :root[data-theme="dark"] .faces-page .ant-btn-primary,
 :root[data-theme="dark"] .faces-modal .ant-btn-primary {
-  background: #2dd4bf;
-  border-color: #2dd4bf;
-  color: #042f2e;
-  box-shadow: 0 6px 18px rgba(45, 212, 191, 0.18);
+  background: var(--accent-400);
+  border-color: var(--accent-400);
+  color: var(--accent-950);
+  box-shadow: 0 6px 18px rgb(var(--accent-400-rgb) / 0.18);
 }
 :root[data-theme="dark"] .faces-page .ant-btn-primary:not(:disabled):hover,
 :root[data-theme="dark"] .faces-modal .ant-btn-primary:not(:disabled):hover {
-  background: #5eead4 !important;
-  border-color: #5eead4 !important;
-  color: #042f2e !important;
+  background: var(--accent-300) !important;
+  border-color: var(--accent-300) !important;
+  color: var(--accent-950) !important;
 }
 .faces-page .ant-btn-primary:disabled,
 .faces-modal .ant-btn-primary:disabled {
@@ -819,7 +819,7 @@
   justify-content: center;
   gap: 8px;
   padding: 14px;
-  background: linear-gradient(150deg, #101c31 0%, #0c2a2e 100%);
+  background: linear-gradient(150deg, #101c31 0%, var(--accent-deep) 100%);
   color: #e2e8f0;
   text-align: center;
 }

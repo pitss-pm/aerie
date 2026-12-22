@@ -11,7 +11,7 @@
 .sys-hero-card { position: relative; overflow: hidden; }
 .sys-hero-card::before {
   content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; pointer-events: none;
-  background: linear-gradient(90deg, #14b8a6, #38bdf8 55%, transparent);
+  background: linear-gradient(90deg, var(--accent-500), #38bdf8 55%, transparent);
 }
 .sys-nav {
   position: sticky; top: 0; z-index: 15;

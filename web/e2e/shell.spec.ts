@@ -40,30 +40,36 @@ test.describe("static navigation and redirects", () => {
     expect(r.headers()["location"]).toBe("/aerie/#/settings?tab=storage");
   });
 
-  test("static settings and mesh pages stay up, link back to /aerie/, and keep their theme script in sync", async ({ page }) => {
+  test("the old settings and mesh addresses redirect into the app with their query", async ({ page, request }) => {
+    for (const [from, to] of [
+      ["/aerie/settings", "/aerie/#/settings"],
+      ["/aerie/settings?tab=memory", "/aerie/#/settings?tab=memory"],
+      ["/aerie/mesh", "/aerie/#/mesh"],
+    ]) {
+      const r = await request.get(from, { maxRedirects: 0 });
+      expect(r.status()).toBe(302);
+      expect(r.headers()["location"]).toBe(to);
+    }
+
     await page.addInitScript(() => {
       localStorage.setItem("aerie-ui-theme", "dark");
     });
     await page.goto("/aerie/settings?tab=memory");
-    await expect(page).toHaveTitle("Settings - Aerie");
-    await expect(page.getByText("Memory", { exact: true }).first()).toBeVisible();
+    await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=memory$/);
+    await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
-    await expect(page.getByRole("link", { name: /Back to cameras/ })).toHaveAttribute("href", "/aerie/");
 
     await page.goto("/aerie/mesh");
-    await expect(page).toHaveTitle("Mesh - Aerie");
-    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
-    await expect(page.getByRole("link", { name: /Back to cameras/ })).toHaveAttribute("href", "/aerie/");
-    await page.getByRole("link", { name: /Back to cameras/ }).click();
-    await expect(page).toHaveURL(/\/aerie\/$/);
-    await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+    await expect(page).toHaveURL(/\/aerie\/#\/mesh$/);
+    await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
   });
 
-  test("static pages honour a JSON aerie-ui-theme value", async ({ page }) => {
+  test("the old mesh address lands on the app, which honours a JSON aerie-ui-theme value", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("aerie-ui-theme", JSON.stringify({ theme: "dark", colorScheme: "blue" }));
     });
     await page.goto("/aerie/mesh");
+    await expect(page).toHaveURL(/\/aerie\/#\/mesh$/);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
   });
 });
@@ -159,13 +165,14 @@ test.describe("theme anti-flash and interop", () => {
     await expect(page.getByRole("button", { name: "Theme: dark. Change theme" })).toBeVisible();
   });
 
-  test("a theme chosen in the React app is what the static pages read", async ({ page }) => {
+  test("a theme chosen in the app survives the old settings address redirecting back into it", async ({ page }) => {
     await page.route("**/api/aerie/overview", (route) => route.fulfill({ status: 500, json: {} }));
     await page.goto("/aerie/");
     await page.getByRole("button", { name: /Change theme/ }).click();
     await page.getByRole("menu").getByRole("menuitem", { name: "Dark" }).click();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("aerie-ui-theme"))).toBe("dark");
     await page.goto("/aerie/settings");
+    await expect(page).toHaveURL(/\/aerie\/#\/settings$/);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
   });
 });

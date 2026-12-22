@@ -286,7 +286,7 @@ flowchart LR
 Aerie can read an optional NVR configuration (`nvr.config`) for cameras,
 zones, labels and model defaults. When `nvr.ui_dir` is set, that static
 directory is served at `/`; Aerie's own UI is always at `/aerie/`.
-`/aerie/settings` and `/aerie/mesh` are served as lightweight static pages.
+`/aerie/settings` and `/aerie/mesh` redirect to those pages of the app.
 [docs/FEATURES.md](docs/FEATURES.md) lists the feature status and known limits.
 
 ## Documentation

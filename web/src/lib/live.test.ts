@@ -3,9 +3,11 @@ import {
   clearAudioCache,
   downloadSnapshot,
   elsewhereNode,
+  groupCameras,
   liveCameraHref,
   mergeCameras,
   parseStreamStatus,
+  peopleAcross,
   playableHere,
   prettyCameraName,
   snapshotFilename,
@@ -48,6 +50,102 @@ describe("live helpers", () => {
     expect(merged[0].overview).toEqual(overview);
     expect(merged[1].overview).toBeUndefined();
     expect(mergeCameras([camera], undefined)[0].overview).toBeUndefined();
+  });
+
+  it("groups the wall by camera group, in name order, with ungrouped cameras last", () => {
+    const withPeople = (name: string, persons?: number): LiveCamera => ({
+      name,
+      running_here: false,
+      overview: { ...overview, name, persons },
+    });
+    const sections = groupCameras(
+      [withPeople("front", 2), withPeople("garage"), withPeople("garden", 1), withPeople("attic")],
+      { Yard: ["front"], House: ["garage", "garden"] },
+    );
+    expect(sections.map((s) => s.name)).toEqual(["House", "Yard", "Ungrouped"]);
+    expect(sections[0].cameras.map((c) => c.name)).toEqual(["garage", "garden"]);
+    expect(sections[0].persons).toBe(1);
+    expect(sections[1].cameras.map((c) => c.name)).toEqual(["front"]);
+    expect(sections[1].persons).toBe(2);
+    expect(sections[2].cameras.map((c) => c.name)).toEqual(["attic"]);
+    expect(sections[2].persons).toBe(0);
+  });
+
+  it("lists a camera in every group it belongs to and leaves out empty groups", () => {
+    const sections = groupCameras([{ name: "front", running_here: false, overview: { ...overview, persons: 1 } }], {
+      B: ["front"],
+      A: ["front"],
+      Empty: ["garage"],
+    });
+    expect(sections.map((s) => s.name)).toEqual(["A", "B"]);
+    expect(sections.every((s) => s.cameras.length === 1 && s.persons === 1)).toBe(true);
+  });
+
+  it("has nothing to split without groups or when no camera is in one", () => {
+    expect(groupCameras([{ name: "front", running_here: false }], {})).toEqual([]);
+    expect(groupCameras([{ name: "front", running_here: false }], { Yard: ["garage"] })).toEqual([]);
+    expect(groupCameras([], { Yard: ["front"] })).toEqual([]);
+  });
+
+  // camOf is a live camera with its overview figures.
+  const camOf = (name: string, persons: number, known?: string[], active = "lab"): LiveCamera => ({
+    name,
+    running_here: false,
+    overview: { ...overview, name, active, persons, known },
+  });
+
+  it("counts a person once across the cameras of a node", () => {
+    expect(peopleAcross([camOf("front", 1, ["~a"]), camOf("back", 1, ["~a"])])).toEqual({ persons: 1, atLeast: false });
+    // Two appearance tags on one node are two people.
+    expect(peopleAcross([camOf("front", 1, ["~a"]), camOf("back", 1, ["~b"])])).toEqual({ persons: 2, atLeast: false });
+    // A camera with no tags still counts its people.
+    expect(peopleAcross([camOf("front", 2)])).toEqual({ persons: 2, atLeast: false });
+    expect(peopleAcross([])).toEqual({ persons: 0, atLeast: false });
+  });
+
+  it("keeps appearance tags node-local", () => {
+    // A "~" tag means something only on its node, so two nodes may hold two
+    // different people: the fewest is one, and there may be more.
+    expect(peopleAcross([camOf("front", 1, ["~a"], "lab"), camOf("back", 1, ["~b"], "yard")])).toEqual({
+      persons: 1,
+      atLeast: true,
+    });
+    // A named person is the same on every node.
+    expect(peopleAcross([camOf("front", 1, ["alice"], "lab"), camOf("back", 1, ["alice"], "yard")])).toEqual({
+      persons: 1,
+      atLeast: false,
+    });
+  });
+
+  it("counts names once and different names apart", () => {
+    expect(peopleAcross([camOf("front", 1, ["alice"], "lab"), camOf("back", 1, ["bob"], "yard")])).toEqual({
+      persons: 2,
+      atLeast: false,
+    });
+    // A name and an appearance tag on different nodes may be one person.
+    expect(peopleAcross([camOf("front", 1, ["alice"], "lab"), camOf("back", 1, ["~a"], "yard")])).toEqual({
+      persons: 1,
+      atLeast: true,
+    });
+  });
+
+  it("says when there may be more people than it can prove", () => {
+    // Three on one camera with one tag, and one untagged elsewhere.
+    expect(peopleAcross([camOf("front", 3, ["~a"]), camOf("back", 1)])).toEqual({ persons: 3, atLeast: true });
+    // Everyone on the node is told apart: the count is exact.
+    expect(peopleAcross([camOf("front", 2, ["~a", "~b"])])).toEqual({ persons: 2, atLeast: false });
+    // Named people are global, so two nodes seeing the same pair add nothing.
+    expect(
+      peopleAcross([camOf("front", 2, ["alice", "bob"], "lab"), camOf("back", 2, ["alice", "bob"], "yard")]),
+    ).toEqual({ persons: 2, atLeast: false });
+  });
+
+  it("passes the fewest people and the + on to a camera group", () => {
+    const sections = groupCameras([camOf("front", 1, ["~a"], "lab"), camOf("back", 1, ["~b"], "yard")], {
+      Outside: ["front", "back"],
+    });
+    expect(sections[0].persons).toBe(1);
+    expect(sections[0].atLeast).toBe(true);
   });
 
   it("prettifies camera names for display", () => {

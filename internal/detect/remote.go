@@ -69,21 +69,62 @@ func (r *Remote) Find(ctx context.Context, f Frame, x, y, side int) ([]Detection
 	return out, nil
 }
 
+// The size of the picture of a person a re-identification model takes.
+const (
+	PersonWidth  = 128
+	PersonHeight = 256
+)
+
+// Embed asks the detector for the fingerprint of the person inside box. It
+// fails if the detector has no re-identification model.
+func (r *Remote) Embed(ctx context.Context, f Frame, box Box) ([]float32, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.URL+"/embed", bytes.NewReader(Crop(f, box, PersonWidth, PersonHeight)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := r.Client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("detector: %s", res.Status)
+	}
+	var body struct {
+		Embedding []float32 `json:"embedding"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&body); err != nil {
+		return nil, fmt.Errorf("detector: %w", err)
+	}
+	if len(body.Embedding) == 0 {
+		return nil, fmt.Errorf("detector: no embedding")
+	}
+	return body.Embedding, nil
+}
+
 // Square cuts a square out of an I420 (or gray) picture and resizes it to
 // size x size packed BGR. What lies outside the picture is black.
 func Square(f Frame, x, y, side, size int) []byte {
-	out := make([]byte, size*size*3)
-	if side <= 0 || f.W <= 0 || f.H <= 0 {
+	return Crop(f, Box{x, y, x + side, y + side}, size, size)
+}
+
+// Crop cuts a box out of an I420 (or gray) picture and resizes it to width x
+// height packed BGR. What lies outside the picture is black.
+func Crop(f Frame, box Box, width, height int) []byte {
+	out := make([]byte, width*height*3)
+	bw, bh := box.X2-box.X1, box.Y2-box.Y1
+	if bw <= 0 || bh <= 0 || f.W <= 0 || f.H <= 0 {
 		return out
 	}
 	colour := len(f.U) > 0 && len(f.U) >= (f.W/2)*(f.H/2) && len(f.V) >= (f.W/2)*(f.H/2)
-	for j := range size {
-		sy := y + (2*j+1)*side/(2*size)
+	for j := range height {
+		sy := box.Y1 + (2*j+1)*bh/(2*height)
 		if sy < 0 || sy >= f.H {
 			continue
 		}
-		for i := range size {
-			sx := x + (2*i+1)*side/(2*size)
+		for i := range width {
+			sx := box.X1 + (2*i+1)*bw/(2*width)
 			if sx < 0 || sx >= f.W {
 				continue
 			}
@@ -93,7 +134,7 @@ func Square(f Frame, x, y, side, size int) []byte {
 				k := min(sy/2, f.H/2-1)*(f.W/2) + min(sx/2, f.W/2-1)
 				u, v = float64(f.U[k])-128, float64(f.V[k])-128
 			}
-			o := (j*size + i) * 3
+			o := (j*width + i) * 3
 			out[o], out[o+1], out[o+2] = clamp8(c+2.112*u), clamp8(c-0.213*u-0.533*v), clamp8(c+1.793*v)
 		}
 	}

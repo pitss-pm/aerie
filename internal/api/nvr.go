@@ -109,13 +109,13 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/events/{id}/clip.mp4", a.eventClip},
 		{"DELETE /api/events/{id}", a.deleteEvent},
 		{"GET /live/mse/api/ws", a.mse},
-		{"GET /aerie/settings", a.page(web.SettingsPage)},
-		{"GET /aerie/mesh", a.page(web.MeshPage)},
+		// The old addresses of pages that are now part of the app.
+		{"GET /aerie/settings", a.appPage("/settings")},
+		{"GET /aerie/mesh", a.appPage("/mesh")},
 		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/aerie/#/settings?tab=storage", http.StatusFound) // the React Settings tab
 		}},
 		{"GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8")},
-		{"GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8")},
 		{"GET /aerie/logo.svg", a.asset(web.Logo, "image/svg+xml")},
 	} {
 		// The settings API and the pages need a sign in; static files do not.

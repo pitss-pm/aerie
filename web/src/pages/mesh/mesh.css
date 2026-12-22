@@ -4,7 +4,7 @@
   --m-in: #257de0;
   --m-out: #f47230;
   --m-link: #00a888;
-  --m-accent: #14b8a6;
+  --m-accent: var(--accent-500);
   --m-accent-bar: #257de0;
   --m-ok: #15803d;
   --m-bad: #dc2626;
@@ -36,7 +36,7 @@
   --m-in: #38bdf8;
   --m-out: #fb923c;
   --m-link: #2dd4bf;
-  --m-accent: #2dd4bf;
+  --m-accent: var(--accent-400);
   --m-accent-bar: #338ced;
   --m-ok: #4ade80;
   --m-bad: #f87171;
@@ -73,11 +73,11 @@
 .mesh-tile { height: 100%; }
 .mesh-tile-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .mesh-tile-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; font-size: 18px; flex: none; }
-.mesh-tile-teal .mesh-tile-icon { background: #14b8a61f; color: #0f766e; }
+.mesh-tile-teal .mesh-tile-icon { background: rgba(20, 184, 166, 0.12); color: #0f766e; }
 .mesh-tile-blue .mesh-tile-icon { background: #3b82f61f; color: #1d4ed8; }
 .mesh-tile-green .mesh-tile-icon { background: #22c55e1f; color: #15803d; }
 .mesh-tile-amber .mesh-tile-icon { background: #f59e0b1f; color: #b45309; }
-:root[data-theme="dark"] .mesh-tile-teal .mesh-tile-icon { background: #14b8a626; color: #5eead4; }
+:root[data-theme="dark"] .mesh-tile-teal .mesh-tile-icon { background: rgba(20, 184, 166, 0.15); color: #5eead4; }
 :root[data-theme="dark"] .mesh-tile-blue .mesh-tile-icon { background: #3b82f626; color: #93c5fd; }
 :root[data-theme="dark"] .mesh-tile-green .mesh-tile-icon { background: #22c55e26; color: #86efac; }
 :root[data-theme="dark"] .mesh-tile-amber .mesh-tile-icon { background: #f59e0b26; color: #fcd34d; }
