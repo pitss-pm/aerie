@@ -80,6 +80,7 @@ type Node struct {
 
 	trackMu  sync.Mutex
 	trackers map[string]*track.Tracker
+	looks    map[string]look // by track ID, under trackMu
 	// best is the score of each live event's picture; guarded by trackMu, as
 	// the trackers and the detector queues are.
 	best         map[string]float64
@@ -164,6 +165,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	})
 	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
+	n.looks = map[string]look{}
 	n.best, n.objectQueues = map[string]float64{}, map[string]chan objectJob{}
 	n.sounds, n.ptz = map[string]*soundState{}, map[string]ptzEntry{}
 	if url := cfg.Node.Detector.URL; url != "" {

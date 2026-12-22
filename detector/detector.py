@@ -4,6 +4,9 @@
 It runs inside the Frigate image, which carries OpenVINO, the model and the
 label map. POST /detect takes a 300x300 BGR picture as raw bytes and answers
 {"objects": [[label, score, x1, y1, x2, y2], ...]} with coordinates from 0 to 1.
+
+With a re-identification model (see fetch-reid.sh), POST /embed takes a 128x256
+(width x height) BGR picture of a person and answers {"embedding": [...]}.
 """
 import json
 import os
@@ -18,7 +21,10 @@ LABELS = os.environ.get("LABELS", "/openvino-model/coco_91cl_bkgr.txt")
 DEVICE = os.environ.get("DEVICE", "AUTO")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "5090"))
+REID_MODEL = os.environ.get("REID_MODEL", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                      "models", "person-reidentification-retail-0288.xml"))
 SIZE = 300
+PERSON = (256, 128)  # height, width
 
 with open(LABELS) as f:
     labels = [line.strip() for line in f]
@@ -29,6 +35,17 @@ if DEVICE == "AUTO":
 compiled = core.compile_model(core.read_model(MODEL), DEVICE)
 request = compiled.create_infer_request()
 lock = threading.Lock()  # one request object, one picture at a time
+reid = None
+if os.path.exists(REID_MODEL):
+    reid = core.compile_model(core.read_model(REID_MODEL), DEVICE).create_infer_request()
+reid_lock = threading.Lock()
+
+
+def embed(raw):
+    picture = np.frombuffer(raw, np.uint8).reshape(1, *PERSON, 3)
+    picture = picture.transpose(0, 3, 1, 2).astype(np.float32)  # the model takes NCHW
+    with reid_lock:
+        return [float(v) for v in next(iter(reid.infer({0: picture}).values())).reshape(-1)]
 
 
 def detect(raw):
@@ -61,6 +78,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
+        if self.path == "/embed" and reid is not None and length == PERSON[0] * PERSON[1] * 3:
+            self.reply(200, {"embedding": embed(self.rfile.read(length))})
+            return
         if self.path != "/detect" or length != SIZE * SIZE * 3:
             self.close_connection = True
             self.reply(400, {"error": "expected a 300x300 BGR picture at /detect"})
@@ -71,5 +91,6 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-print(f"detector: {os.path.basename(MODEL)} on {DEVICE}, listening on {HOST}:{PORT}", flush=True)
+print(f"detector: {os.path.basename(MODEL)} on {DEVICE}, listening on {HOST}:{PORT}"
+      f"{', with re-identification' if reid else ''}", flush=True)
 ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

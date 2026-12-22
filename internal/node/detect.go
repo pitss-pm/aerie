@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"strings"
 	"time"
@@ -237,6 +239,9 @@ func (n *Node) follow(camera string, at time.Time, frame []byte, w, h int, dets 
 		tr := change.Track
 		if change.Type == track.Ended {
 			n.bestForget(tr.ID)
+			n.trackMu.Lock()
+			delete(n.looks, tr.ID)
+			n.trackMu.Unlock()
 			e, ok := n.events.End(tr)
 			if !ok {
 				n.faceForget(tr.ID)
@@ -263,6 +268,9 @@ func (n *Node) follow(camera string, at time.Time, frame []byte, w, h int, dets 
 		} else if n.faceDue(e.ID, at) && facesLookAt(e.Label) {
 			n.enqueueFace(camera, e.ID, at, frame, w, h)
 		}
+		if tr.Misses == 0 && tr.Label == "person" {
+			n.lookAt(tr.ID, at, frameOf(frame, w, h), tr.Box)
+		}
 		if tr.Misses == 0 && n.better(e.ID, tr.Score) {
 			img := imageOf(frameOf(frame, w, h))
 			n.events.SetPicture(e.ID, jpegOf(img, around(tr.Box)), jpegOf(img, img.Bounds()))
@@ -275,21 +283,76 @@ func (n *Node) follow(camera string, at time.Time, frame []byte, w, h int, dets 
 const personsSeen = 3 * time.Second
 
 // persons is how many people the object detector sees on a camera now.
-func (n *Node) persons(camera string, now time.Time) int {
+func (n *Node) persons(camera string, now time.Time) int { return len(n.inView(camera, now)) }
+
+// inView lists the tracks of the people on a camera now.
+func (n *Node) inView(camera string, now time.Time) []string {
 	n.trackMu.Lock()
 	defer n.trackMu.Unlock()
 	tracker := n.trackers[camera]
 	if tracker == nil {
-		return 0
+		return nil
 	}
-	count := 0
-	for _, t := range tracker.Tracks() {
+	var ids []string
+	for id, t := range tracker.Tracks() {
 		if t.Label == "person" && t.Hits >= track.DefaultConfig().MinInitialized &&
 			t.TopScore >= n.cfg.Node.Detector.Threshold && now.Sub(t.Updated) < personsSeen {
-			count++
+			ids = append(ids, id)
 		}
 	}
-	return count
+	return ids
+}
+
+// known tags the identified people on a camera now; see identities.
+func (n *Node) known(camera string, now time.Time) []string {
+	return n.identities(now)[camera]
+}
+
+// identities tags the people on this node's cameras who can be told apart, by
+// face or by appearance, so that someone seen by several cameras of a group is
+// counted once. Faces that were not named are left out: one person can have
+// several such clusters.
+func (n *Node) identities(now time.Time) map[string][]string {
+	n.trackMu.Lock()
+	cameras := make([]string, 0, len(n.trackers))
+	for camera := range n.trackers {
+		cameras = append(cameras, camera)
+	}
+	n.trackMu.Unlock()
+	var seen []sighting
+	for _, camera := range cameras {
+		for _, id := range n.inView(camera, now) {
+			s := sighting{camera: camera, track: id}
+			if e, ok := n.events.Get(id); ok { // an event has the ID of its track
+				name, best := "", 0.0
+				for _, f := range e.Faces {
+					if f.Known && f.Name != "" && f.Score >= best {
+						name, best = f.Name, f.Score
+					}
+				}
+				if name != "" {
+					s.name = n.personTag(name)
+				}
+			}
+			n.trackMu.Lock()
+			s.vec = n.looks[id].vec
+			n.trackMu.Unlock()
+			seen = append(seen, s)
+		}
+	}
+	return match(seen, n.cfg.Node.Detector.SamePerson)
+}
+
+// personTag stands for a name in heartbeats, which anyone on the network can
+// read. It is the same on every node of the mesh, whose libraries give one
+// person different IDs.
+func (n *Node) personTag(name string) string {
+	b := []byte("person:" + strings.ToLower(strings.TrimSpace(name)))
+	if n.mesh != nil {
+		return hex.EncodeToString(n.mesh.Keys().Sign(b)[:8])
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
 }
 
 // facesLookAt tells whether an event of this kind can show a face.

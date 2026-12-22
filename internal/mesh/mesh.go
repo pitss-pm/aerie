@@ -122,6 +122,8 @@ type Load struct {
 	Motion []string `json:"motion,omitempty"`
 	// Persons is how many people are in view, by camera, where there are any.
 	Persons map[string]int `json:"persons,omitempty"`
+	// Known tags the identified people among them.
+	Known map[string][]string `json:"known,omitempty"`
 	// Buffers is what each camera holds in memory.
 	Buffers map[string]Buffer `json:"buffers,omitempty"`
 	// UploadQueues is what each camera still has to upload.

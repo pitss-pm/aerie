@@ -321,6 +321,26 @@ describe("LiveCameraModal", () => {
     expect(modal.getByRole("button", { name: "Hide stream stats" })).toBeInTheDocument();
   });
 
+  it("tags how many people are in view", () => {
+    stubModalFetch();
+    const two: LiveCamera = { ...hereCamera, overview: { ...hereCamera.overview!, persons: 2 } };
+    const first = renderModal(two);
+    expect(first.modal.getByLabelText("2 people in view")).toHaveTextContent("2");
+    cleanup();
+
+    clearAudioCache();
+    FakeWebSocket.instances = [];
+    const one: LiveCamera = { ...hereCamera, overview: { ...hereCamera.overview!, persons: 1 } };
+    const second = renderModal(one);
+    expect(second.modal.getByLabelText("1 person in view")).toHaveTextContent("1");
+  });
+
+  it("shows no person tag without people", () => {
+    stubModalFetch();
+    const { modal } = renderModal(hereCamera);
+    expect(modal.queryByLabelText(/in view/)).toBeNull();
+  });
+
   it("shows an offline camera without stream or snapshot controls", () => {
     stubModalFetch();
     const { modal } = renderModal(offlineCamera);
