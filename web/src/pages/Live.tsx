@@ -32,7 +32,8 @@ import { useFullscreen } from "../hooks/useFullscreen";
 import LiveCameraCard from "../components/LiveCameraCard";
 import LiveCameraModal from "../components/LiveCameraModal";
 import { count } from "../lib/format";
-import { playableHere, prettyCameraName, tileState, type Notify, type TileState } from "../lib/live";
+import PersonCount from "../components/PersonCount";
+import { groupCameras, playableHere, prettyCameraName, tileState, type LiveCamera, type Notify, type TileState } from "../lib/live";
 
 type Density = "compact" | "comfortable" | "large";
 type Filter = "all" | "here" | "nothere";
@@ -114,7 +115,7 @@ const columns: Record<Density, { xs: number; sm?: number; md?: number; lg?: numb
 // (`#/?camera=<name>`) so it can be linked to and Back closes it.
 export default function Live() {
   const { token } = theme.useToken();
-  const { cameras, error, overviewError, overviewReady, loading, refresh } = useLiveCameras();
+  const { cameras, groups, error, overviewError, overviewReady, loading, refresh } = useLiveCameras();
   const [searchParams, setSearchParams] = useSearchParams();
   const expanded = searchParams.get("camera") || undefined;
   const [query, setQuery] = useState("");
@@ -231,6 +232,8 @@ export default function Live() {
     });
   }, [cameras, filter, query]);
 
+  const sections = useMemo(() => groupCameras(shown, groups), [shown, groups]);
+
   const shellStyle = fullscreen
     ? { background: token.colorBgLayout, padding: 16, overflow: "auto", height: "100vh", boxSizing: "border-box" as const }
     : undefined;
@@ -311,6 +314,23 @@ export default function Live() {
   ].join(" · ");
   const unknownCamera = Boolean(expanded && !liveCamera);
   const cols = { ...columns[density], xs: effectiveLayout === "grid" ? 12 : 24 };
+
+  const wall = (list: LiveCamera[]) => (
+    <Row gutter={[16, 16]}>
+      {list.map((c) => (
+        <Col key={c.name} {...cols} className="live-card-col">
+          <LiveCameraCard
+            camera={c}
+            expanded={expanded === c.name}
+            autoLive={autoLive}
+            overviewReady={overviewReady}
+            onExpand={openCamera}
+            onNotify={notify}
+          />
+        </Col>
+      ))}
+    </Row>
+  );
 
   return (
     <ConfigProvider getPopupContainer={topLayerContainer}>
@@ -459,20 +479,22 @@ export default function Live() {
             </Button>
           </Empty>
         ) : (
-          <Row gutter={[16, 16]}>
-            {shown.map((c) => (
-              <Col key={c.name} {...cols} className="live-card-col">
-                <LiveCameraCard
-                  camera={c}
-                  expanded={expanded === c.name}
-                  autoLive={autoLive}
-                  overviewReady={overviewReady}
-                  onExpand={openCamera}
-                  onNotify={notify}
-                />
-              </Col>
-            ))}
-          </Row>
+          sections.length === 0 ? (
+            wall(shown)
+          ) : (
+            sections.map((g) => (
+              <section key={g.name} className="live-group" aria-label={`Group ${g.name}`}>
+                <div className="live-group-head">
+                  <Typography.Title level={5} style={{ margin: 0 }}>
+                    {g.name}
+                  </Typography.Title>
+                  <Tag icon={<VideoCameraOutlined />}>{count(g.cameras.length, "camera")}</Tag>
+                  <PersonCount count={g.persons} />
+                </div>
+                {wall(g.cameras)}
+              </section>
+            ))
+          )
         )}
 
         {liveCamera && <LiveCameraModal camera={liveCamera} onClose={() => openCamera(undefined)} />}

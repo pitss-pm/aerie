@@ -270,6 +270,28 @@ func (n *Node) follow(camera string, at time.Time, frame []byte, w, h int, dets 
 	}
 }
 
+// personsSeen is how long a person stays counted after last being seen; an
+// object that keeps still is looked at once every idleLook.
+const personsSeen = 3 * time.Second
+
+// persons is how many people the object detector sees on a camera now.
+func (n *Node) persons(camera string, now time.Time) int {
+	n.trackMu.Lock()
+	defer n.trackMu.Unlock()
+	tracker := n.trackers[camera]
+	if tracker == nil {
+		return 0
+	}
+	count := 0
+	for _, t := range tracker.Tracks() {
+		if t.Label == "person" && t.Hits >= track.DefaultConfig().MinInitialized &&
+			t.TopScore >= n.cfg.Node.Detector.Threshold && now.Sub(t.Updated) < personsSeen {
+			count++
+		}
+	}
+	return count
+}
+
 // facesLookAt tells whether an event of this kind can show a face.
 func facesLookAt(label string) bool { return label == "person" || label == "motion" }
 

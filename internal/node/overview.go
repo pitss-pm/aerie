@@ -113,6 +113,12 @@ func (n *Node) load() *mesh.Load {
 		if n.motion.Active(name) {
 			l.Motion = append(l.Motion, name)
 		}
+		if c := n.persons(name, time.Now()); c > 0 {
+			if l.Persons == nil {
+				l.Persons = map[string]int{}
+			}
+			l.Persons[name] = c
+		}
 	}
 	sort.Strings(l.Motion)
 	return l
@@ -139,6 +145,8 @@ type Overview struct {
 	Uploads     upload.Activity  `json:"uploads"`
 	PoolVersion int64            `json:"pool_version"`
 	Discovery   OverviewSearch   `json:"discovery"`
+	// Groups are this node's camera groups, by name.
+	Groups map[string][]string `json:"groups,omitempty"`
 }
 
 // OverviewSearch is the state of looking for cameras.
@@ -178,6 +186,8 @@ type OverviewCamera struct {
 	Active string `json:"active"` // who does
 	Rate   int64  `json:"rate"`
 	Motion bool   `json:"motion"`
+	// Persons is how many people are in view.
+	Persons int `json:"persons"`
 	// Known only on the node itself.
 	FPS    float64 `json:"fps"`
 	Error  string  `json:"error,omitempty"`
@@ -218,7 +228,7 @@ func (n *Node) Overview() Overview {
 	for _, q := range activity.Cameras {
 		byCamera[q.Camera] = q
 	}
-	o := Overview{Node: n.cfg.Node.ID, Mesh: n.mesh != nil, PoolVersion: pool.Version, Nodes: []OverviewNode{}, Cameras: []OverviewCamera{}, Uploads: activity}
+	o := Overview{Node: n.cfg.Node.ID, Mesh: n.mesh != nil, PoolVersion: pool.Version, Nodes: []OverviewNode{}, Cameras: []OverviewCamera{}, Uploads: activity, Groups: n.Extras().Groups}
 	var members []mesh.Member
 	if n.mesh != nil {
 		o.Settling, o.Timeout = n.mesh.Settling(), n.cfg.Mesh.FailureTimeout.D().Seconds()
@@ -227,6 +237,7 @@ func (n *Node) Overview() Overview {
 		members = []mesh.Member{{Advert: n.advert(), Self: true, FirstSeen: n.started, LastSeen: time.Now()}}
 	}
 	active, rate, moving := map[string]string{}, map[string]int64{}, map[string]bool{}
+	persons := map[string]int{}
 	for i, m := range members { // sorted by id: the first one leads
 		on := OverviewNode{ID: m.ID, Self: m.Self, Up: time.Since(m.FirstSeen).Seconds(), Seen: time.Since(m.LastSeen).Seconds(),
 			Weight: m.Weight, MaxCameras: m.MaxCameras, FFmpeg: m.FFmpeg, Draining: m.Draining, Leader: i == 0,
@@ -247,12 +258,16 @@ func (n *Node) Overview() Overview {
 			for _, c := range m.Load.Motion {
 				moving[c] = true
 			}
+			// Two nodes on one camera during a handover see the same people.
+			for c, v := range m.Load.Persons {
+				persons[c] = max(persons[c], v)
+			}
 		}
 	}
 	for _, c := range st.Cameras {
 		pc, ok := pool.Cameras[c.Name]
 		oc := OverviewCamera{Name: c.Name, Owner: c.Owner, Active: active[c.Name], Rate: rate[c.Name],
-			Motion: moving[c.Name], On: ok && pc.IsEnabled(), Upload: pc.UploadEnabled()}
+			Motion: moving[c.Name], Persons: persons[c.Name], On: ok && pc.IsEnabled(), Upload: pc.UploadEnabled()}
 		if c.Buffer != nil {
 			oc.MemoryBytes, oc.PendingBytes, oc.PendingSegments = c.Buffer.MemoryBytes, c.Buffer.PendingBytes, c.Buffer.PendingCount
 		}

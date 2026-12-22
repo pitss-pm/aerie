@@ -18,6 +18,7 @@ import {
 import MsePlayer from "./MsePlayer";
 import StillPreview from "./StillPreview";
 import LiveStreamStats from "./LiveStreamStats";
+import PersonCount from "./PersonCount";
 import LiveContextMenu, { LiveMoreMenu } from "./LiveContextMenu";
 import { useAutoLive } from "../hooks/useAutoLive";
 import { useDocumentVisible, useInView } from "../hooks/useVisibility";
@@ -376,6 +377,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     <span className="cam-chip">{stateLabel}</span>
                     <span className="cam-chip">{fps != null ? `${fps.toFixed(1)} fps` : "– fps"}</span>
                     <span className="cam-chip">{ov ? formatRate(ov.rate) : "–"}</span>
+                    <PersonCount count={ov?.persons} />
                     {ov?.motion && (
                       <span className="cam-chip cam-motion">
                         <ThunderboltOutlined /> motion
@@ -436,6 +438,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     <>
                       <span className="cam-chip">{elsewhereChip}</span>
                       {ov && <span className="cam-chip">{formatRate(ov.rate)}</span>}
+                      <PersonCount count={ov?.persons} />
                       {ov?.motion && (
                         <span className="cam-chip cam-motion">
                           <ThunderboltOutlined /> motion

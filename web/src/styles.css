@@ -307,6 +307,11 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 .cam-chip-action .ant-btn { color: #e2e8f0 !important; width: 22px; height: 20px; min-width: 22px; }
 .cam-chip-action .ant-btn:hover { background: #ffffff26 !important; }
 
+.cam-chip.cam-persons { background: #1d4ed8cc; color: #fff; }
+.live-group + .live-group { margin-top: 24px; }
+.live-group-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.live-group-head .cam-chip { font-size: 12px; }
+
 /* Stream stats overlays. */
 .live-stream-stats { z-index: 5; border-radius: 8px; background: #0f172ae6; color: #e2e8f0; font-size: 11px; line-height: 1.5; box-shadow: 0 4px 14px #0006; backdrop-filter: blur(6px); }
 .live-stream-stats-compact { position: absolute; left: 8px; bottom: 34px; padding: 4px 8px; display: grid; gap: 1px; pointer-events: none; }
