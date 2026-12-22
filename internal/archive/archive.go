@@ -219,6 +219,16 @@ func endOf(l []entry, i int) int64 {
 // Range lists a camera's recordings that overlap [from, to], oldest first.
 // Where two nodes recorded the same time, the overlap is listed once.
 func (a *Archive) Range(camera string, from, to time.Time) []Recording {
+	return a.rangeOf(camera, from, to, false)
+}
+
+// RangeNow also lists the recording still being written, up to now, so that
+// what has just happened can be played before its file is finished.
+func (a *Archive) RangeNow(camera string, from, to time.Time) []Recording {
+	return a.rangeOf(camera, from, to, true)
+}
+
+func (a *Archive) rangeOf(camera string, from, to time.Time, open bool) []Recording {
 	f, t := from.UnixMilli(), to.UnixMilli()
 	var all []entry
 	a.mu.RLock()
@@ -236,10 +246,14 @@ func (a *Archive) Range(camera string, from, to time.Time) []Recording {
 	}
 	if r := a.ring(camera); r != nil {
 		for _, s := range r.Segments() {
-			if st := s.Start.UnixMilli(); s.State != "open" && !stored[st] && st <= t {
-				e := entry{start: st, end: s.End.UnixMilli(), size: s.Size, motion: -1}
+			if st := s.Start.UnixMilli(); (open || s.State != "open") && !stored[st] && st <= t {
+				end := s.End
+				if s.State == "open" {
+					end = time.Now()
+				}
+				e := entry{start: st, end: end.UnixMilli(), size: s.Size, motion: -1}
 				if a.motion != nil {
-					e.motion = motionOf(a.motion(camera, s.Start, s.End))
+					e.motion = motionOf(a.motion(camera, s.Start, end))
 				}
 				all = append(all, e)
 			}
@@ -282,9 +296,13 @@ func (a *Archive) Read(ctx context.Context, camera string, start time.Time) ([]b
 	if r := a.ring(camera); r != nil {
 		for _, s := range r.Segments() {
 			// A file in storage may hold more than the segment it starts with.
-			if s.Start.UnixMilli() == ms && s.State != "open" && (!found || s.Size == size) {
+			if s.Start.UnixMilli() == ms && (!found || s.Size == size) {
 				if seg := r.Segment(s.Seq); seg != nil {
-					return io.ReadAll(seg.Reader())
+					b, err := io.ReadAll(seg.Reader())
+					if s.State == "open" {
+						b = b[:len(b)-len(b)%188] // it may end mid packet
+					}
+					return b, err
 				}
 			}
 		}

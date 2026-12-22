@@ -24,6 +24,7 @@ import (
 	"aerie/internal/archive"
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/detect"
 	"aerie/internal/event"
 	"aerie/internal/faces"
 	"aerie/internal/memory"
@@ -75,8 +76,14 @@ type Node struct {
 
 	trackMu  sync.Mutex
 	trackers map[string]*track.Tracker
-	extrasMu sync.Mutex
-	extras   config.ExtraSetting
+	// best is the score of each live event's picture; guarded by trackMu, as
+	// the trackers and the detector queues are.
+	best         map[string]float64
+	objectQueues map[string]chan objectJob
+	detector     *detect.Remote
+	detectorDown atomic.Int64 // unix nanoseconds until which motion stands in
+	extrasMu     sync.Mutex
+	extras       config.ExtraSetting
 
 	// Face library and the worker that matches faces from event frames.
 	faceLib  *faces.Library
@@ -105,8 +112,8 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	} else if kept != nil {
 		pool = *kept
 	}
-	n.pool = &pool
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	n.pool = &pool
 	if cfg.Saved.Extras != nil {
 		n.extras = *cfg.Saved.Extras
 	}
@@ -131,8 +138,15 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.store.OnSegmentClosed(up.Enqueue)
 	n.sys = sysload.New()
 	n.events = event.New(500, 24*time.Hour)
+	n.events.OnCovered(func(camera string, from, to time.Time) bool {
+		return len(n.arc.RangeNow(camera, from, to)) > 0
+	})
 	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
+	n.best, n.objectQueues = map[string]float64{}, map[string]chan objectJob{}
+	if url := cfg.Node.Detector.URL; url != "" {
+		n.detector = detect.NewRemote(url)
+	}
 	n.motion = motion.NewTracker(log)
 	n.motion.OnFrame(n.detected)
 	up.OnMotion(n.motion.Lag, n.motion.Count)
@@ -161,6 +175,8 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.sys.Run(ctx)
 	go n.measure(ctx)
 	go n.discoverLoop(ctx)
+	saved := make(chan struct{})
+	go func() { defer close(saved); n.keepEvents(ctx) }()
 
 	var meshChanged <-chan struct{}
 	if n.mesh != nil {
@@ -185,7 +201,9 @@ func (n *Node) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return n.shutdown(upCtx)
+			err := n.shutdown(upCtx)
+			<-saved // the events are written once more on the way out
+			return err
 		case <-meshChanged:
 		case <-n.poolCh:
 		case <-t.C:

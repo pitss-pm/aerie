@@ -11,7 +11,8 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
 - **Motion** (`internal/motion`) finds the boxes that changed. It is the gate:
   the expensive work only runs when something moves. Frames while the motion
   average is calibrating, at startup or after a light change such as night
-  vision, are learned without reporting boxes or creating events.
+  vision, and those after it until one is clean (at most 15), are learned
+  without reporting boxes or creating events.
 - **Detection** (`internal/detect`) turns a picture into objects. A `Model`
   is pluggable: it takes an NCHW float picture and returns raw tensors, which
   are decoded from YOLO v5/v8 output, filtered and merged by NMS. When no
@@ -28,6 +29,45 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
   (`faces`: person id, name, known flag, match score) with an optional `face`
   filter. Faces and the people counter are described in
   [docs/FACES.md](FACES.md).
+
+## Object detector
+
+Without one, motion boxes are the detections. With one, objects are looked for
+where something moved and where objects are already followed, and only they
+become events:
+
+```yaml
+node:
+  detector:
+    url: http://127.0.0.1:5090
+    labels: [person, bicycle, car, motorcycle, dog, cat]  # the default
+    min_score: 0.5   # least score a detection is followed with
+    threshold: 0.7   # score an object must reach to become an event
+```
+
+`detector/detector.py` is that server. It needs OpenVINO and an SSD model, both
+of which the Frigate image carries, so it can run from that image:
+
+```bash
+docker run -d --name aerie-detector --restart unless-stopped \
+  --network host --device /dev/dri -v ./detector:/detector:ro \
+  --entrypoint python3 ghcr.io/blakeblackshear/frigate:stable /detector/detector.py
+```
+
+It listens on 127.0.0.1:5090 and uses the GPU when there is one (`DEVICE`,
+`HOST`, `PORT`, `MODEL` and `LABELS` override that). While it does not answer,
+motion events are kept instead.
+
+## Events, pictures and clips
+
+An event's pictures are those of its best score. Faces are looked for in a
+full-size picture decoded from the video in memory, in the upper part of the
+person. A clip is the recordings from 5 seconds before the event to 5 seconds
+after it, including the file still being written.
+
+Ended events are saved once a minute, and on shutdown, to the storage that
+holds the recordings (Google Drive, S3 or disk), with their thumbnails. Other
+storage types keep events in memory only.
 
 ## API
 
@@ -131,9 +171,8 @@ Lowering a memory limit uploads what is waiting first.
 
 ## Not implemented yet
 
-- Object models: a `Model` backend that runs a network in Go is not set up,
-  so detections are motion boxes for now. The decode/letterbox/NMS code is
-  ready for YOLO output.
+- Object models run in Go: detection uses the separate detector above. The
+  decode/letterbox/NMS code is ready for a YOLO `Model` backend.
 - Zones from the configuration are not drawn on events yet.
 - Review items, saved clips and the explore/search pages.
 - Face recognition uses the pure-Go cascade and patch embedding described in

@@ -184,12 +184,83 @@ type Store struct {
 	ttl    time.Duration
 	subs   map[chan Message]bool
 	now    func() time.Time
+	// covered tells whether the recordings hold a time range.
+	covered func(camera string, from, to time.Time) bool
+	changes uint64
 }
 
 // New returns a store of at most keep events that drops events older than ttl
 // (0 keeps them until the count does).
 func New(keep int, ttl time.Duration) *Store {
 	return &Store{events: map[string]*Event{}, keep: max(keep, 1), ttl: ttl, subs: map[chan Message]bool{}, now: time.Now}
+}
+
+// OnCovered sets how the store learns whether an event can be played: it is
+// asked each time, as recordings arrive and are deleted. f must not use the
+// store.
+func (s *Store) OnCovered(f func(camera string, from, to time.Time) bool) {
+	s.mu.Lock()
+	s.covered = f
+	s.mu.Unlock()
+}
+
+// seen brings an event's has_clip up to date before it is handed out.
+func (s *Store) seen(e *Event) {
+	if s.covered == nil {
+		return
+	}
+	from := time.UnixMilli(int64(e.StartTime * 1000))
+	to := s.now()
+	if e.EndTime != nil {
+		to = time.UnixMilli(int64(*e.EndTime * 1000))
+	}
+	e.HasClip = e.HasClip || s.covered(e.Camera, from, to)
+}
+
+// Changes counts what happened, to tell whether there is anything to save.
+func (s *Store) Changes() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changes
+}
+
+// Saved is an event with its thumbnail, as kept between restarts.
+type Saved struct {
+	Event
+	Thumbnail []byte `json:"picture,omitempty"`
+}
+
+// Export lists the ended events, oldest first.
+func (s *Store) Export() []Saved {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []Saved{}
+	for _, id := range s.order {
+		if e := s.events[id]; e != nil && e.EndTime != nil {
+			out = append(out, Saved{Event: *e, Thumbnail: e.Thumbnail})
+		}
+	}
+	return out
+}
+
+// Import adds events saved earlier, before those seen since. Their snapshot is
+// the thumbnail: whole pictures are not kept.
+func (s *Store) Import(list []Saved) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var older []string
+	for _, v := range list {
+		if v.ID == "" || v.EndTime == nil || s.events[v.ID] != nil {
+			continue
+		}
+		e := v.Event
+		e.Thumbnail, e.Snapshot = v.Thumbnail, v.Thumbnail
+		e.HasSnapshot = len(v.Thumbnail) > 0
+		s.events[e.ID] = &e
+		older = append(older, e.ID)
+	}
+	s.order = append(older, s.order...)
+	s.trimLocked()
 }
 
 // SetLimits changes how many events are kept and for how long.
@@ -215,6 +286,9 @@ func (s *Store) Subscribe() (messages <-chan Message, cancel func()) {
 }
 
 func (s *Store) publishLocked(m Message) {
+	s.changes++
+	s.seen(&m.Before)
+	s.seen(&m.After)
 	for ch := range s.subs {
 		select {
 		case ch <- m:
@@ -397,7 +471,9 @@ func (s *Store) Get(id string) (Event, bool) {
 	if !ok {
 		return Event{}, false
 	}
-	return *e, true
+	c := *e
+	s.seen(&c)
+	return c, true
 }
 
 // List returns the events that pass the filter, newest first unless the
@@ -414,8 +490,12 @@ func (s *Store) ListPage(f Filter) ([]Event, int) {
 	defer s.mu.Unlock()
 	all := make([]Event, 0, len(s.order))
 	for i := len(s.order) - 1; i >= 0; i-- {
-		if e := s.events[s.order[i]]; e != nil && f.keep(*e) {
-			all = append(all, *e)
+		if e := s.events[s.order[i]]; e != nil {
+			c := *e
+			s.seen(&c)
+			if f.keep(c) {
+				all = append(all, c)
+			}
 		}
 	}
 	total := len(all)
@@ -454,6 +534,7 @@ func (s *Store) Delete(id string) bool {
 		return false
 	}
 	delete(s.events, id)
+	s.changes++
 	s.order = slices.DeleteFunc(s.order, func(v string) bool { return v == id })
 	return true
 }

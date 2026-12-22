@@ -247,6 +247,9 @@ func (a *nvrAPI) eventThumbnail(w http.ResponseWriter, r *http.Request) { a.even
 // eventSnapshot answers GET /api/events/{id}/snapshot.jpg.
 func (a *nvrAPI) eventSnapshot(w http.ResponseWriter, r *http.Request) { a.eventPicture(w, r, true) }
 
+// clipPadding is what an event's clip shows before and after it.
+const clipPadding = 5 * time.Second
+
 // eventClip answers GET /api/events/{id}/clip.mp4 with the recordings of the
 // event as one MP4.
 func (a *nvrAPI) eventClip(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +262,7 @@ func (a *nvrAPI) eventClip(w http.ResponseWriter, r *http.Request) {
 	if from.IsZero() {
 		from = time.UnixMilli(int64(e.StartTime * 1000))
 	}
+	from = from.Add(-clipPadding)
 	if to.IsZero() {
 		if e.EndTime != nil {
 			to = time.UnixMilli(int64(*e.EndTime * 1000))
@@ -266,7 +270,7 @@ func (a *nvrAPI) eventClip(w http.ResponseWriter, r *http.Request) {
 			to = time.Now()
 		}
 	}
-	a.writeClip(w, r, e.Camera, from, to, false)
+	a.writeClip(w, r, e.Camera, from, to.Add(clipPadding), false)
 }
 
 // deleteEvent answers DELETE /api/events/{id}.
