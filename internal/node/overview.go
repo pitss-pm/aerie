@@ -5,6 +5,7 @@ import (
 	"context"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,6 +110,7 @@ func (n *Node) load() *mesh.Load {
 	if total, free, err := upload.DiskSpace(folder); err == nil {
 		l.DiskTotal, l.DiskFree = total, free
 	}
+	identified := n.identities(time.Now())
 	for name := range l.Cameras {
 		if n.motion.Active(name) {
 			l.Motion = append(l.Motion, name)
@@ -118,6 +120,12 @@ func (n *Node) load() *mesh.Load {
 				l.Persons = map[string]int{}
 			}
 			l.Persons[name] = c
+		}
+		if tags := identified[name]; len(tags) > 0 {
+			if l.Known == nil {
+				l.Known = map[string][]string{}
+			}
+			l.Known[name] = tags
 		}
 	}
 	sort.Strings(l.Motion)
@@ -188,6 +196,8 @@ type OverviewCamera struct {
 	Motion bool   `json:"motion"`
 	// Persons is how many people are in view.
 	Persons int `json:"persons"`
+	// Known tags the identified people among them.
+	Known []string `json:"known,omitempty"`
 	// Known only on the node itself.
 	FPS    float64 `json:"fps"`
 	Error  string  `json:"error,omitempty"`
@@ -237,7 +247,7 @@ func (n *Node) Overview() Overview {
 		members = []mesh.Member{{Advert: n.advert(), Self: true, FirstSeen: n.started, LastSeen: time.Now()}}
 	}
 	active, rate, moving := map[string]string{}, map[string]int64{}, map[string]bool{}
-	persons := map[string]int{}
+	persons, known := map[string]int{}, map[string][]string{}
 	for i, m := range members { // sorted by id: the first one leads
 		on := OverviewNode{ID: m.ID, Self: m.Self, Up: time.Since(m.FirstSeen).Seconds(), Seen: time.Since(m.LastSeen).Seconds(),
 			Weight: m.Weight, MaxCameras: m.MaxCameras, FFmpeg: m.FFmpeg, Draining: m.Draining, Leader: i == 0,
@@ -262,12 +272,17 @@ func (n *Node) Overview() Overview {
 			for c, v := range m.Load.Persons {
 				persons[c] = max(persons[c], v)
 			}
+			for c, tags := range m.Load.Known {
+				known[c] = append(known[c], tags...)
+				slices.Sort(known[c])
+				known[c] = slices.Compact(known[c])
+			}
 		}
 	}
 	for _, c := range st.Cameras {
 		pc, ok := pool.Cameras[c.Name]
 		oc := OverviewCamera{Name: c.Name, Owner: c.Owner, Active: active[c.Name], Rate: rate[c.Name],
-			Motion: moving[c.Name], Persons: persons[c.Name], On: ok && pc.IsEnabled(), Upload: pc.UploadEnabled()}
+			Motion: moving[c.Name], Persons: persons[c.Name], Known: known[c.Name], On: ok && pc.IsEnabled(), Upload: pc.UploadEnabled()}
 		if c.Buffer != nil {
 			oc.MemoryBytes, oc.PendingBytes, oc.PendingSegments = c.Buffer.MemoryBytes, c.Buffer.PendingBytes, c.Buffer.PendingCount
 		}
