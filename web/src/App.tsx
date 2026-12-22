@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button, Drawer, Dropdown, Layout, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
@@ -18,7 +18,7 @@ import {
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { useTheme, type Mode } from "./theme";
+import { ACCENTS, useTheme, type Accent, type Mode } from "./theme";
 import StatusBar from "./components/StatusBar";
 import NotFound from "./components/NotFound";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -87,7 +87,7 @@ export default function App() {
   const narrow = useNarrow();
   const [open, setOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
-  const { dark, mode, setMode } = useTheme();
+  const { dark, mode, setMode, accent, setAccent } = useTheme();
   const contentRef = useRef<HTMLElement | null>(null);
 
   // Every route starts at the top of its own scroll pane.
@@ -104,15 +104,33 @@ export default function App() {
     document.getElementById("main")?.focus();
   };
 
-  const themeItems: MenuProps["items"] = (Object.keys(THEME_LABELS) as Mode[]).map((key) => ({
-    key,
-    label: (
-      <span className={`theme-option${mode === key ? " selected" : ""}`}>
-        <CheckOutlined aria-hidden="true" />
-        {THEME_LABELS[key]}
-      </span>
-    ),
-  }));
+  const themeOption = (selected: boolean, content: ReactNode) => (
+    <span className={`theme-option${selected ? " selected" : ""}`}>
+      <CheckOutlined aria-hidden="true" />
+      {content}
+    </span>
+  );
+  const themeItems: MenuProps["items"] = [
+    ...(Object.keys(THEME_LABELS) as Mode[]).map((key) => ({
+      key,
+      label: themeOption(mode === key, THEME_LABELS[key]),
+    })),
+    { type: "divider" },
+    {
+      type: "group",
+      label: "Accent",
+      children: (Object.keys(ACCENTS) as Accent[]).map((key) => ({
+        key: `accent:${key}`,
+        label: themeOption(
+          accent === key,
+          <>
+            <span className="theme-swatch" style={{ background: ACCENTS[key].c700 }} aria-hidden="true" />
+            {ACCENTS[key].label}
+          </>,
+        ),
+      })),
+    },
+  ];
 
   const themeMenu = (
     <Dropdown
@@ -122,9 +140,10 @@ export default function App() {
       menu={{
         items: themeItems,
         selectable: true,
-        selectedKeys: [mode],
+        selectedKeys: [mode, `accent:${accent}`],
         onClick: ({ key }) => {
-          setMode(key as Mode);
+          if (key.startsWith("accent:")) setAccent(key.slice("accent:".length) as Accent);
+          else setMode(key as Mode);
           setThemeOpen(false);
         },
       }}

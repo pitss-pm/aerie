@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { resolveAccent } from "../../test/accents";
 
-const css = readFileSync(`${process.cwd()}/src/pages/faces/faces.css`, "utf8");
+const css = resolveAccent(readFileSync(`${process.cwd()}/src/pages/faces/faces.css`, "utf8"));
 
 function luminance(hex: string): number {
   const h = hex.replace("#", "");

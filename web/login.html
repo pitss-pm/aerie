@@ -24,6 +24,12 @@
     mode = parse(localStorage.getItem("aerie-ui-theme")) || "system";
   } catch (e) {}
   var dark = mode === "dark" || (mode === "system" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  var accent = "teal";
+  try {
+    var scheme = JSON.parse(localStorage.getItem("aerie-ui-theme")).colorScheme;
+    if (/^(blue|violet|rose|orange)$/.test(scheme)) accent = scheme;
+  } catch (e) {}
+  document.documentElement.dataset.accent = accent;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
 })();
@@ -32,13 +38,21 @@
   :root {
     --bg: #f4f6f9; --panel: #ffffff; --text: #0f172a; --dim: #475569;
     --line: #e2e8f0; --accent: #0f766e; --accent-hover: #115e59; --bad: #b91c1c;
-    --focus: #0f766e;
+    --focus: #0f766e; --bright: #2dd4bf;
   }
   :root[data-theme="dark"] {
     --bg: #0b1220; --panel: #111a2b; --text: #f1f5f9; --dim: #94a3b8;
     --line: #1e293b; --accent: #0f766e; --accent-hover: #115e59; --bad: #f87171;
-    --focus: #2dd4bf;
+    --focus: var(--bright);
   }
+  :root[data-accent="blue"] { --accent: #1d4ed8; --accent-hover: #1e40af; --bright: #60a5fa; }
+  :root[data-accent="blue"]:not([data-theme="dark"]) { --focus: #1d4ed8; }
+  :root[data-accent="violet"] { --accent: #6d28d9; --accent-hover: #5b21b6; --bright: #a78bfa; }
+  :root[data-accent="violet"]:not([data-theme="dark"]) { --focus: #6d28d9; }
+  :root[data-accent="rose"] { --accent: #be123c; --accent-hover: #9f1239; --bright: #fb7185; }
+  :root[data-accent="rose"]:not([data-theme="dark"]) { --focus: #be123c; }
+  :root[data-accent="orange"] { --accent: #c2410c; --accent-hover: #9a3412; --bright: #fb923c; }
+  :root[data-accent="orange"]:not([data-theme="dark"]) { --focus: #c2410c; }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {

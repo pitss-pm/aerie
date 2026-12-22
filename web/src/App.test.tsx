@@ -200,6 +200,12 @@ describe("App shell", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Light" }));
     await waitFor(() => expect(localStorage.getItem("aerie-ui-theme")).toBe("light"));
     expect(document.documentElement.dataset.theme).toBe("light");
+
+    // The same menu picks the accent, keeping the mode.
+    await user.click(screen.getByRole("button", { name: /Theme: light\. Change theme/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Violet" }));
+    await waitFor(() => expect(document.documentElement.dataset.accent).toBe("violet"));
+    expect(localStorage.getItem("aerie-ui-theme")).toBe('{"theme":"light","colorScheme":"violet"}');
   });
 
   it("shows the hamburger and drawer on a narrow viewport with aria-expanded", async () => {

@@ -90,8 +90,8 @@ the UI in a Node stage before the Go binary.
   `aria-expanded`/`aria-controls`, visible focus rings, labeled theme menu and
   status bar `role="status" aria-live="off" aria-label="System status"`.
 - **Theme control:** the header button (`aria-label="Theme: <mode>. Change
-  theme"`, `aria-haspopup="menu"`) opens a menu with Light, Dark and System
-  and a check mark on the current mode.
+  theme"`, `aria-haspopup="menu"`) opens a menu with Light, Dark and System,
+  then the accents, with a check mark on the current mode and accent.
 - **Sign out:** the header has a sign-out link to `/api/logout`, which clears
   the session cookie and 303s to `/login`.
 - **Status bar:** on every page, in this exact order: Storage (`<name> <used> of <total> ↑
@@ -426,18 +426,24 @@ endpoints and screens.
 
 ## Theming
 
-Theme is `light`, `dark` or `system`. `main.tsx` / `ThemeProvider` read
+Theme is `light`, `dark` or `system`, with a teal (default), blue, violet, rose
+or orange accent picked from the same menu. The accent is stored as
+`colorScheme` beside the mode, set as `data-accent` on `<html>`, and its shades
+live in `src/accents.css` (`ACCENTS` in `theme.tsx` holds the ones antd needs).
+`main.tsx` / `ThemeProvider` read
 `localStorage["aerie-ui-theme"]`, then `prefers-color-scheme` in `system` mode.
 Both plain modes (`"dark"`) and a JSON theme value such as
 `{"theme":"dark","colorScheme":"blue"}` are accepted; storage access is
-guarded so private mode/sandboxed frames do not throw. The chosen mode is
-written as a plain string to `aerie-ui-theme`, which the static pages read as
+guarded so private mode/sandboxed frames do not throw. With the teal accent the
+chosen mode is written as a plain string to `aerie-ui-theme` (otherwise as
+`{theme, colorScheme}`), which the static pages read as
 well (their inline scripts parse both plain and JSON values). An inline script
 in `web/index.html` sets `data-theme` and `color-scheme` before the bundle
 loads to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.
 
-The palette is **slate surfaces with Aerie teal** (`theme.tsx` `colorPrimary`
+The default palette is **slate surfaces with Aerie teal** (the hex values below
+are teal's; the other accents use the same shades of their hue) (`theme.tsx` `colorPrimary`
 and shell CSS variables). Filled interactive controls use the
 contrast-corrected teal `#0f766e` (5.47:1 with white text; dark active fills
 `#115e59`, 7.58:1) for the active rail/drawer link, skip link, Settings active

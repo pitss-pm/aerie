@@ -9,7 +9,7 @@
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1220" />
     <script>
       // Paint the right theme before the bundle loads. Reads the same keys and
-      // formats as src/theme.tsx: plain mode or JSON {theme}.
+      // formats as src/theme.tsx: plain mode or JSON {theme, colorScheme}.
       (function () {
         var mode = "system";
         try {
@@ -34,6 +34,12 @@
           (mode === "system" &&
             typeof window.matchMedia === "function" &&
             window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var accent = "teal";
+        try {
+          var scheme = JSON.parse(localStorage.getItem("aerie-ui-theme")).colorScheme;
+          if (/^(blue|violet|rose|orange)$/.test(scheme)) accent = scheme;
+        } catch (e) {}
+        document.documentElement.dataset.accent = accent;
         document.documentElement.dataset.theme = dark ? "dark" : "light";
         document.documentElement.style.colorScheme = dark ? "dark" : "light";
       })();
