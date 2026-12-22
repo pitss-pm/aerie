@@ -9,7 +9,9 @@ picture ─► motion boxes ─► detector ─► tracker ─► event
 ```
 
 - **Motion** (`internal/motion`) finds the boxes that changed. It is the gate:
-  the expensive work only runs when something moves.
+  the expensive work only runs when something moves. Frames while the motion
+  average is calibrating, at startup or after a light change such as night
+  vision, are learned without reporting boxes or creating events.
 - **Detection** (`internal/detect`) turns a picture into objects. A `Model`
   is pluggable: it takes an NCHW float picture and returns raw tensors, which
   are decoded from YOLO v5/v8 output, filtered and merged by NMS. When no

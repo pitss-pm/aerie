@@ -22,6 +22,9 @@ const (
 	// DefaultMinSize is the smallest face looked for, in pixels, when no
 	// face size setting is configured.
 	DefaultMinSize = 24
+	// DefaultMinScore is the smallest pigo cascade score kept. Weak
+	// detections on texture, tile and edge patterns are false positives.
+	DefaultMinScore = 20.0
 	// EmbedSize is the side of the normalised patch a face embedding starts
 	// from: EmbedSize x EmbedSize grayscale samples.
 	EmbedSize = 24
@@ -83,8 +86,9 @@ type Descriptor []float32
 
 // DetectGray finds faces in a w*h grayscale frame (the first w*h bytes of
 // gray, as the motion pipeline carries it). minSize is the smallest face side
-// in pixels; 0 uses DefaultMinSize. Results are sorted by score, strongest
-// first, and deterministic for the same picture.
+// in pixels; 0 uses DefaultMinSize. Detections weaker than DefaultMinScore
+// are dropped. Results are sorted by score, strongest first, and deterministic
+// for the same picture.
 func DetectGray(gray []byte, w, h, minSize int) []Detection {
 	if w <= 0 || h <= 0 || len(gray) < w*h {
 		return nil
@@ -113,7 +117,7 @@ func DetectGray(gray []byte, w, h, minSize int) []Detection {
 	clustered := c.ClusterDetections(raw, 0.2)
 	out := make([]Detection, 0, len(clustered))
 	for _, d := range clustered {
-		if d.Scale <= 0 {
+		if d.Scale <= 0 || float64(d.Q) < DefaultMinScore {
 			continue
 		}
 		half := d.Scale / 2
