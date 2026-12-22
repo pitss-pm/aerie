@@ -346,7 +346,7 @@ func Scan(ctx context.Context, known []Known, candidates []string, login Login) 
 				mu.Unlock()
 				return
 			}
-			if errors.Is(err, errRefused) {
+			if errors.Is(err, ErrRefused) {
 				own = err.Error()
 			}
 		}

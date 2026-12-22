@@ -105,7 +105,7 @@ export type DiscoveryFound = { address: string; like: string; mac?: string; prob
 
 export type DiscoveryAdded = { name: string; address: string; like: string };
 
-export type DeclaredCamera = { name: string; address: string; source: "yaml" | "discovered" | "manual" };
+export type DeclaredCamera = { name: string; address: string; source: "yaml" | "discovered" | "manual"; audio?: boolean; sound_detection?: boolean; sound_trigger?: number; sound_level?: number };
 
 export type DiscoveryData = {
   auto: boolean;

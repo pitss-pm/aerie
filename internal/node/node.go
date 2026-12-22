@@ -32,6 +32,7 @@ import (
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
 	"aerie/internal/placement"
+	"aerie/internal/source"
 	"aerie/internal/sysload"
 	"aerie/internal/track"
 	"aerie/internal/upload"
@@ -95,6 +96,14 @@ type Node struct {
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
 
+	// ptz remembers how each camera is moved.
+	ptzMu sync.Mutex
+	ptz   map[string]ptzEntry
+
+	// sounds is how loud each camera with sound detection is.
+	soundMu sync.Mutex
+	sounds  map[string]*soundState
+
 	// cameras records each camera and where it was declared; nil without a
 	// settings file.
 	cameras *camdb.DB
@@ -150,6 +159,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
 	n.best, n.objectQueues = map[string]float64{}, map[string]chan objectJob{}
+	n.sounds, n.ptz = map[string]*soundState{}, map[string]ptzEntry{}
 	if url := cfg.Node.Detector.URL; url != "" {
 		n.detector = detect.NewRemote(url)
 	}
@@ -420,6 +430,10 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	if cam.SoundDetection.Enabled {
+		r.listen = func(src source.Source) { n.watchSound(name, cam.SoundDetection.Trigger(), src) }
+		r.deaf = func() { n.endSound(name) }
+	}
 	if n.motionAnalysis(name, cam) {
 		if n.hasFFmpeg {
 			// The mask is checked on the original config; threshold and

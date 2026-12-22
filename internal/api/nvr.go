@@ -90,6 +90,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/aerie/people", a.getPeople},
 		{"GET /api/aerie/discovery", a.getDiscovery},
 		{"POST /api/aerie/discovery", a.postDiscovery},
+		{"GET /api/aerie/ptz/{camera}", a.getPTZ},
+		{"POST /api/aerie/ptz/{camera}", a.postPTZ},
 		{"POST /api/aerie/cameras", a.addCamera},
 		{"PUT /api/aerie/cameras/{name}", a.renameCamera},
 		{"PUT /api/aerie/settings/cameras", a.putCameras},
@@ -427,7 +429,11 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "go2rtc/streams/"):
 		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.conf().Known(name) {
-			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": []string{"video, recvonly"}}}, "consumers": []any{}})
+			medias := []string{"video, recvonly"}
+			if a.s.n.Pool().Cameras[name].Audio {
+				medias = append(medias, "audio, recvonly")
+			}
+			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": medias}}, "consumers": []any{}})
 			return
 		}
 	}

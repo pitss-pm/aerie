@@ -29,6 +29,11 @@ type camRunner struct {
 	log    *slog.Logger
 	ffmpeg string
 
+	// Both nil unless sounds are detected: listen is given each source before
+	// it runs, and deaf is called when the camera stops.
+	listen func(source.Source)
+	deaf   func()
+
 	// Both nil when motion is not detected.
 	motion   *motion.Tracker
 	detector *motion.Detector
@@ -93,6 +98,9 @@ func (r *camRunner) start(parent context.Context) {
 	go func() {
 		defer close(r.done)
 		r.loop(ctx)
+		if r.deaf != nil {
+			r.deaf()
+		}
 	}()
 }
 
@@ -126,6 +134,9 @@ func (r *camRunner) loop(ctx context.Context) {
 			r.log.Error("camera misconfigured", "camera", r.name, "err", redact.String(err.Error()))
 			<-ctx.Done()
 			break
+		}
+		if r.listen != nil {
+			r.listen(src)
 		}
 		r.mu.Lock()
 		r.kind = src.Kind()

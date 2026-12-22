@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import PtzPad from "./PtzPad";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { Button, Card, Space, Tag, Tooltip } from "antd";
 import {
@@ -331,6 +332,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                       onClick={() => void takeSnapshot()}
                     />
                   </Tooltip>
+                  <PtzPad camera={c.name} title={pretty} />
                   {playerMounted && hasAudio && (
                     <Tooltip title={muted ? "Unmute audio" : "Mute audio"}>
                       <Button

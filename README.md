@@ -67,6 +67,8 @@ architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
   `discovered` or `manual`. The configuration file is imported on every start:
   an edited entry wins, one removed from the file goes, and everything else
   keeps what changed since. Cameras can also be added by hand in Settings.
+- **Sound and movement.** Listen to cameras, raise events on loud sounds and
+  pan or tilt them: see [docs/AUDIO_AND_MOVEMENT.md](docs/AUDIO_AND_MOVEMENT.md).
 - **Real objects.** With the [object detector](docs/DETECTION.md#object-detector),
   events are people, bicycles, cars, motorcycles, dogs and cats, not bare motion.
 - **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)

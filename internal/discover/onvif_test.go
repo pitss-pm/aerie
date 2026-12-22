@@ -101,7 +101,7 @@ func TestStreamAddress(t *testing.T) {
 
 	// The digest is checked: a wrong password is refused, not retried.
 	login.Password = "wrong"
-	if _, err := streamAddress(context.Background(), u.Hostname(), login); !errors.Is(err, errRefused) {
-		t.Fatalf("wrong password: %v, want errRefused", err)
+	if _, err := streamAddress(context.Background(), u.Hostname(), login); !errors.Is(err, ErrRefused) {
+		t.Fatalf("wrong password: %v, want ErrRefused", err)
 	}
 }

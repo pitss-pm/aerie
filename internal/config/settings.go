@@ -225,6 +225,10 @@ type FileSetting struct {
 type CameraSetting struct {
 	HotWindow  Duration `yaml:"hot_window,omitempty"`
 	MaxPending ByteSize `yaml:"max_pending"`
+	// Audio overrides whether sound is kept; nil follows the configuration.
+	Audio *bool `yaml:"audio,omitempty"`
+	// Sound overrides sound detection; nil follows the configuration.
+	Sound *SoundDetection `yaml:"sound_detection,omitempty"`
 }
 
 // Apply sets the cameras of p that it knows.
@@ -238,6 +242,12 @@ func ApplyCameras(set map[string]CameraSetting, p *PoolConfig) {
 			cam.Buffer.HotWindow = s.HotWindow
 		}
 		cam.Buffer.MaxPending = s.MaxPending
+		if s.Audio != nil {
+			cam.Audio = *s.Audio
+		}
+		if s.Sound != nil {
+			cam.SoundDetection = *s.Sound
+		}
 		p.Cameras[name] = cam
 	}
 }

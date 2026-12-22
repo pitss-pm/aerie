@@ -57,6 +57,12 @@ type DeclaredCamera struct {
 	Name    string `json:"name"`
 	Address string `json:"address"` // host:port, without any password
 	Source  string `json:"source"`
+	Audio   bool   `json:"audio"`
+	// SoundDetection and SoundTrigger are the sound settings; SoundLevel is
+	// how loud it is now, while listened to.
+	SoundDetection bool `json:"sound_detection"`
+	SoundTrigger   int  `json:"sound_trigger"`
+	SoundLevel     *int `json:"sound_level,omitempty"`
 }
 
 // declared lists the cameras for the settings page.
@@ -73,7 +79,13 @@ func (n *Node) declared() []DeclaredCamera {
 	pool := n.Pool()
 	for _, name := range pool.CameraNames() {
 		if s := sources[name]; s != "" {
-			out = append(out, DeclaredCamera{name, discover.Address(pool.Cameras[name].URL), s})
+			cam := pool.Cameras[name]
+			d := DeclaredCamera{Name: name, Address: discover.Address(cam.URL), Source: s, Audio: cam.Audio,
+				SoundDetection: cam.SoundDetection.Enabled, SoundTrigger: cam.SoundDetection.Trigger()}
+			if level, ok := n.SoundLevel(name); ok {
+				d.SoundLevel = &level
+			}
+			out = append(out, d)
 		}
 	}
 	return out
