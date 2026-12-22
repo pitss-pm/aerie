@@ -1,10 +1,7 @@
 package node
 
 import (
-	"bytes"
 	"context"
-	"image"
-	"image/jpeg"
 	"sort"
 	"strings"
 	"time"
@@ -181,6 +178,22 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 	}
 	n.events.SetLimits(cam.Detection.Keep, cam.Detection.Retain.D())
 
+	if n.detectorUp() {
+		job := objectJob{at: at, frame: append([]byte(nil), frame...), w: w, h: h, boxes: append([]motion.Box(nil), boxes...)}
+		select {
+		case n.objectQueue(camera) <- job:
+		default: // still busy with an earlier picture
+		}
+		return
+	}
+	n.motionDetections(camera, at, frame, w, h, boxes)
+}
+
+// motionDetections takes the motion boxes themselves as what was found, which
+// is all there is without an object detector.
+func (n *Node) motionDetections(camera string, at time.Time, frame []byte, w, h int, boxes []motion.Box) {
+	extras := n.Extras()
+	cam := n.Pool().Cameras[camera]
 	// Motion boxes are objects as they are: the threshold is the smallest
 	// share of the picture a motion box may cover to become a detection.
 	sens := extras.Sensitivity.Effective()
@@ -210,57 +223,70 @@ func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, box
 		}
 	}
 	dets = kept
-	for _, change := range n.trackerFor(camera).Update(at, dets) {
-		switch change.Type {
-		case track.Started:
-			e := n.events.Start(camera, change.Track)
-			n.events.SetPicture(e.ID, picture(frame, w, h, change.Track.Box, 1), nil)
-			n.faceMark(e.ID, at)
-			n.enqueueFace(camera, e.ID, at, frame, w, h)
-		case track.Updated:
-			e, ok := n.events.Update(change.Track)
-			if ok && n.faceDue(e.ID, at) {
-				n.enqueueFace(camera, e.ID, at, frame, w, h)
-			}
-		case track.Ended:
-			e, ok := n.events.End(change.Track)
+	n.follow(camera, at, frame, w, h, dets)
+}
+
+// follow matches what was found in a picture to the tracks and keeps the
+// tracks as events, with the clearest picture seen of each.
+func (n *Node) follow(camera string, at time.Time, frame []byte, w, h int, dets []detect.Detection) {
+	tracker := n.trackerFor(camera)
+	n.trackMu.Lock()
+	changes := tracker.Update(at, dets)
+	n.trackMu.Unlock()
+	for _, change := range changes {
+		tr := change.Track
+		if change.Type == track.Ended {
+			n.bestForget(tr.ID)
+			e, ok := n.events.End(tr)
 			if !ok {
-				n.faceForget(change.Track.ID)
+				n.faceForget(tr.ID)
 				continue
 			}
-			box := change.Track.Box
-			n.events.SetPicture(e.ID, picture(frame, w, h, box, 1), picture(frame, w, h, box, 2))
-			start, end := change.Track.Start, change.Track.Updated
-			has := false
-			for _, rec := range n.arc.Range(camera, start, end) {
-				has = has || rec.End.After(start)
-			}
-			n.events.SetClip(e.ID, has, start, end)
+			n.events.SetClip(e.ID, false, tr.Start, tr.Updated)
 			n.faceForget(e.ID)
+			if facesLookAt(e.Label) {
+				n.enqueueFace(camera, e.ID, at, frame, w, h)
+			}
+			continue
+		}
+		e, ok := n.events.Update(tr)
+		if !ok {
+			// An object is only an event once the detector is sure of it.
+			if tr.Label != "motion" && tr.TopScore < n.cfg.Node.Detector.Threshold {
+				continue
+			}
+			e = n.events.Start(camera, tr)
+			n.faceMark(e.ID, at)
+			if facesLookAt(e.Label) {
+				n.enqueueFace(camera, e.ID, at, frame, w, h)
+			}
+		} else if n.faceDue(e.ID, at) && facesLookAt(e.Label) {
 			n.enqueueFace(camera, e.ID, at, frame, w, h)
+		}
+		if tr.Misses == 0 && n.better(e.ID, tr.Score) {
+			img := imageOf(frameOf(frame, w, h))
+			n.events.SetPicture(e.ID, jpegOf(img, around(tr.Box)), jpegOf(img, img.Bounds()))
 		}
 	}
 }
 
-// picture cuts a box out of the luma plane as a JPEG, grown by grow times its
-// size around it. It returns nil for an empty box.
-func picture(frame []byte, w, h int, b detect.Box, grow int) []byte {
-	if grow > 1 {
-		cx, cy := (b.X1+b.X2)/2, (b.Y1+b.Y2)/2
-		dx, dy := (b.X2-b.X1)*grow/2, (b.Y2-b.Y1)*grow/2
-		b = detect.Box{X1: cx - dx, Y1: cy - dy, X2: cx + dx, Y2: cy + dy}
+// facesLookAt tells whether an event of this kind can show a face.
+func facesLookAt(label string) bool { return label == "person" || label == "motion" }
+
+// better tells whether a score is clearly above that of the event's picture,
+// and remembers it.
+func (n *Node) better(id string, score float64) bool {
+	n.trackMu.Lock()
+	defer n.trackMu.Unlock()
+	if best, ok := n.best[id]; ok && score < best+0.02 {
+		return false
 	}
-	b = b.Clamp(w, h)
-	if b.Empty() || len(frame) < w*h {
-		return nil
-	}
-	img := &image.Gray{Pix: make([]byte, 0, b.Area()), Stride: b.X2 - b.X1, Rect: image.Rect(0, 0, b.X2-b.X1, b.Y2-b.Y1)}
-	for y := b.Y1; y < b.Y2; y++ {
-		img.Pix = append(img.Pix, frame[y*w+b.X1:y*w+b.X2]...)
-	}
-	var buf bytes.Buffer
-	if jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70}) != nil {
-		return nil
-	}
-	return buf.Bytes()
+	n.best[id] = score
+	return true
+}
+
+func (n *Node) bestForget(id string) {
+	n.trackMu.Lock()
+	delete(n.best, id)
+	n.trackMu.Unlock()
 }

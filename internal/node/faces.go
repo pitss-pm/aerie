@@ -1,11 +1,13 @@
 package node
 
 import (
+	"context"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"aerie/internal/detect"
 	"aerie/internal/event"
 	"aerie/internal/faces"
 )
@@ -46,8 +48,67 @@ func (n *Node) initFaces(settingsFile string) {
 // faceLoop processes queued frames one at a time, away from the motion loop.
 func (n *Node) faceLoop() {
 	for job := range n.faceQ {
-		n.ProcessFaces(job.camera, job.eventID, job.at, job.frame, job.w, job.h)
+		n.facesOf(job)
 	}
+}
+
+// facesOf looks for the faces of an event in a full size picture, inside the
+// person it is of, and keeps that picture as the event's snapshot. Without
+// video to decode it uses the small picture that was analysed.
+func (n *Node) facesOf(job faceJob) {
+	e, ok := n.events.Get(job.eventID)
+	if !ok {
+		return
+	}
+	f, ok := n.sharpFrame(job.camera)
+	if !ok {
+		n.ProcessFaces(job.camera, job.eventID, job.at, job.frame, job.w, job.h)
+		return
+	}
+	if e.Label != "person" || !n.detectorUp() {
+		n.ProcessFaces(job.camera, job.eventID, job.at, f.Y, f.W, f.H)
+		return
+	}
+	person, ok := n.personIn(f, e.Box, job.w, job.h)
+	if !ok {
+		return // no longer in the picture
+	}
+	img := imageOf(f)
+	n.events.SetPicture(e.ID, jpegOf(img, around(person)), jpegOf(img, img.Bounds()))
+	// The face is in the upper part of a person.
+	x1, y1 := max(person.X1, 0), max(person.Y1, 0)
+	w, h := min(person.X2, f.W)-x1, (person.Y2-person.Y1)*3/5
+	h = min(h, f.H-y1)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	crop := make([]byte, w*h)
+	for y := range h {
+		copy(crop[y*w:(y+1)*w], f.Y[(y1+y)*f.W+x1:])
+	}
+	n.ProcessFaces(job.camera, job.eventID, job.at, crop, w, h)
+}
+
+// personIn finds the person of an event again in a sharper picture: the one
+// nearest to where the event last saw them.
+func (n *Node) personIn(f detect.Frame, box [4]int, w, h int) (detect.Box, bool) {
+	sx, sy := float64(f.W)/float64(w), float64(f.H)/float64(h)
+	was := detect.Box{X1: int(float64(box[0]) * sx), Y1: int(float64(box[1]) * sy), X2: int(float64(box[2]) * sx), Y2: int(float64(box[3]) * sy)}
+	side := max(f.H, max(was.X2-was.X1, was.Y2-was.Y1)*2)
+	x := max(0, min((was.X1+was.X2)/2-side/2, f.W-side))
+	y := (f.H - side) / 2
+	found, err := n.detector.Find(context.Background(), f, x, y, side)
+	if err != nil {
+		return detect.Box{}, false
+	}
+	var best detect.Box
+	score := -1.0
+	for _, d := range found {
+		if d.Label == "person" && d.Score >= n.cfg.Node.Detector.MinScore && d.Box.IoU(was)+d.Score/10 > score {
+			best, score = d.Box, d.Box.IoU(was)+d.Score/10
+		}
+	}
+	return best, score >= 0
 }
 
 // enqueueFace copies the luma plane and queues it for the face worker. The

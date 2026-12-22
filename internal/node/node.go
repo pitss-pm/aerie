@@ -23,13 +23,16 @@ import (
 
 	"aerie/internal/archive"
 	"aerie/internal/buffer"
+	"aerie/internal/camdb"
 	"aerie/internal/config"
+	"aerie/internal/detect"
 	"aerie/internal/event"
 	"aerie/internal/faces"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
 	"aerie/internal/placement"
+	"aerie/internal/source"
 	"aerie/internal/sysload"
 	"aerie/internal/track"
 	"aerie/internal/upload"
@@ -75,8 +78,14 @@ type Node struct {
 
 	trackMu  sync.Mutex
 	trackers map[string]*track.Tracker
-	extrasMu sync.Mutex
-	extras   config.ExtraSetting
+	// best is the score of each live event's picture; guarded by trackMu, as
+	// the trackers and the detector queues are.
+	best         map[string]float64
+	objectQueues map[string]chan objectJob
+	detector     *detect.Remote
+	detectorDown atomic.Int64 // unix nanoseconds until which motion stands in
+	extrasMu     sync.Mutex
+	extras       config.ExtraSetting
 
 	// Face library and the worker that matches faces from event frames.
 	faceLib  *faces.Library
@@ -86,6 +95,18 @@ type Node struct {
 
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
+
+	// ptz remembers how each camera is moved.
+	ptzMu sync.Mutex
+	ptz   map[string]ptzEntry
+
+	// sounds is how loud each camera with sound detection is.
+	soundMu sync.Mutex
+	sounds  map[string]*soundState
+
+	// cameras records each camera and where it was declared; nil without a
+	// settings file.
+	cameras *camdb.DB
 }
 
 // New builds a node from its configuration.
@@ -105,8 +126,9 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	} else if kept != nil {
 		pool = *kept
 	}
-	n.pool = &pool
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	pool = n.openCameras(pool)
+	n.pool = &pool
 	if cfg.Saved.Extras != nil {
 		n.extras = *cfg.Saved.Extras
 	}
@@ -131,8 +153,16 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	n.store.OnSegmentClosed(up.Enqueue)
 	n.sys = sysload.New()
 	n.events = event.New(500, 24*time.Hour)
+	n.events.OnCovered(func(camera string, from, to time.Time) bool {
+		return len(n.arc.RangeNow(camera, from, to)) > 0
+	})
 	n.initFaces(cfg.Node.SettingsFile)
 	n.trackers = map[string]*track.Tracker{}
+	n.best, n.objectQueues = map[string]float64{}, map[string]chan objectJob{}
+	n.sounds, n.ptz = map[string]*soundState{}, map[string]ptzEntry{}
+	if url := cfg.Node.Detector.URL; url != "" {
+		n.detector = detect.NewRemote(url)
+	}
 	n.motion = motion.NewTracker(log)
 	n.motion.OnFrame(n.detected)
 	up.OnMotion(n.motion.Lag, n.motion.Count)
@@ -161,6 +191,8 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.sys.Run(ctx)
 	go n.measure(ctx)
 	go n.discoverLoop(ctx)
+	saved := make(chan struct{})
+	go func() { defer close(saved); n.keepEvents(ctx) }()
 
 	var meshChanged <-chan struct{}
 	if n.mesh != nil {
@@ -185,7 +217,9 @@ func (n *Node) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return n.shutdown(upCtx)
+			err := n.shutdown(upCtx)
+			<-saved // the events are written once more on the way out
+			return err
 		case <-meshChanged:
 		case <-n.poolCh:
 		case <-t.C:
@@ -396,6 +430,10 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	if cam.SoundDetection.Enabled {
+		r.listen = func(src source.Source) { n.watchSound(name, cam.SoundDetection.Trigger(), src) }
+		r.deaf = func() { n.endSound(name) }
+	}
 	if n.motionAnalysis(name, cam) {
 		if n.hasFFmpeg {
 			// The mask is checked on the original config; threshold and
@@ -542,6 +580,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	n.pool = p
 	n.mu.Unlock()
 	n.keep(p)
+	n.recordCameras(p)
 	n.log.Info("pool updated", "version", p.Version, "cameras", len(p.CameraNames()))
 	select {
 	case n.poolCh <- struct{}{}:

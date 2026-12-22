@@ -200,3 +200,29 @@ func BenchmarkDetect(b *testing.B) {
 		d.Detect(f)
 	}
 }
+
+// Something that never stops moving must still be reported.
+func TestMotionReportedWhenNeverStill(t *testing.T) {
+	d := NewDetector(config.MotionConfig{Width: 160, Height: 120, FrameHeight: 120, Threshold: 30, ContourArea: 10, FrameAlpha: 0.01, LightningThreshold: 0.8})
+	still := make([]byte, 160*120)
+	for range 100 {
+		d.DetectMotion(still)
+	}
+	d.settled, d.settling = false, 0 // as right after calibrating
+	reported := 0
+	for i := range 3 * settleFrames {
+		frame := make([]byte, len(still))
+		x := 10 + (i%10)*12
+		for y := 40; y < 70; y++ {
+			for dx := range 20 {
+				frame[y*160+x+dx] = 255
+			}
+		}
+		if len(d.DetectMotion(frame)) > 0 {
+			reported++
+		}
+	}
+	if reported == 0 {
+		t.Fatal("motion that never stops was never reported")
+	}
+}

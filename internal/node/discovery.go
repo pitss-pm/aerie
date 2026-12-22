@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"aerie/internal/camdb"
 	"aerie/internal/config"
 	"aerie/internal/discover"
 )
@@ -25,6 +26,8 @@ type discovery struct {
 	wake  chan struct{}
 	// networks are those the system told us about (Android).
 	networks []string
+	// adding names the cameras being added from a search.
+	adding map[string]bool
 	// candidates replaces the network scan (tests).
 	candidates func() []string
 }
@@ -37,6 +40,8 @@ type Discovery struct {
 	Found    []discover.Found `json:"found"` // not added
 	Added    []AddedCamera    `json:"added"`
 	Cameras  []string         `json:"cameras"` // all camera names, sorted
+	// Declared says where each camera was declared.
+	Declared []DeclaredCamera `json:"declared"`
 }
 
 // AddedCamera is one that was found earlier.
@@ -44,6 +49,46 @@ type AddedCamera struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Like    string `json:"like"`
+}
+
+// DeclaredCamera is a camera and where it came from: yaml, discovered or
+// manual.
+type DeclaredCamera struct {
+	Name    string `json:"name"`
+	Address string `json:"address"` // host:port, without any password
+	Source  string `json:"source"`
+	Audio   bool   `json:"audio"`
+	// SoundDetection and SoundTrigger are the sound settings; SoundLevel is
+	// how loud it is now, while listened to.
+	SoundDetection bool `json:"sound_detection"`
+	SoundTrigger   int  `json:"sound_trigger"`
+	SoundLevel     *int `json:"sound_level,omitempty"`
+}
+
+// declared lists the cameras for the settings page.
+func (n *Node) declared() []DeclaredCamera {
+	out := []DeclaredCamera{}
+	if n.cameras == nil {
+		return out
+	}
+	sources, err := n.cameras.Sources()
+	if err != nil {
+		n.log.Warn("cannot read the camera database", "err", err)
+		return out
+	}
+	pool := n.Pool()
+	for _, name := range pool.CameraNames() {
+		if s := sources[name]; s != "" {
+			cam := pool.Cameras[name]
+			d := DeclaredCamera{Name: name, Address: discover.Address(cam.URL), Source: s, Audio: cam.Audio,
+				SoundDetection: cam.SoundDetection.Enabled, SoundTrigger: cam.SoundDetection.Trigger()}
+			if level, ok := n.SoundLevel(name); ok {
+				d.SoundLevel = &level
+			}
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // SetNetworks names the networks this device is on, where Go cannot ask.
@@ -99,7 +144,7 @@ func (n *Node) autoDiscovery() bool {
 func (n *Node) Discovery() Discovery {
 	d := n.savedDiscovery()
 	out := Discovery{Auto: n.autoDiscovery(), Found: []discover.Found{}, Added: []AddedCamera{},
-		Cameras: slices.Sorted(maps.Keys(n.Pool().Cameras))}
+		Cameras: slices.Sorted(maps.Keys(n.Pool().Cameras)), Declared: n.declared()}
 	for _, name := range slices.Sorted(maps.Keys(d.Added)) {
 		out.Added = append(out.Added, AddedCamera{name, d.Added[name].Address, d.Added[name].Like})
 	}
@@ -189,7 +234,8 @@ func (n *Node) Discover(ctx context.Context) {
 		candidates = discover.Candidates(known, append(extra, discover.LocalNetworks()...))
 	}
 	began := time.Now()
-	found := discover.Scan(ctx, known, candidates)
+	onvif := n.cfg.Discovery.ONVIF
+	found := discover.Scan(ctx, known, candidates, discover.Login{Username: onvif.Username, Password: onvif.Password})
 	var rest []discover.Found
 	if ctx.Err() == nil {
 		rest = n.use(found, known)
@@ -246,6 +292,9 @@ func (n *Node) use(found []discover.Found, known []discover.Known) []discover.Fo
 		// Where the system does not tell MACs, a camera that went silent and a
 		// device that sends at the same path are taken to be the same one.
 		same := slices.IndexFunc(silent, func(k discover.Known) bool {
+			if f.URL != "" {
+				return false // an address of its own says nothing about another
+			}
 			i := slices.IndexFunc(known, func(l discover.Known) bool { return l.Name == f.Like })
 			return i >= 0 && samePath(k.URL, known[i].URL) && (f.MAC == "" || d.MACs[k.Name] == "")
 		})
@@ -321,6 +370,10 @@ func (n *Node) changeCameras(d config.DiscoverySettings, add []discover.Found, r
 		if f.MAC != "" {
 			d.MACs[name] = f.MAC
 		}
+		if like, ok := p.Cameras[f.Like]; ok && f.URL != "" {
+			like.URL, like.FFmpeg.Inputs = f.URL, nil
+			p.Cameras[name] = like
+		}
 		d.Apply(&p)
 		if _, ok := p.Cameras[name]; !ok {
 			delete(d.Added, name)
@@ -339,6 +392,12 @@ func (n *Node) changeCameras(d config.DiscoverySettings, add []discover.Found, r
 		}
 	}
 	config.ApplyCameras(n.saved.Cameras, &p)
+	n.disco.mu.Lock()
+	n.disco.adding = map[string]bool{}
+	for _, name := range names {
+		n.disco.adding[name] = true
+	}
+	n.disco.mu.Unlock()
 	s := n.saved
 	s.Discovery = &d
 	if !reflectEqualCameras(cur.Cameras, p.Cameras) {
@@ -397,7 +456,13 @@ func (n *Node) RemoveCamera(name string) error {
 	d := n.savedDiscovery()
 	a, ok := d.Added[name]
 	if !ok {
-		return bad("Only cameras that were found by searching can be removed here.")
+		for _, c := range n.declared() {
+			if c.Name == name && c.Source != camdb.YAML {
+				delete(d.Manual, name)
+				return n.changeCameras(d, nil, []string{name})
+			}
+		}
+		return bad("This camera is in the configuration file: remove it there.")
 	}
 	ignore := a.Address
 	if mac := d.MACs[name]; mac != "" {
@@ -473,7 +538,10 @@ func (n *Node) RenameCamera(oldName, newName string) error {
 	delete(p.Cameras, oldName)
 	p.Cameras[newName] = cam
 	p.Version = cur.Version + 1
+	// The row moves first, so that it keeps where the camera was declared.
+	n.renameRecord(oldName, newName)
 	if err := n.UpdatePool(&p); err != nil {
+		n.renameRecord(newName, oldName)
 		return err
 	}
 

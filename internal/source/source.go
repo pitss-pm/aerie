@@ -27,7 +27,7 @@ type Source interface {
 func New(name string, cam config.CameraConfig, ffmpegPath string, log *slog.Logger) (Source, error) {
 	switch cam.EffectiveSource() {
 	case "rtsp":
-		return &RTSP{URL: cam.URL, Transport: cam.RTSP.Transport, Audio: cam.Audio, log: log}, nil
+		return &RTSP{URL: cam.URL, Transport: cam.RTSP.Transport, Audio: cam.Audio, FFmpegPath: ffmpegPath, log: log}, nil
 	case "ffmpeg":
 		args, err := FFmpegArgs(cam)
 		if err != nil {

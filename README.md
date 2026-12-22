@@ -59,7 +59,18 @@ architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
   devices on the cameras' subnet that use the same RTSP software, port and
   path, and send H.264 or H.265, are added and recorded with the same
   settings. A password is only sent to such a device, and never in clear text.
-  Removed cameras stay removed.
+  Removed cameras stay removed. A camera that streams at an address of its
+  own is asked for it over ONVIF when `discovery.onvif` has a `username` and
+  `password` (use `{AERIE_ONVIF_PASSWORD}` to keep it out of the file).
+- **Remembers its cameras.** With `node.settings_file` set, cameras are kept in
+  `aerie.db` (SQLite) beside it, each marked as declared in `yaml`,
+  `discovered` or `manual`. The configuration file is imported on every start:
+  an edited entry wins, one removed from the file goes, and everything else
+  keeps what changed since. Cameras can also be added by hand in Settings.
+- **Sound and movement.** Listen to cameras, raise events on loud sounds and
+  pan or tilt them: see [docs/AUDIO_AND_MOVEMENT.md](docs/AUDIO_AND_MOVEMENT.md).
+- **Real objects.** With the [object detector](docs/DETECTION.md#object-detector),
+  events are people, bicycles, cars, motorcycles, dogs and cats, not bare motion.
 - **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)
   into RAM and from RAM to the cloud. Configuration can come from stdin, an
   HTTP(S) URL, an environment variable or a read-only mount. Logs go to

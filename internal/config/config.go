@@ -45,6 +45,8 @@ type Config struct {
 	// storage before that was applied.
 	Saved       Settings      `yaml:"-"`
 	FileStorage StorageConfig `yaml:"-"`
+	// FileCameras are the cameras as the configuration file has them.
+	FileCameras map[string]CameraConfig `yaml:"-"`
 }
 
 // NodeConfig describes this device.
@@ -74,6 +76,21 @@ type NodeConfig struct {
 	// PoolFile keeps the mesh's cameras and storage, encrypted with the mesh
 	// secret, so that this node can carry on alone after a restart.
 	PoolFile string `yaml:"pool_file,omitempty"`
+	// Detector is this node's object detector. Without one, events are of
+	// motion only.
+	Detector DetectorConfig `yaml:"detector,omitempty"`
+}
+
+// DetectorConfig is where this node's objects are recognised.
+type DetectorConfig struct {
+	// URL of detector/detector.py, for example http://127.0.0.1:5090.
+	URL string `yaml:"url,omitempty"`
+	// Labels are the objects looked for; a camera's detection.labels wins.
+	Labels []string `yaml:"labels,omitempty"`
+	// MinScore is the least score a detection is followed with, and Threshold
+	// the score an object must reach to become an event, as in Frigate.
+	MinScore  float64 `yaml:"min_score,omitempty"`
+	Threshold float64 `yaml:"threshold,omitempty"`
 }
 
 // DefaultNodeID replaces the hostname as default node id (set by the
@@ -149,6 +166,12 @@ type DiscoveryConfig struct {
 	Interval Duration `yaml:"interval,omitempty"`
 	// Networks adds subnets (CIDR, /22 or smaller) to those of the cameras.
 	Networks []string `yaml:"networks,omitempty"`
+	// ONVIF is the account of cameras that stream at an address of their own:
+	// they are asked for it with this login.
+	ONVIF struct {
+		Username string `yaml:"username,omitempty"`
+		Password string `yaml:"password,omitempty"`
+	} `yaml:"onvif,omitempty"`
 }
 
 // NVRConfig turns on the extended NVR API and the optional static web UI.
@@ -341,9 +364,12 @@ type CameraConfig struct {
 	FFmpeg FFmpegConfig `yaml:"ffmpeg"`
 	RTSP   RTSPConfig   `yaml:"rtsp"`
 	// Audio keeps the audio track (AAC from rtsp, see ffmpeg presets).
-	Audio   bool          `yaml:"audio"`
-	Segment SegmentConfig `yaml:"segment"`
-	Buffer  BufferConfig  `yaml:"buffer"`
+	Audio bool `yaml:"audio"`
+	// SoundDetection makes events of loud sounds, from RTSP cameras with
+	// G.711 sound. It is off unless enabled.
+	SoundDetection SoundDetection `yaml:"sound_detection,omitempty"`
+	Segment        SegmentConfig  `yaml:"segment"`
+	Buffer         BufferConfig   `yaml:"buffer"`
 	// Upload sends segments to storage. When false the camera is kept in
 	// memory only (live view and the hot window), and nothing leaves the node.
 	Upload *bool `yaml:"upload"`
@@ -505,6 +531,25 @@ type FFmpegInput struct {
 type RTSPConfig struct {
 	// Transport is tcp (default), udp or auto.
 	Transport string `yaml:"transport"`
+}
+
+// SoundDetection is when a sound becomes an event.
+type SoundDetection struct {
+	Enabled bool `yaml:"enabled,omitempty"`
+	// Level is how loud it must be, 1 to 100: 0 dB of full scale is 100 and
+	// -60 dB is 0. 0 means DefaultSoundLevel.
+	Level int `yaml:"level,omitempty"`
+}
+
+// DefaultSoundLevel is about -24 dB: a raised voice or a bark close by.
+const DefaultSoundLevel = 60
+
+// Trigger is the level that starts an event.
+func (s SoundDetection) Trigger() int {
+	if s.Level <= 0 {
+		return DefaultSoundLevel
+	}
+	return min(s.Level, 100)
 }
 
 // SegmentConfig controls how the stream is cut. Segments are always cut on
@@ -698,6 +743,17 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Discovery.Interval == 0 {
 		c.Discovery.Interval = Duration(5 * time.Minute)
+	}
+	if d := &c.Node.Detector; d.URL != "" {
+		if len(d.Labels) == 0 {
+			d.Labels = []string{"person", "bicycle", "car", "motorcycle", "dog", "cat"}
+		}
+		if d.MinScore == 0 {
+			d.MinScore = 0.5
+		}
+		if d.Threshold == 0 {
+			d.Threshold = 0.7
+		}
 	}
 	ms := &c.Mesh
 	if ms.Bind == "" {

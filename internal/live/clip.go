@@ -15,11 +15,16 @@ type Clip struct {
 	Codec  string
 	Init   []byte
 	frames []frame
+	sounds []sound
+	rate   int // of the sound; 0 without
 }
 
 // Size estimates the memory this clip holds, for bounding caches.
 func (c *Clip) Size() int64 {
 	n := int64(len(c.Init) + len(c.Codec) + 96*len(c.frames))
+	for _, s := range c.sounds {
+		n += int64(len(s.au)) + 32
+	}
 	for _, f := range c.frames {
 		if f.sample != nil {
 			n += int64(len(f.sample.Payload))
@@ -48,6 +53,17 @@ func ParseClip(ts []byte) (*Clip, error) {
 	}
 	found := false
 	for _, t := range r.Tracks() {
+		if a, ok := t.Codec.(*mpegts.CodecMPEG4Audio); ok {
+			m.audio = &a.Config
+			r.OnDataMPEG4Audio(t, func(pts int64, aus [][]byte) error {
+				for i, au := range aus {
+					c.sounds = append(c.sounds, sound{pts + int64(i)*aacSamples*clock/int64(m.audio.SampleRate), append([]byte(nil), au...)})
+				}
+				return nil
+			})
+		}
+	}
+	for _, t := range r.Tracks() {
 		switch t.Codec.(type) {
 		case *mpegts.CodecH264:
 			r.OnDataH264(t, add(false))
@@ -68,6 +84,9 @@ func ParseClip(ts []byte) (*Clip, error) {
 		return nil, errors.New("recording has no complete frame")
 	}
 	var err error
+	if m.audio != nil {
+		c.rate = m.audio.SampleRate
+	}
 	c.Codec, c.Init, err = m.init()
 	return c, err
 }
@@ -124,7 +143,7 @@ func (c *Clip) Keyframes(total time.Duration) []time.Duration {
 func (c *Clip) Part(total, in, out, base time.Duration) ([]byte, error) {
 	tick := func(d time.Duration) int64 { return int64(d) * clock / int64(time.Second) }
 	from, to := tick(in), min(tick(out), tick(total))
-	begin, end, _ := c.timeline(total)
+	begin, end, at := c.timeline(total)
 
 	track := &fmp4.PartTrack{ID: 1, BaseTime: uint64(tick(base))}
 	for i, f := range c.frames {
@@ -149,8 +168,34 @@ func (c *Clip) Part(total, in, out, base time.Duration) ([]byte, error) {
 	}
 	var buf seekablebuffer.Buffer
 	part := fmp4.Part{SequenceNumber: uint32(base.Milliseconds()), Tracks: []*fmp4.PartTrack{track}}
+	if a := c.soundPart(at, from, to, tick(base)); a != nil {
+		part.Tracks = append(part.Tracks, a)
+	}
 	if err := part.Marshal(&buf); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// soundPart is the sound of [from, to), at placing times of the recording on
+// its timeline as for the picture.
+func (c *Clip) soundPart(at func(int64) int64, from, to, base int64) *fmp4.PartTrack {
+	if c.rate == 0 {
+		return nil
+	}
+	t := &fmp4.PartTrack{ID: 2}
+	for _, s := range c.sounds {
+		p := at(s.pts - c.frames[0].dts)
+		if p < from || p >= to {
+			continue
+		}
+		if len(t.Samples) == 0 {
+			t.BaseTime = uint64((base + p - from) * int64(c.rate) / clock)
+		}
+		t.Samples = append(t.Samples, &fmp4.Sample{Duration: aacSamples, Payload: s.au})
+	}
+	if len(t.Samples) == 0 {
+		return nil
+	}
+	return t
 }

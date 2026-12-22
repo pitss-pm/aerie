@@ -380,3 +380,34 @@ body { margin: 0; overflow: hidden; background: var(--shell-bg); }
 }
 .live-stage-toast { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 2000; padding: 8px 14px; border-radius: 8px; background: #0f172ae6; color: #fff; font-size: 14px; box-shadow: 0 6px 20px #0007; border: 1px solid #ffffff26; backdrop-filter: blur(6px); }
 .live-stage-toast-error { background: #7f1d1de6; }
+
+.ptz-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 40px);
+  grid-template-areas: ". up ." "left . right" ". down ." "note note note";
+  gap: 4px;
+  justify-content: center;
+  touch-action: none;
+}
+
+.ptz-up {
+  grid-area: up;
+}
+
+.ptz-left {
+  grid-area: left;
+}
+
+.ptz-right {
+  grid-area: right;
+}
+
+.ptz-down {
+  grid-area: down;
+}
+
+.ptz-note {
+  grid-area: note;
+  max-width: 160px;
+  text-align: center;
+}
