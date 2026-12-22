@@ -174,6 +174,17 @@ func SetBattery(percent int, charging bool) {
 	}
 }
 
+// SetTemperature reports the phone's temperature in degrees Celsius. Call it
+// with the battery's, from the same broadcast receiver.
+func SetTemperature(celsius float64) {
+	mu.Lock()
+	inst := current
+	mu.Unlock()
+	if inst != nil {
+		inst.n.SetTemperature(celsius)
+	}
+}
+
 // UpdatePool replaces the camera pool; the change spreads to every node.
 func UpdatePool(poolYAML string) error {
 	mu.Lock()
