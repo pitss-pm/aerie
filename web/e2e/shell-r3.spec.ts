@@ -546,11 +546,11 @@ test.describe("SHELL-R3-10 static status bar links", () => {
 });
 
 test.describe("Shell and Detection seam", () => {
-  test("the nav lists all nine pages, Detection routes inside the shell and the status bar stays mounted", async ({ page }) => {
+  test("the nav lists all ten pages, Detection routes inside the shell and the status bar stays mounted", async ({ page }) => {
     await mockShell(page);
     await page.goto("/aerie/");
     const links = nav(page).getByRole("link");
-    await expect(links).toHaveCount(9);
+    await expect(links).toHaveCount(10);
     expect(await links.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
       "Live",
       "Events",
@@ -558,6 +558,7 @@ test.describe("Shell and Detection seam", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, lazy, Suspense } from "react";
 import { Button, Drawer, Dropdown, Layout, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import {
@@ -8,6 +8,7 @@ import {
   HistoryOutlined,
   IdcardOutlined,
   LogoutOutlined,
+  ApartmentOutlined,
   MenuOutlined,
   MoonOutlined,
   PlayCircleOutlined,
@@ -28,6 +29,7 @@ import Playback from "./pages/Playback";
 import Review from "./pages/Review";
 import Settings from "./pages/Settings";
 import Detection from "./pages/detection/Detection";
+const Workflows = lazy(() => import("./pages/workflows/Workflows"));
 import Faces from "./pages/faces/Faces";
 import System from "./pages/System";
 import Mesh from "./pages/mesh/Mesh";
@@ -39,6 +41,7 @@ const NAV = [
   { key: "/review", label: "Review", icon: <HistoryOutlined /> },
   { key: "/detection", label: "Detection", icon: <RadarChartOutlined /> },
   { key: "/faces", label: "Faces", icon: <IdcardOutlined /> },
+  { key: "/workflows", label: "Workflows", icon: <ApartmentOutlined /> },
   { key: "/system", label: "System", icon: <DashboardOutlined /> },
   { key: "/mesh", label: "Mesh", icon: <ClusterOutlined /> },
   { key: "/settings", label: "Settings", icon: <SettingOutlined /> },
@@ -222,6 +225,7 @@ export default function App() {
                 <Route path="/playback" element={<Playback />} />
                 <Route path="/review" element={<Review />} />
                 <Route path="/detection" element={<Detection />} />
+                <Route path="/workflows" element={<Suspense fallback={null}><Workflows /></Suspense>} />
                 <Route path="/faces" element={<Faces />} />
                 <Route path="/faces/:personId" element={<Faces />} />
                 <Route path="/settings" element={<Settings />} />

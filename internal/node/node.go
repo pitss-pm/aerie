@@ -36,6 +36,7 @@ import (
 	"aerie/internal/sysload"
 	"aerie/internal/track"
 	"aerie/internal/upload"
+	"aerie/internal/workflow"
 )
 
 // Node is one running instance.
@@ -100,7 +101,8 @@ type Node struct {
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
 
-	speaking sync.Map // cameras that are saying something now
+	speaking  sync.Map // cameras that are saying something now
+	workflows *workflow.Engine
 
 	// ptz remembers how each camera is moved.
 	ptzMu sync.Mutex
@@ -178,6 +180,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 	up.OnUploaded(n.arc.Add)
 	_, err = exec.LookPath(cfg.Node.FFmpegPath)
 	n.hasFFmpeg = err == nil
+	n.loadWorkflows()
 	if _, port, err := net.SplitHostPort(cfg.API.Listen); err == nil {
 		n.apiPort, _ = strconv.Atoi(port)
 	}
@@ -198,6 +201,9 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.measure(ctx)
 	go n.discoverLoop(ctx)
 	go n.mergeFacesLoop(ctx)
+	messages, unsubscribe := n.events.Subscribe()
+	defer unsubscribe()
+	go n.watchEvents(ctx, messages)
 	saved := make(chan struct{})
 	go func() { defer close(saved); n.keepEvents(ctx) }()
 

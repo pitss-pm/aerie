@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -37,7 +38,24 @@ const schema = `CREATE TABLE IF NOT EXISTS cameras (
 	removed    INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL DEFAULT (datetime('now')),
 	updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-)`
+);
+CREATE TABLE IF NOT EXISTS documents (name TEXT PRIMARY KEY, body BLOB NOT NULL)`
+
+// Document returns a kept document, or nil.
+func (d *DB) Document(name string) ([]byte, error) {
+	var b []byte
+	err := d.db.QueryRow(`SELECT body FROM documents WHERE name = ?`, name).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// SaveDocument keeps a document under a name.
+func (d *DB) SaveDocument(name string, body []byte) error {
+	_, err := d.db.Exec(`INSERT INTO documents (name, body) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET body = excluded.body`, name, body)
+	return err
+}
 
 // Open opens or creates the database at path.
 func Open(path string) (*DB, error) {

@@ -91,12 +91,12 @@ test("the UI loads at /aerie/ with the Aerie title, brand and status bar", async
   await expect(bar).toContainText("Google Drive 110 GB of 5.5 TB ↑ 0 KB/s");
 });
 
-test("the nav lists all nine pages in order and marks the current one", async ({ page }) => {
+test("the nav lists all ten pages in order and marks the current one", async ({ page }) => {
   await mockOverview(page);
   await page.goto("/aerie/");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
   const links = nav.getByRole("link");
-  await expect(links).toHaveCount(9);
+  await expect(links).toHaveCount(10);
   expect(await links.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
     "Live",
     "Events",
@@ -104,11 +104,12 @@ test("the nav lists all nine pages in order and marks the current one", async ({
     "Review",
     "Detection",
     "Faces",
+    "Workflows",
     "System",
     "Mesh",
     "Settings",
   ]);
-  for (const name of ["Live", "Events", "Playback", "Review", "Detection", "Faces", "System", "Mesh", "Settings"]) {
+  for (const name of ["Live", "Events", "Playback", "Review", "Detection", "Faces", "Workflows", "System", "Mesh", "Settings"]) {
     await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
   }
   await expect(nav.getByRole("link", { name: "Live", exact: true })).toHaveAttribute("aria-current", "page");
