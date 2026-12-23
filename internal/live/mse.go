@@ -26,7 +26,13 @@ const (
 	clock        = 90000
 	idleTimeout  = 30 * time.Second
 	writeTimeout = 10 * time.Second
+	// StaleAfter is how long after a camera's last bytes live view still
+	// starts from its buffer.
+	StaleAfter = 5 * time.Second
 )
+
+// ErrNotSending is told to the browser, which keeps trying.
+var ErrNotSending = errors.New("the camera is not sending video")
 
 // Reader follows a camera's buffer as a byte stream, starting at the newest
 // segment that begins with a keyframe.
@@ -38,10 +44,11 @@ type Reader struct {
 	onLive func() error // called once, when the backlog has been read
 }
 
-// NewReader returns false when the camera has no video yet.
+// NewReader returns false when the camera has no video yet, or has stopped
+// sending: replaying what is left in memory would look like a live picture.
 func NewReader(ctx context.Context, ring *buffer.Ring) (*Reader, bool) {
 	cur, ok := ring.LiveStart()
-	return &Reader{ctx: ctx, ring: ring, cur: cur}, ok
+	return &Reader{ctx: ctx, ring: ring, cur: cur}, ok && ring.Fresh(time.Now(), StaleAfter)
 }
 
 // NewReaderAt starts at a given place.
@@ -70,7 +77,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 			idle.Stop()
 			return 0, r.ctx.Err()
 		case <-idle.C:
-			return 0, errors.New("camera stopped sending")
+			return 0, ErrNotSending
 		}
 	}
 	n := copy(p, r.data[0])
@@ -135,7 +142,7 @@ func MSE(ctx context.Context, ws *websocket.Conn, ring *buffer.Ring) error {
 func Mux(ctx context.Context, ring *buffer.Ring, start func(codec string) error, send func([]byte) error) error {
 	src, ok := NewReader(ctx, ring)
 	if !ok {
-		return errors.New("no video yet")
+		return ErrNotSending
 	}
 	ts := &mpegts.Reader{R: src}
 	if err := ts.Initialize(); err != nil {
