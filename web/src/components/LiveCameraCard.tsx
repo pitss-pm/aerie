@@ -55,6 +55,8 @@ type Props = {
   onNotify: Notify;
 };
 
+export const OFF_SCREEN_LINGER_MS = 10000;
+
 // LiveCameraCard is one tile of the Live grid: the stream or the placeholder
 // of a camera that is disabled, elsewhere or unassigned, with its state and
 // quick actions over it.
@@ -73,7 +75,9 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
 
   const shellRef = useRef<HTMLDivElement>(null);
   const visible = useDocumentVisible();
-  const inView = useInView(shellRef, 0.5);
+  // A tile showing at all keeps its stream, and keeps it for a while after it
+  // is scrolled away: reconnecting shows black.
+  const inView = useInView(shellRef, 0, OFF_SCREEN_LINGER_MS);
   const active = visible && inView;
 
   const autoLiveWanted = useAutoLive(overviewReady ? ov?.motion : false, autoLive);
