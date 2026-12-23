@@ -160,6 +160,12 @@ type APIConfig struct {
 	// Token, when set, is required as "Authorization: Bearer <token>" on
 	// every endpoint except /api/health.
 	Token string `yaml:"token"`
+	// TLSListen also serves HTTPS, e.g. ":5443", which browsers need before a
+	// page may use the microphone. Without TLSCert and TLSKey a certificate is
+	// made and kept beside node.settings_file.
+	TLSListen string `yaml:"tls_listen,omitempty"`
+	TLSCert   string `yaml:"tls_cert,omitempty"`
+	TLSKey    string `yaml:"tls_key,omitempty"`
 }
 
 // DiscoveryConfig looks for more cameras like the configured ones.
