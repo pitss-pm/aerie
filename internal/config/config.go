@@ -47,6 +47,10 @@ type Config struct {
 	FileStorage StorageConfig `yaml:"-"`
 	// FileCameras are the cameras as the configuration file has them.
 	FileCameras map[string]CameraConfig `yaml:"-"`
+	// SourcePath is the file the configuration was read from, when it came
+	// from a writable path rather than stdin or a URL. It is where the UI's
+	// "update the YAML" writes the current configuration back.
+	SourcePath string `yaml:"-"`
 }
 
 // NodeConfig describes this device.
@@ -968,6 +972,23 @@ func (p *PoolConfig) CameraNames() []string {
 
 // Marshal renders the pool as YAML.
 func (p *PoolConfig) Marshal() ([]byte, error) { return yaml.Marshal(p) }
+
+// ExportYAML renders the whole configuration as YAML, then parses it again to
+// be sure Aerie could read it back, so the UI never writes a file that would
+// stop the node from starting. Device keys are held in the camera database,
+// not in this struct, so an export never carries them. Camera URLs and storage
+// credentials are part of the configuration and are written as they stand; the
+// caller must keep the file private.
+func (c *Config) ExportYAML() ([]byte, error) {
+	b, err := yaml.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := Parse(b); err != nil {
+		return nil, fmt.Errorf("the generated configuration did not parse: %w", err)
+	}
+	return b, nil
+}
 
 // Hash is a digest of the pool, used to break ties between two edits that
 // carry the same version.

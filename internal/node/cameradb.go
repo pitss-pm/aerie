@@ -4,8 +4,10 @@ import (
 	"maps"
 	"path/filepath"
 
+	"aerie/internal/backup"
 	"aerie/internal/camdb"
 	"aerie/internal/config"
+	"aerie/internal/source"
 )
 
 // openCameras opens the camera database, which lives beside the settings file,
@@ -54,8 +56,26 @@ func (n *Node) openCameras(pool config.PoolConfig) config.PoolConfig {
 		return pool
 	}
 	n.cameras = db
+	// Backups snapshot this database and the settings file, and go to the
+	// same storage as the recordings.
+	checkDB := func(p string) error {
+		d, err := camdb.Open(p)
+		if err != nil {
+			return err
+		}
+		return d.Close()
+	}
+	n.backups = backup.New(path, n.cfg.Node.SettingsFile, db.Snapshot, checkDB, source.Version)
 	return pool
 }
+
+// Cameras is the camera database, or nil when there is no settings file to
+// keep it beside.
+func (n *Node) Cameras() *camdb.DB { return n.cameras }
+
+// Backups creates, lists and restores backups of the configuration, or nil
+// when there is no camera database to back up.
+func (n *Node) Backups() *backup.Service { return n.backups }
 
 // recordCameras mirrors the cameras in use into the database.
 func (n *Node) recordCameras(p *config.PoolConfig) {

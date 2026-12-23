@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"aerie/internal/api"
@@ -52,6 +53,12 @@ func main() {
 	if err != nil {
 		log.Error("invalid configuration", "err", err)
 		os.Exit(1)
+	}
+	// Remember a writable config file so the UI can write the current
+	// configuration back to it. Stdin, a URL and AERIE_CONFIG are not paths.
+	if s := *cfgSrc; s != "" && s != "-" &&
+		!strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		cfg.SourcePath = s
 	}
 	var nvrConf *nvr.Config
 	if cfg.NVR.Config != "" {

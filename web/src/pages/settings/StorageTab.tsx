@@ -4,6 +4,7 @@
 
 import { Card, Skeleton, Typography } from "antd";
 import BackendCard from "./BackendCard";
+import BackupCard from "./BackupCard";
 import FilesCard from "./FilesCard";
 import RetentionCard, { RetentionUnavailable } from "./RetentionCard";
 import TogetherSummary from "./TogetherSummary";
@@ -79,6 +80,7 @@ export default function StorageTab({
       ) : retention.error ? (
         <RetentionUnavailable error={retention.error} onRetry={() => void retention.reload()} />
       ) : null}
+      <BackupCard />
     </>
   );
 }
