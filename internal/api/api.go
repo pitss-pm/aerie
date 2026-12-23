@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"aerie/internal/config"
+	"aerie/internal/live"
 	"aerie/internal/node"
 )
 
@@ -62,13 +63,20 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 			s.n.Clients.Add(-1)
 		}
 	}
+	secure, err := s.secureServer(srv)
+	if err != nil {
+		return err
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		if secure != nil {
+			secure.Shutdown(sctx)
+		}
 	}()
-	err := srv.ListenAndServe()
+	err = srv.ListenAndServe()
 	if err == http.ErrServerClosed {
 		return nil
 	}
@@ -86,6 +94,9 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
+		}
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			s.n.SawClient(host)
 		}
 		h(w, r)
 	}
@@ -152,8 +163,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, ok := ring.LiveStart()
-	if !ok {
-		http.Error(w, "no video yet", http.StatusServiceUnavailable)
+	if !ok || !ring.Fresh(time.Now(), live.StaleAfter) {
+		http.Error(w, live.ErrNotSending.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")

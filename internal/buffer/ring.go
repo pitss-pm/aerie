@@ -337,6 +337,13 @@ func (r *Ring) LastData() time.Time {
 	return r.lastData
 }
 
+// Fresh reports whether the camera delivered bytes within d of now. What an
+// older buffer holds is the past, and must not be shown as live.
+func (r *Ring) Fresh(now time.Time, d time.Duration) bool {
+	last := r.LastData()
+	return !last.IsZero() && now.Sub(last) <= d
+}
+
 // Cursor is a position in the ring for live readers.
 type Cursor struct {
 	Seq uint64

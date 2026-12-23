@@ -13,6 +13,7 @@ import (
 
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts"
@@ -25,7 +26,13 @@ const (
 	clock        = 90000
 	idleTimeout  = 30 * time.Second
 	writeTimeout = 10 * time.Second
+	// StaleAfter is how long after a camera's last bytes live view still
+	// starts from its buffer.
+	StaleAfter = 5 * time.Second
 )
+
+// ErrNotSending is told to the browser, which keeps trying.
+var ErrNotSending = errors.New("the camera is not sending video")
 
 // Reader follows a camera's buffer as a byte stream, starting at the newest
 // segment that begins with a keyframe.
@@ -37,10 +44,11 @@ type Reader struct {
 	onLive func() error // called once, when the backlog has been read
 }
 
-// NewReader returns false when the camera has no video yet.
+// NewReader returns false when the camera has no video yet, or has stopped
+// sending: replaying what is left in memory would look like a live picture.
 func NewReader(ctx context.Context, ring *buffer.Ring) (*Reader, bool) {
 	cur, ok := ring.LiveStart()
-	return &Reader{ctx: ctx, ring: ring, cur: cur}, ok
+	return &Reader{ctx: ctx, ring: ring, cur: cur}, ok && ring.Fresh(time.Now(), StaleAfter)
 }
 
 // NewReaderAt starts at a given place.
@@ -69,7 +77,7 @@ func (r *Reader) Read(p []byte) (int, error) {
 			idle.Stop()
 			return 0, r.ctx.Err()
 		case <-idle.C:
-			return 0, errors.New("camera stopped sending")
+			return 0, ErrNotSending
 		}
 	}
 	n := copy(p, r.data[0])
@@ -129,18 +137,27 @@ func MSE(ctx context.Context, ws *websocket.Conn, ring *buffer.Ring) error {
 }
 
 // Mux remuxes a camera's video to fragmented MP4, one fragment per frame,
-// beginning at the newest keyframe. start gets the codec string before the
-// first bytes are sent. Audio is not carried yet.
+// beginning at the newest keyframe, with its AAC sound. start gets the codec
+// string before the first bytes are sent.
 func Mux(ctx context.Context, ring *buffer.Ring, start func(codec string) error, send func([]byte) error) error {
 	src, ok := NewReader(ctx, ring)
 	if !ok {
-		return errors.New("no video yet")
+		return ErrNotSending
 	}
 	ts := &mpegts.Reader{R: src}
 	if err := ts.Initialize(); err != nil {
 		return err
 	}
 	m := &muxer{start: start, send: send}
+	for _, t := range ts.Tracks() {
+		if c, ok := t.Codec.(*mpegts.CodecMPEG4Audio); ok {
+			m.audio = &c.Config
+			ts.OnDataMPEG4Audio(t, func(pts int64, aus [][]byte) error {
+				m.sound(pts, aus)
+				return nil
+			})
+		}
+	}
 	for _, t := range ts.Tracks() {
 		switch t.Codec.(type) {
 		case *mpegts.CodecH264:
@@ -179,6 +196,57 @@ type muxer struct {
 	queue         []frame // the last frame waits for the next one's timestamp
 	base          uint64
 	seq           uint32
+
+	audio  *mpeg4audio.AudioSpecificConfig // nil without sound
+	sounds []sound                         // waiting for the next fragment
+	heard  uint64                          // where the sound sent so far ends, in samples
+}
+
+// sound is one AAC frame and its time on the video's clock.
+type sound struct {
+	pts int64
+	au  []byte
+}
+
+// aacSamples are in every AAC frame.
+const aacSamples = 1024
+
+func (m *muxer) sound(pts int64, aus [][]byte) {
+	for i, au := range aus {
+		m.sounds = append(m.sounds, sound{pts + int64(i)*aacSamples*clock/int64(m.audio.SampleRate), append([]byte(nil), au...)})
+	}
+	if len(m.sounds) > 500 { // no video to go with it
+		m.sounds = m.sounds[len(m.sounds)-500:]
+	}
+}
+
+// audioTrack takes the waiting sound up to the video time end, placed against
+// the video frame at dts, which plays at base.
+func (m *muxer) audioTrack(dts int64, base uint64, end int64) *fmp4.PartTrack {
+	rate := int64(m.audio.SampleRate)
+	t := &fmp4.PartTrack{ID: 2}
+	n := 0
+	for ; n < len(m.sounds) && m.sounds[n].pts < end; n++ {
+		s := m.sounds[n]
+		at := int64(base) + s.pts - dts
+		if at < 0 {
+			continue // from before the picture starts
+		}
+		if len(t.Samples) == 0 {
+			t.BaseTime = uint64(at * rate / clock)
+			// Follow on from the last fragment unless time really moved.
+			if m.heard != 0 && t.BaseTime+uint64(rate/4) > m.heard && t.BaseTime < m.heard+uint64(rate/4) {
+				t.BaseTime = m.heard
+			}
+		}
+		t.Samples = append(t.Samples, &fmp4.Sample{Duration: aacSamples, Payload: s.au})
+	}
+	m.sounds = m.sounds[n:]
+	if len(t.Samples) == 0 {
+		return nil
+	}
+	m.heard = t.BaseTime + uint64(len(t.Samples))*aacSamples
+	return t
 }
 
 // sample converts an access unit, remembering its parameter sets. It returns
@@ -279,6 +347,8 @@ func (m *muxer) flush() error {
 		}
 	}
 	track := &fmp4.PartTrack{ID: 1, BaseTime: m.base}
+	first, base := m.queue[0].dts, m.base
+	end := m.queue[len(m.queue)-1].dts
 	for i, f := range m.queue[:len(m.queue)-1] {
 		d := m.queue[i+1].dts - f.dts
 		if d <= 0 || d > 10*clock { // the camera restarted its clock
@@ -291,6 +361,11 @@ func (m *muxer) flush() error {
 	m.queue = append(m.queue[:0], m.queue[len(m.queue)-1])
 	var buf seekablebuffer.Buffer
 	part := fmp4.Part{SequenceNumber: m.seq, Tracks: []*fmp4.PartTrack{track}}
+	if m.audio != nil {
+		if a := m.audioTrack(first, base, end); a != nil {
+			part.Tracks = append(part.Tracks, a)
+		}
+	}
 	m.seq++
 	if err := part.Marshal(&buf); err != nil {
 		return err
@@ -311,7 +386,12 @@ func (m *muxer) init() (codec string, b []byte, err error) {
 		codec = fmt.Sprintf("avc1.%02X%02X%02X", m.sps[1], m.sps[2], m.sps[3])
 	}
 	var buf seekablebuffer.Buffer
-	if err := (fmp4.Init{Tracks: []*fmp4.InitTrack{t}}).Marshal(&buf); err != nil {
+	tracks := []*fmp4.InitTrack{t}
+	if m.audio != nil {
+		tracks = append(tracks, &fmp4.InitTrack{ID: 2, TimeScale: uint32(m.audio.SampleRate), Codec: &fmp4.CodecMPEG4Audio{Config: *m.audio}})
+		codec += fmt.Sprintf(", mp4a.40.%d", m.audio.Type)
+	}
+	if err := (fmp4.Init{Tracks: tracks}).Marshal(&buf); err != nil {
 		return "", nil, err
 	}
 	b = buf.Bytes()

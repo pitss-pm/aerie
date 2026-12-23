@@ -3,6 +3,7 @@ module aerie
 go 1.26.0
 
 require (
+	github.com/abema/go-mp4 v1.7.4
 	github.com/bluenviron/gortsplib/v5 v5.7.1
 	github.com/bluenviron/mediacommon/v2 v2.10.1
 	github.com/esimov/pigo v1.4.6
@@ -16,7 +17,6 @@ require (
 )
 
 require (
-	github.com/abema/go-mp4 v1.7.4 // indirect
 	github.com/asticode/go-astikit v0.30.0 // indirect
 	github.com/asticode/go-astits v1.17.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect

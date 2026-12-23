@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Modal, Space, Tag, Tooltip, Typography } from "antd";
+import HereTag from "./HereTag";
 import {
   BarChartOutlined,
   CameraOutlined,
@@ -246,7 +247,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
     ) : state === "elsewhere" ? (
       <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
-      <Tag color="green">here</Tag>
+      <HereTag />
     );
 
   const offLabel =
@@ -323,7 +324,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
                   label={`${pretty} live stream`}
                   onState={onState}
                   onResolution={setResolution}
-                  onStats={showStats ? setStats : undefined}
+                  onStats={setStats}
                   style={{ maxHeight: videoMaxHeight, aspectRatio: "16 / 9", objectFit: "contain" }}
                 />
               </LiveZoomPan>
@@ -453,6 +454,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
         items={[
           { key: "state", label: "Runtime state", children: runtimeState ?? "not running here" },
           { key: "fps", label: "FPS", children: fps != null ? fps.toFixed(1) : "–" },
+          { key: "lag", label: "Lag", children: here && badge === "live" && stats ? `${stats.latency.toFixed(1)} s` : "–" },
           { key: "rate", label: "Camera rate", children: ov ? formatRate(ov.rate) : "–" },
           {
             key: "motion",

@@ -1,7 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import LiveCameraCard from "./LiveCameraCard";
+import LiveCameraCard, { OFF_SCREEN_LINGER_MS } from "./LiveCameraCard";
 import { clearAudioCache, type LiveCamera } from "../lib/live";
 import { blobResponse, FakeWebSocket, stubDownloads } from "../test/live";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
@@ -87,6 +87,7 @@ function stubCardFetch(extra?: (url: string) => Response | Promise<Response> | u
 
 function stubIntersectionObserver() {
   let callback: IntersectionObserverCallback | undefined;
+  const options: IntersectionObserverInit[] = [];
   class FakeIO {
     root = null;
     rootMargin = "";
@@ -97,12 +98,14 @@ function stubIntersectionObserver() {
     takeRecords() {
       return [];
     }
-    constructor(cb: IntersectionObserverCallback) {
+    constructor(cb: IntersectionObserverCallback, opts?: IntersectionObserverInit) {
       callback = cb;
+      options.push(opts ?? {});
     }
   }
   vi.stubGlobal("IntersectionObserver", FakeIO);
   return {
+    options,
     leave: () =>
       act(() => {
         callback?.([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
@@ -146,7 +149,7 @@ describe("LiveCameraCard", () => {
     render(<LiveCameraCard camera={hereCamera} onExpand={onExpand} onNotify={onNotify} />);
 
     expect(screen.getAllByText("Front").length).toBeGreaterThan(0);
-    expect(screen.getByText("here")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Recorded here" })).toBeInTheDocument();
     expect(screen.getByText("streaming")).toBeInTheDocument();
     expect(screen.getByText("24.0 fps")).toBeInTheDocument();
     expect(screen.getByText("250 KB/s")).toBeInTheDocument();
@@ -274,22 +277,72 @@ describe("LiveCameraCard", () => {
     expect(screen.getByRole("button", { name: "Open Front" })).toHaveAttribute("data-live-mode", "live");
   });
 
-  it("disconnects the stream when hidden or scrolled out of view and reconnects on return", async () => {
+  it("observes the tile at threshold 0 so any visible part keeps the stream", () => {
     stubCardFetch();
     const io = stubIntersectionObserver();
     render(<LiveCameraCard camera={hereCamera} onExpand={() => {}} onNotify={() => {}} />);
+
+    expect(io.options).toHaveLength(1);
+    expect(io.options[0]?.threshold).toBe(0);
+  });
+
+  it("keeps the same player when a tile leaves and returns within the linger", () => {
+    vi.useFakeTimers();
+    stubCardFetch();
+    const io = stubIntersectionObserver();
+    const { container } = render(<LiveCameraCard camera={hereCamera} onExpand={() => {}} onNotify={() => {}} />);
     expect(FakeWebSocket.instances).toHaveLength(1);
+    const socket = FakeWebSocket.instances[0];
+    const video = container.querySelector("video");
 
     io.leave();
-    await waitFor(() => expect(FakeWebSocket.instances[0].closed).toBe(true));
-    expect(screen.queryByText("Stream paused")).toBeNull();
-    expect(document.querySelector(".cam-still img")).not.toBeNull();
-    expect(document.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "still");
+    expect(socket.closed).toBe(false);
+    act(() => {
+      vi.advanceTimersByTime(OFF_SCREEN_LINGER_MS - 1);
+    });
+    expect(socket.closed).toBe(false);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(container.querySelector("video")).toBe(video);
+    expect(container.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "live");
 
     io.enter();
-    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+    act(() => {
+      vi.advanceTimersByTime(OFF_SCREEN_LINGER_MS);
+    });
+    expect(socket.closed).toBe(false);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(container.querySelector("video")).toBe(video);
+    expect(container.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "live");
+  });
+
+  it("drops the stream after the linger when a tile stays off screen and reconnects on return", () => {
+    vi.useFakeTimers();
+    stubCardFetch();
+    const io = stubIntersectionObserver();
+    const { container } = render(<LiveCameraCard camera={hereCamera} onExpand={() => {}} onNotify={() => {}} />);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const socket = FakeWebSocket.instances[0];
+
+    io.leave();
+    act(() => {
+      vi.advanceTimersByTime(OFF_SCREEN_LINGER_MS - 1);
+    });
+    expect(socket.closed).toBe(false);
+    expect(container.querySelector("video")).not.toBeNull();
+    expect(screen.queryByText("Stream paused")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(socket.closed).toBe(true);
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelector(".cam-still img")).not.toBeNull();
+    expect(container.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "still");
+
+    io.enter();
+    expect(FakeWebSocket.instances).toHaveLength(2);
     expect(FakeWebSocket.instances[1].closed).toBe(false);
-    expect(document.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "live");
+    expect(container.querySelector(".cam-media")).toHaveAttribute("data-live-mode", "live");
   });
 
   it("disconnects the stream while the tab is hidden", async () => {

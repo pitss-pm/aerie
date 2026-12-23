@@ -10,21 +10,24 @@ import (
 	"aerie/internal/config"
 	"aerie/internal/node"
 	"aerie/internal/redact"
+	"aerie/internal/speech"
+	"aerie/internal/workflow"
 )
 
-func (a *nvrAPI) page(body []byte) http.HandlerFunc {
+// appPage sends an old page address to its route in the app, keeping the query.
+// Without a session it asks to sign in first and comes back, as the app's
+// hash route would be lost on the way through the sign-in page.
+func (a *nvrAPI) appPage(route string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.s.token != "" && !a.s.session(r) {
-			// Keep the page the user asked for so signing in returns to it.
 			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 			return
 		}
-		h := w.Header()
-		h.Set("Content-Type", "text/html; charset=utf-8")
-		h.Set("Cache-Control", "no-store")
-		// The settings page is shown inside the UI's own.
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'")
-		w.Write(body)
+		to := "/aerie/#" + route
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusFound)
 	}
 }
 
@@ -266,16 +269,18 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
+		"detection_paused": n.PausedOnBattery(),
 		"extras": map[string]any{
-			"enabled":     extras.EnabledOn(),
-			"motion":      extras.MotionOn(),
-			"detection":   extras.DetectionOn(),
-			"events":      extras.EventsOn(),
-			"people":      extras.PeopleOn(),
-			"types":       boolMap(extras.Types),
-			"cameras":     boolMap(extras.Cameras),
-			"groups":      groupsMap(extras.Groups),
-			"sensitivity": sensitivityFormOf(extras.Sensitivity),
+			"enabled":          extras.EnabledOn(),
+			"motion":           extras.MotionOn(),
+			"detection":        extras.DetectionOn(),
+			"events":           extras.EventsOn(),
+			"people":           extras.PeopleOn(),
+			"pause_on_battery": extras.PauseOnBatteryOn(),
+			"types":            boolMap(extras.Types),
+			"cameras":          boolMap(extras.Cameras),
+			"groups":           groupsMap(extras.Groups),
+			"sensitivity":      sensitivityFormOf(extras.Sensitivity),
 		},
 	})
 }
@@ -372,6 +377,7 @@ func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 		Detection   *bool               `json:"detection"`
 		Events      *bool               `json:"events"`
 		People      *bool               `json:"people"`
+		OnBattery   *bool               `json:"pause_on_battery"`
 		Types       map[string]bool     `json:"types"`
 		Cameras     map[string]bool     `json:"cameras"`
 		Groups      map[string][]string `json:"groups"`
@@ -385,7 +391,7 @@ func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 		sens = f.Sensitivity.setting()
 	}
 	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Enabled: f.Enabled, Motion: f.Motion,
-		Detection: f.Detection, Events: f.Events, People: f.People, Types: f.Types, Cameras: f.Cameras,
+		Detection: f.Detection, Events: f.Events, People: f.People, PauseOnBattery: f.OnBattery, Types: f.Types, Cameras: f.Cameras,
 		Groups: f.Groups, Sensitivity: sens}))
 }
 
@@ -407,9 +413,22 @@ func (a *nvrAPI) addCamera(w http.ResponseWriter, r *http.Request) {
 
 func (a *nvrAPI) renameCamera(w http.ResponseWriter, r *http.Request) {
 	var f struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Audio *bool  `json:"audio"`
+		Sound *struct {
+			Enabled bool `json:"enabled"`
+			Level   int  `json:"level"`
+		} `json:"sound_detection"`
 	}
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	if f.Audio != nil {
+		a.settingResult(w, a.s.n.SetCameraAudio(r.PathValue("name"), *f.Audio))
+		return
+	}
+	if f.Sound != nil {
+		a.settingResult(w, a.s.n.SetSoundDetection(r.PathValue("name"), config.SoundDetection{Enabled: f.Sound.Enabled, Level: f.Sound.Level}))
 		return
 	}
 	a.settingResult(w, a.s.n.RenameCamera(r.PathValue("name"), f.Name))
@@ -439,4 +458,72 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.settingResult(w, err)
+}
+
+// getONVIF tells whether a camera accepts the ONVIF login.
+func (a *nvrAPI) getONVIF(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"supported": a.s.n.ONVIFWorks(r.Context(), r.PathValue("camera"))})
+}
+
+// getPTZ tells whether a camera can be moved, and if not why.
+func (a *nvrAPI) getPTZ(w http.ResponseWriter, r *http.Request) {
+	if err := a.s.n.CanMove(r.Context(), r.PathValue("camera")); err != nil {
+		writeJSON(w, map[string]any{"available": false, "reason": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"available": true})
+}
+
+func (a *nvrAPI) postPTZ(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Pan  float64 `json:"pan"`
+		Tilt float64 `json:"tilt"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.MoveCamera(r.Context(), r.PathValue("camera"), f.Pan, f.Tilt))
+}
+
+// getSay tells whether text can be spoken through cameras.
+func (a *nvrAPI) getSay(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, map[string]any{"available": a.s.n.CanSpeak(), "voices": speech.Voices, "max_length": speech.MaxText})
+}
+
+func (a *nvrAPI) postSay(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Text  string `json:"text"`
+		Voice string `json:"voice"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.Say(r.Context(), r.PathValue("camera"), f.Text, f.Voice))
+}
+
+func (a *nvrAPI) getWorkflows(w http.ResponseWriter, _ *http.Request) {
+	// Webhook URLs can hold keys, so reading them needs the token too.
+	if !a.secured(w) {
+		return
+	}
+	list, runs := a.s.n.Workflows()
+	writeJSON(w, map[string]any{"workflows": list, "runs": runs})
+}
+
+func (a *nvrAPI) putWorkflows(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Workflows []workflow.Workflow `json:"workflows"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.SetWorkflows(f.Workflows))
+}
+
+func (a *nvrAPI) testWorkflow(w http.ResponseWriter, r *http.Request) {
+	var f struct{}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.TestWorkflow(r.PathValue("id")))
 }

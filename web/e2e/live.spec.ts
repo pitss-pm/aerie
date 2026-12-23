@@ -109,7 +109,7 @@ test("Live shows the camera wall, filters, density, stream controls and expanded
 
   await expect(page.locator(".camera-card")).toHaveCount(3);
   await expect(page.getByText("Front", { exact: true })).toBeVisible();
-  await expect(page.getByText("here", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Recorded here" })).toBeVisible();
   await expect(page.getByText("Recorded by nvr-b", { exact: true })).toBeVisible();
   await expect(page.getByText("Not assigned to a node", { exact: true })).toBeVisible();
   await expect(page.getByText("250 KB/s")).toBeVisible();

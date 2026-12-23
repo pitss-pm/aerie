@@ -47,8 +47,8 @@ also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 | `src/hooks/usePlaybackDay.ts`, `useReviewDay.ts`, `useSystemView.ts` | Playback/Review day data and System URL-view state. |
 | `src/lib/format.ts`, `live.ts`, `review.ts`, `playback.ts`, `system.ts`, `spark.ts` | Display helpers and page logic. |
 | `src/components/*` | `MsePlayer`, `PlaybackPlayer`, `PlaybackTimeline`, `PlaybackHours`, `LiveCameraCard`, `LiveCameraModal`, `review/*`, `system/*`. |
-| `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when `nvr.ui_dir` has no `login.html`. |
-| `web/settings.html`, `web/mesh.html`, `web/menu.js`, `web/style.css`, `web/logo.svg` | Static HTML pages and assets served for `/aerie/settings` and `/aerie/mesh`. |
+| `src/pages/login/Login.tsx` | The sign-in page: the app served at `/login` when `nvr.ui_dir` has no `login.html`, shown without the shell. |
+| `web/menu.js`, `web/logo.svg` | The script that adds Aerie's links, settings and status bar to a UI served from `nvr.ui_dir`, and the logo. |
 | `vite.config.ts` | React plugin, `base: "/aerie/"`, build to `dist`. |
 | `tsconfig.json` | Strict TypeScript settings for `src`. |
 
@@ -90,8 +90,8 @@ the UI in a Node stage before the Go binary.
   `aria-expanded`/`aria-controls`, visible focus rings, labeled theme menu and
   status bar `role="status" aria-live="off" aria-label="System status"`.
 - **Theme control:** the header button (`aria-label="Theme: <mode>. Change
-  theme"`, `aria-haspopup="menu"`) opens a menu with Light, Dark and System
-  and a check mark on the current mode.
+  theme"`, `aria-haspopup="menu"`) opens a menu with Light, Dark and System,
+  then the accents, with a check mark on the current mode and accent.
 - **Sign out:** the header has a sign-out link to `/api/logout`, which clears
   the session cookie and 303s to `/login`.
 - **Status bar:** on every page, in this exact order: Storage (`<name> <used> of <total> ↑
@@ -100,7 +100,11 @@ the UI in a Node stage before the Go binary.
   5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`),
   Temperature (`Temp <n> °C`, red from 85 °C), Battery (`Battery <n>%`, `⚡`
   while plugged in, red at 15% or less when not), Net (`Net ↓
-  <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`) and
+  <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`),
+  Address (`IP <address>`, the wired one first; all are in the tooltip), Wi-Fi
+  (a button that opens the network chooser, only while the node has a Wi-Fi
+  card and a wired connection), Clients (`<n> client(s)`: addresses that used
+  the UI or API in the last 15 s) and
   Mesh (`<n> node(s)`). Compact labels under 640px: `Mem`, `Disk`, `CPU `,
   `Total `, `Net ` and `Disk read … write …` become `747 MB/5 GB`, `6 GB
   free`, `18%`, `Σ…`, `↓… ↑… <unit>`, `R… W… <unit>`, `1`. Each item has
@@ -122,17 +126,17 @@ the UI in a Node stage before the Go binary.
 - **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
   `EnableAerie`, so a standalone token-protected node has them even without
   `nvr.config`. `/login` serves a `login.html` from
-  `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
+  `nvr.ui_dir` when present, otherwise the app's sign-in page
   (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
   401/429 errors, honours a safe local `?next=` path, and links back to
-  `/aerie/`). Both `web/login.html` and `safeNextPath()` in `api.ts` accept
+  `/aerie/`). The sign-in page and the redirects to it share `safeNextPath()` in `api.ts`, which accepts
   only same-origin absolute paths: a single leading slash, no backslash or
   control characters, no protocol-relative or foreign origin, and never
   `/login…`; anything else falls back to `/aerie/`. `api()`,
   `useSystemDetails`, `lib/live.ts`, the Settings client
   (`web/src/pages/settings/api.ts`) and Debug's direct `/api/version` fetch
   all share `redirectToLogin()` in `api.ts`, which redirects once to
-  `/login?next=<current path and hash>`. The static pages
+  `/login?next=<current path and hash>`. The old page addresses
   (`/aerie/settings`, `/aerie/mesh`) redirect unauthenticated requests to
   `/login?next=<request path and query>` as well.
 
@@ -173,20 +177,18 @@ deduplicates the browser's `hashchange` event that follows the router update,
 so deep-linked events and in-flight fetches are not reset twice; without a
 router (unit tests) the same pages fall back to `hashchange`/`popstate`.
 
-Pages served by the static routes under `/aerie/` (which load `menu.js`) point
-their status bar Storage and Memory links at `/aerie/#/settings?tab=storage`
-and `/aerie/#/settings?tab=memory`, so they open the React Settings tabs on a
-standalone node instead of a missing `/settings` page. Pages served from
-`nvr.ui_dir` outside `/aerie/` keep `/settings#storage` and `/settings#memory`.
+A UI served from `nvr.ui_dir` loads `menu.js`, whose status bar links to
+`/settings#storage` and `/settings#memory`. It shows Aerie's settings in a frame;
+inside a frame the app leaves out its rail, header and status bar.
 
-Static UI routes:
+Routes outside the app's own files:
 
 | Server route | Behavior |
 |---|---|
-| `GET /aerie/settings` | Static `web/settings.html` (session required when `api.token` is set; unauthenticated requests redirect to `/login?next=%2Faerie%2Fsettings` with any query kept), `no-store` + CSP `frame-ancestors 'self'`; back link → `/aerie/`. |
-| `GET /aerie/mesh` | Static `web/mesh.html` (same auth/headers); back link → `/aerie/`. |
+| `GET /aerie/settings` | `302` → `/aerie/#/settings`, keeping the query (without a session when `api.token` is set, first `/login?next=%2Faerie%2Fsettings`). |
+| `GET /aerie/mesh` | `302` → `/aerie/#/mesh` (same sign-in rule). |
 | `GET /aerie/storage` | `302` → `/aerie/#/settings?tab=storage` (the React Settings storage tab). |
-| `GET /aerie/menu.js`, `/aerie/style.css`, `/aerie/logo.svg` | Static page assets, `Cache-Control: no-cache`. |
+| `GET /aerie/menu.js`, `/aerie/logo.svg` | Static assets, `Cache-Control: no-cache`. |
 | `GET /aerie/` | Built React app (`web/dist`), `no-store` + `X-Frame-Options: SAMEORIGIN`; assets immutable. |
 | `GET /login`, `POST /api/login`, `GET /api/logout` | Sign-in shell (see above). |
 
@@ -408,6 +410,13 @@ Static UI routes:
   static `/aerie/settings` page stays served unchanged for embedded links.
 - **NotFound** is the styled 404 inside the shell for unknown hash routes.
 
+### Lag
+
+Live tiles show `lag <n> s` beside the frame rate, and the expanded view a
+Lag figure: how far the picture on screen is behind the newest video the
+browser has received. It is shown only while the stream is live. The delay
+inside the camera and on the way to the node is not part of it.
+
 ## Scope: faces, explore and export
 
 Aerie implements a Go face library in the node backend and the React **Faces**
@@ -426,18 +435,24 @@ endpoints and screens.
 
 ## Theming
 
-Theme is `light`, `dark` or `system`. `main.tsx` / `ThemeProvider` read
+Theme is `light`, `dark` or `system`, with a teal (default), blue, violet, rose
+or orange accent picked from the same menu. The accent is stored as
+`colorScheme` beside the mode, set as `data-accent` on `<html>`, and its shades
+live in `src/accents.css` (`ACCENTS` in `theme.tsx` holds the ones antd needs).
+`main.tsx` / `ThemeProvider` read
 `localStorage["aerie-ui-theme"]`, then `prefers-color-scheme` in `system` mode.
 Both plain modes (`"dark"`) and a JSON theme value such as
 `{"theme":"dark","colorScheme":"blue"}` are accepted; storage access is
-guarded so private mode/sandboxed frames do not throw. The chosen mode is
-written as a plain string to `aerie-ui-theme`, which the static pages read as
-well (their inline scripts parse both plain and JSON values). An inline script
+guarded so private mode/sandboxed frames do not throw. With the teal accent the
+chosen mode is written as a plain string to `aerie-ui-theme` (otherwise as
+`{theme, colorScheme}`), which the sign-in page, part of the
+app, reads too. An inline script
 in `web/index.html` sets `data-theme` and `color-scheme` before the bundle
 loads to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.
 
-The palette is **slate surfaces with Aerie teal** (`theme.tsx` `colorPrimary`
+The default palette is **slate surfaces with Aerie teal** (the hex values below
+are teal's; the other accents use the same shades of their hue) (`theme.tsx` `colorPrimary`
 and shell CSS variables). Filled interactive controls use the
 contrast-corrected teal `#0f766e` (5.47:1 with white text; dark active fills
 `#115e59`, 7.58:1) for the active rail/drawer link, skip link, Settings active

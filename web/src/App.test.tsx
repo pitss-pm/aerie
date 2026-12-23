@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
-  it("renders the fixed rail with all nine nav links, active state and landmarks", async () => {
+  it("renders the fixed rail with all ten nav links, active state and landmarks", async () => {
     stubShellFetch();
     renderApp("/");
     await flush();
@@ -82,6 +82,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
@@ -93,6 +94,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
@@ -118,6 +120,31 @@ describe("App shell", () => {
     expect(screen.getByText("Google Drive 110 GB of 5.5 TB ↑ 0 KB/s")).toBeInTheDocument();
     // No hamburger on desktop.
     expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument();
+  });
+
+  it("leaves out the shell chrome but keeps the page when shown inside a frame", async () => {
+    stubShellFetch();
+    // A UI served from nvr.ui_dir frames the app (menu.js), so self and top differ.
+    const top = Object.getOwnPropertyDescriptor(window, "top")!;
+    const frame = { addEventListener() {}, removeEventListener() {} } as unknown as Window;
+    Object.defineProperty(window, "top", { ...top, value: frame });
+    try {
+      renderApp("/events");
+    } finally {
+      // Only the first render decides; put the window back for everything after.
+      Object.defineProperty(window, "top", top);
+    }
+
+    expect(screen.queryByRole("link", { name: "Skip to content" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Main navigation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Change theme/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Sign out" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "System status" })).not.toBeInTheDocument();
+    expect(document.querySelector(".header")).not.toBeInTheDocument();
+    expect(document.querySelector(".statusbar")).not.toBeInTheDocument();
+
+    // The page itself still renders.
+    expect(screen.getByRole("heading", { name: "Events" })).toBeInTheDocument();
   });
 
   it("marks the current page and navigates between routes without a full load", async () => {
@@ -200,6 +227,12 @@ describe("App shell", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Light" }));
     await waitFor(() => expect(localStorage.getItem("aerie-ui-theme")).toBe("light"));
     expect(document.documentElement.dataset.theme).toBe("light");
+
+    // The same menu picks the accent, keeping the mode.
+    await user.click(screen.getByRole("button", { name: /Theme: light\. Change theme/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Violet" }));
+    await waitFor(() => expect(document.documentElement.dataset.accent).toBe("violet"));
+    expect(localStorage.getItem("aerie-ui-theme")).toBe('{"theme":"light","colorScheme":"violet"}');
   });
 
   it("shows the hamburger and drawer on a narrow viewport with aria-expanded", async () => {
@@ -229,6 +262,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",

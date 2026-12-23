@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import OnvifTag from "./OnvifTag";
+import HereTag from "./HereTag";
+import PtzPad from "./PtzPad";
+import SayPad from "./SayPad";
+import TalkPad from "./TalkPad";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { Button, Card, Space, Tag, Tooltip } from "antd";
 import {
@@ -53,6 +58,8 @@ type Props = {
   onNotify: Notify;
 };
 
+export const OFF_SCREEN_LINGER_MS = 10000;
+
 // LiveCameraCard is one tile of the Live grid: the stream or the placeholder
 // of a camera that is disabled, elsewhere or unassigned, with its state and
 // quick actions over it.
@@ -71,7 +78,9 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
 
   const shellRef = useRef<HTMLDivElement>(null);
   const visible = useDocumentVisible();
-  const inView = useInView(shellRef, 0.5);
+  // A tile showing at all keeps its stream, and keeps it for a while after it
+  // is scrolled away: reconnecting shows black.
+  const inView = useInView(shellRef, 0, OFF_SCREEN_LINGER_MS);
   const active = visible && inView;
 
   const autoLiveWanted = useAutoLive(overviewReady ? ov?.motion : false, autoLive);
@@ -197,7 +206,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
     ) : state === "elsewhere" ? (
       <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
-      <Tag color="green">here</Tag>
+      <HereTag />
     );
 
   const stop = (e: ReactMouseEvent) => e.stopPropagation();
@@ -213,7 +222,12 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
             <span className="live-card-name">{pretty}</span>
           </Space>
         }
-        extra={extra}
+        extra={
+          <>
+            <OnvifTag camera={c.name} />
+            {extra}
+          </>
+        }
         styles={{ body: { padding: 0 } }}
       >
         <div className="live-card-media">
@@ -248,7 +262,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     label={`${pretty} live stream`}
                     onState={onState}
                     onResolution={setResolution}
-                    onStats={showStats ? setStats : undefined}
+                    onStats={setStats}
                     style={{ height: "100%" }}
                   />
                 ) : (
@@ -332,6 +346,17 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                       onClick={() => void takeSnapshot()}
                     />
                   </Tooltip>
+                  <PtzPad camera={c.name} title={pretty} />
+                  <SayPad camera={c.name} title={pretty} />
+                  <TalkPad
+                    camera={c.name}
+                    title={pretty}
+                    onCall={(on) => {
+                      // A call plays the camera's sound, so its picture must be live.
+                      if (on) setManualLive(true);
+                      setMuted(!on);
+                    }}
+                  />
                   {playerMounted && hasAudio && (
                     <Tooltip title={muted ? "Unmute audio" : "Mute audio"}>
                       <Button
@@ -376,6 +401,11 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                   <div className="cam-bottom">
                     <span className="cam-chip">{stateLabel}</span>
                     <span className="cam-chip">{fps != null ? `${fps.toFixed(1)} fps` : "– fps"}</span>
+                    {playerMounted && badge === "live" && stats && (
+                      <span className="cam-chip" title="How far the picture is behind the newest video received">
+                        lag {stats.latency.toFixed(1)} s
+                      </span>
+                    )}
                     <span className="cam-chip">{ov ? formatRate(ov.rate) : "–"}</span>
                     <PersonCount count={ov?.persons} />
                     {ov?.motion && (

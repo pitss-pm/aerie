@@ -2,7 +2,6 @@ package live
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/exec"
 	"time"
@@ -19,7 +18,7 @@ func JSMpeg(ctx context.Context, ws *websocket.Conn, ring *buffer.Ring, ffmpeg s
 	defer cancel()
 	src, ok := NewReader(ctx, ring)
 	if !ok {
-		return errors.New("no video yet")
+		return ErrNotSending
 	}
 	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-threads", "2",
 		"-fflags", "nobuffer", "-f", "mpegts", "-i", "pipe:0", "-an",

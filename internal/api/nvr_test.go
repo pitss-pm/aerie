@@ -97,6 +97,21 @@ func TestNVR(t *testing.T) {
 	if redirect.StatusCode != 302 || redirect.Header.Get("Location") != "/aerie/#/settings?tab=storage" {
 		t.Fatalf("settings redirect without a session: %d %q", redirect.StatusCode, redirect.Header.Get("Location"))
 	}
+	// The old static pages are app routes now: sign in first when needed,
+	// then keep the query on the way into the hash route.
+	for _, tc := range []struct{ path, signedIn, signedOut string }{
+		{"/aerie/settings", "/aerie/#/settings", "/login?next=%2Faerie%2Fsettings"},
+		{"/aerie/settings?tab=memory", "/aerie/#/settings?tab=memory", "/login?next=%2Faerie%2Fsettings%3Ftab%3Dmemory"},
+		{"/aerie/mesh", "/aerie/#/mesh", "/login?next=%2Faerie%2Fmesh"},
+		{"/aerie/mesh?node=yard", "/aerie/#/mesh?node=yard", "/login?next=%2Faerie%2Fmesh%3Fnode%3Dyard"},
+	} {
+		if r := do("GET", tc.path, "", nil); r.StatusCode != 302 || r.Header.Get("Location") != tc.signedOut {
+			t.Errorf("%s without a session: %d %q, want %q", tc.path, r.StatusCode, r.Header.Get("Location"), tc.signedOut)
+		}
+		if r := do("GET", tc.path, "", c); r.StatusCode != 302 || r.Header.Get("Location") != tc.signedIn {
+			t.Errorf("%s with a session: %d %q, want %q", tc.path, r.StatusCode, r.Header.Get("Location"), tc.signedIn)
+		}
+	}
 	for _, m := range []struct{ method, path string }{{"PUT", "/api/aerie/retention"}, {"POST", "/api/aerie/retention/preview"}} {
 		if r := do(m.method, m.path, `{}`, nil); r.StatusCode != 401 {
 			t.Fatalf("%s without a session: %d", m.path, r.StatusCode)
@@ -147,11 +162,25 @@ func TestAeriePagesWithoutNVR(t *testing.T) {
 		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w.Result()
 	}
-	for _, p := range []string{"/aerie/", "/aerie/mesh", "/aerie/settings", "/aerie/logo.svg", "/aerie/style.css",
+	for _, p := range []string{"/aerie/", "/aerie/logo.svg",
 		"/api/health", "/api/aerie/overview", "/api/aerie/settings", "/api/events"} {
 		if r := get(p); r.StatusCode != 200 {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
+	}
+	// The old settings and mesh pages are routes in the app now, and the
+	// static stylesheet went with them.
+	for p, want := range map[string]string{
+		"/aerie/settings":            "/aerie/#/settings",
+		"/aerie/settings?tab=memory": "/aerie/#/settings?tab=memory",
+		"/aerie/mesh":                "/aerie/#/mesh",
+	} {
+		if r := get(p); r.StatusCode != http.StatusFound || r.Header.Get("Location") != want {
+			t.Errorf("%s: %d %q, want 302 %q", p, r.StatusCode, r.Header.Get("Location"), want)
+		}
+	}
+	if r := get("/aerie/style.css"); r.StatusCode != http.StatusNotFound {
+		t.Errorf("style.css: %d, want 404", r.StatusCode)
 	}
 	// The read-only node facts are served without nvr.config,
 	// so the Settings read-only views work on a standalone node.

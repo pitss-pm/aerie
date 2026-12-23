@@ -28,7 +28,12 @@ type RTSP struct {
 	URL       string
 	Transport string
 	Audio     bool
-	log       *slog.Logger
+	// FFmpegPath encodes G.711 sound, which players cannot take, as AAC.
+	FFmpegPath string
+	// OnSound, when set, is told how loud the camera is, 0 to 100, four times
+	// a second. Only G.711 sound is measured.
+	OnSound func(level int)
+	log     *slog.Logger
 }
 
 func (r *RTSP) Kind() string { return "rtsp" }
@@ -81,8 +86,14 @@ func (r *RTSP) Run(ctx context.Context, w io.Writer) error {
 		return errors.New("camera has no H.264 or H.265 stream; use source: ffmpeg for other codecs")
 	}
 	setups := []*description.Media{video}
+	var g711f *format.G711
+	var g711m *description.Media
 	if aacm != nil && aacf.Config != nil {
 		setups = append(setups, aacm)
+	} else if r.Audio && r.FFmpegPath != "" || r.OnSound != nil {
+		if g711m = desc.FindFormat(&g711f); g711m != nil {
+			setups = append(setups, g711m)
+		}
 	}
 	// Callbacks can only be registered for medias that are set up.
 	for _, med := range setups {
@@ -98,7 +109,36 @@ func (r *RTSP) Run(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(setups) > 1 {
+	switch {
+	case g711m != nil:
+		var heard []func(*rtp.Packet, int64)
+		if r.OnSound != nil {
+			level := &meter{muLaw: g711f.MULaw, window: max(1, g711f.SampleRate*g711f.ChannelCount/4), report: r.OnSound}
+			heard = append(heard, func(pkt *rtp.Packet, _ int64) { level.add(pkt.Payload) })
+		}
+		if r.Audio && r.FFmpegPath != "" {
+			// Without an encoder the video still plays.
+			stopAudio, encode, err := m.addG711(ctx, g711f, r.FFmpegPath)
+			if err != nil {
+				if r.log != nil {
+					r.log.Warn("sound is left out", "err", err)
+				}
+			} else {
+				defer stopAudio()
+				heard = append(heard, encode)
+			}
+		}
+		rate := int64(g711f.ClockRate())
+		c.OnPacketRTP(g711m, g711f, func(pkt *rtp.Packet) {
+			pts, ok := c.PacketPTS(g711m, pkt)
+			if !ok || len(pkt.Payload) == 0 {
+				return
+			}
+			for _, f := range heard {
+				f(pkt, pts/rate*90000+(pts%rate)*90000/rate)
+			}
+		})
+	case len(setups) > 1:
 		if err := m.addAAC(&c, aacm, aacf); err != nil {
 			return err
 		}

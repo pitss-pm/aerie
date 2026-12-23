@@ -67,6 +67,10 @@ architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
   `discovered` or `manual`. The configuration file is imported on every start:
   an edited entry wins, one removed from the file goes, and everything else
   keeps what changed since. Cameras can also be added by hand in Settings.
+- **Sound and movement.** Listen to cameras, raise events on loud sounds and
+  pan or tilt them: see [docs/AUDIO_AND_MOVEMENT.md](docs/AUDIO_AND_MOVEMENT.md).
+- **Workflows.** Speak, move a camera or call a webhook when something is
+  seen: see [docs/WORKFLOWS.md](docs/WORKFLOWS.md).
 - **Real objects.** With the [object detector](docs/DETECTION.md#object-detector),
   events are people, bicycles, cars, motorcycles, dogs and cats, not bare motion.
 - **No local storage needed.** Unless the storage is set to `disk`, video goes from a camera socket (or an ffmpeg pipe)
@@ -282,7 +286,7 @@ flowchart LR
 Aerie can read an optional NVR configuration (`nvr.config`) for cameras,
 zones, labels and model defaults. When `nvr.ui_dir` is set, that static
 directory is served at `/`; Aerie's own UI is always at `/aerie/`.
-`/aerie/settings` and `/aerie/mesh` are served as lightweight static pages.
+`/aerie/settings` and `/aerie/mesh` redirect to those pages of the app.
 [docs/FEATURES.md](docs/FEATURES.md) lists the feature status and known limits.
 
 ## Documentation

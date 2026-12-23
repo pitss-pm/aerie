@@ -183,7 +183,7 @@ describe("Live", () => {
     expect(screen.getAllByText("Front").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Garage").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Garden").length).toBeGreaterThan(0);
-    expect(screen.getByText("here")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Recorded here" })).toBeInTheDocument();
     expect(screen.getByText("Assigned to nvr-b")).toBeInTheDocument();
     expect(screen.getByText("Not assigned to a node")).toBeInTheDocument();
     await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));

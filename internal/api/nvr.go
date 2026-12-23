@@ -75,6 +75,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"PUT /api/aerie/retention", a.putRetention},
 		{"POST /api/aerie/retention/preview", a.previewRetention},
 		{"GET /api/aerie/overview", a.overview},
+		{"GET /api/aerie/wifi", a.getWiFi},
+		{"POST /api/aerie/wifi", a.postWiFi},
 		{"GET /api/aerie/settings", a.getSettings},
 		{"PUT /api/aerie/settings/storage", a.putStorage},
 		{"PUT /api/aerie/settings/memory", a.putMemory},
@@ -90,6 +92,17 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/aerie/people", a.getPeople},
 		{"GET /api/aerie/discovery", a.getDiscovery},
 		{"POST /api/aerie/discovery", a.postDiscovery},
+		{"GET /api/aerie/workflows", a.getWorkflows},
+		{"PUT /api/aerie/workflows", a.putWorkflows},
+		{"POST /api/aerie/workflows/{id}/run", a.testWorkflow},
+		{"GET /api/aerie/talk", a.getTalk},
+		{"POST /api/aerie/talk/{camera}", a.postTalk},
+		{"GET /api/aerie/talk/{camera}/ws", a.talk},
+		{"GET /api/aerie/say", a.getSay},
+		{"POST /api/aerie/say/{camera}", a.postSay},
+		{"GET /api/aerie/onvif/{camera}", a.getONVIF},
+		{"GET /api/aerie/ptz/{camera}", a.getPTZ},
+		{"POST /api/aerie/ptz/{camera}", a.postPTZ},
 		{"POST /api/aerie/cameras", a.addCamera},
 		{"PUT /api/aerie/cameras/{name}", a.renameCamera},
 		{"PUT /api/aerie/settings/cameras", a.putCameras},
@@ -110,13 +123,13 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/events/{id}/clip.mp4", a.eventClip},
 		{"DELETE /api/events/{id}", a.deleteEvent},
 		{"GET /live/mse/api/ws", a.mse},
-		{"GET /aerie/settings", a.page(web.SettingsPage)},
-		{"GET /aerie/mesh", a.page(web.MeshPage)},
+		// The old addresses of pages that are now part of the app.
+		{"GET /aerie/settings", a.appPage("/settings")},
+		{"GET /aerie/mesh", a.appPage("/mesh")},
 		{"GET /aerie/storage", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/aerie/#/settings?tab=storage", http.StatusFound) // the React Settings tab
 		}},
 		{"GET /aerie/menu.js", a.asset(web.MenuScript, "text/javascript; charset=utf-8")},
-		{"GET /aerie/style.css", a.asset(web.StyleSheet, "text/css; charset=utf-8")},
 		{"GET /aerie/logo.svg", a.asset(web.Logo, "image/svg+xml")},
 	} {
 		// The settings API and the pages need a sign in; static files do not.
@@ -243,6 +256,11 @@ func (s *Server) sign(exp int64) string {
 
 func (s *Server) session(r *http.Request) bool {
 	c, err := r.Cookie(sessionCookie)
+	if r.TLS != nil {
+		if secure, secureErr := r.Cookie(sessionCookie + "_tls"); secureErr == nil {
+			c, err = secure, nil
+		}
+	}
 	if err != nil || s.token == "" {
 		return false
 	}
@@ -284,7 +302,13 @@ func (a *nvrAPI) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *nvrAPI) cookie(w http.ResponseWriter, r *http.Request, v string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
+	// HTTPS has a cookie of its own: a Secure one under the same name would
+	// keep a later sign-in over plain HTTP from being stored.
+	name := sessionCookie
+	if r.TLS != nil {
+		name = sessionCookie + "_tls"
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
 }
 
@@ -303,7 +327,13 @@ func (a *nvrAPI) loginPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Write(web.LoginPage)
+	// Aerie's own is a page of the app, whose assets load without a session.
+	b, err := fs.ReadFile(web.Dist, "dist/index.html")
+	if err != nil {
+		http.Error(w, "The web UI is not built. Run make web and rebuild.", http.StatusServiceUnavailable)
+		return
+	}
+	w.Write(b)
 }
 
 // --- Web UI -------------------------------------------------------------------
@@ -435,7 +465,11 @@ func (a *nvrAPI) api(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(p, "go2rtc/streams/"):
 		if name := strings.TrimPrefix(p, "go2rtc/streams/"); a.conf().Known(name) {
-			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": []string{"video, recvonly"}}}, "consumers": []any{}})
+			medias := []string{"video, recvonly"}
+			if a.s.n.Pool().Cameras[name].Audio {
+				medias = append(medias, "audio, recvonly")
+			}
+			writeJSON(w, map[string]any{"producers": []any{map[string]any{"medias": medias}}, "consumers": []any{}})
 			return
 		}
 	}

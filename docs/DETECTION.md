@@ -69,6 +69,11 @@ to 1) is how alike they must be; lower merges more readily. The default has not
 been tuned on real cameras. Fingerprints stay in memory, so cameras recorded by
 different machines are matched only by named faces.
 
+### Face models
+
+`detector/fetch-faces.sh` downloads three face models into `detector/models`;
+restart the detector afterwards. See [FACES.md](FACES.md#face-models).
+
 ## Events, pictures and clips
 
 An event's pictures are those of its best score. Faces are looked for in a
@@ -190,3 +195,11 @@ Lowering a memory limit uploads what is waiting first.
   [docs/FACES.md](FACES.md); neural face embeddings, multi-node people counts
   and cross-camera identity tracking beyond similarity clustering are not
   implemented.
+
+## Pause on battery
+
+`Pause on battery` on the Detection page (`pause_on_battery`, off by default)
+stops motion, object, face and sound detection while the device runs on its
+battery. Cameras reconnect when the charger is unplugged or returns; recording
+and uploads carry on. A device that reports no battery is never paused, which
+includes a desktop on a UPS that does not show as one.

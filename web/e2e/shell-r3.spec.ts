@@ -517,13 +517,16 @@ test.describe("SHELL-R3-6/7/8 contrast in light and dark", () => {
   }
 });
 
-test.describe("SHELL-R3-10 static status bar links", () => {
-  test("static /aerie/mesh Storage and Memory links open the React Settings tabs", async ({ page }) => {
+test.describe("SHELL-R3-10 status bar links", () => {
+  test("the old /aerie/mesh address opens the app, whose Storage and Memory links open the Settings tabs", async ({ page }) => {
     await mockShell(page);
     await page.goto("/aerie/mesh");
+    await expect(page).toHaveURL(/\/aerie\/#\/mesh$/);
+    await expect(page.getByRole("heading", { name: "Mesh", level: 1 })).toBeVisible();
+
     const links = page.locator("#aerie-bar a");
-    await expect(links.nth(0)).toHaveAttribute("href", "/aerie/#/settings?tab=storage");
-    await expect(links.nth(1)).toHaveAttribute("href", "/aerie/#/settings?tab=memory");
+    await expect(links.nth(0)).toHaveAttribute("href", "#/settings?tab=storage");
+    await expect(links.nth(1)).toHaveAttribute("href", "#/settings?tab=memory");
     await links.nth(0).click();
     await expect(page).toHaveURL(/\/aerie\/#\/settings\?tab=storage$/);
     await expect(page.getByRole("tab", { name: "Storage" })).toHaveAttribute("aria-selected", "true");
@@ -546,11 +549,11 @@ test.describe("SHELL-R3-10 static status bar links", () => {
 });
 
 test.describe("Shell and Detection seam", () => {
-  test("the nav lists all nine pages, Detection routes inside the shell and the status bar stays mounted", async ({ page }) => {
+  test("the nav lists all ten pages, Detection routes inside the shell and the status bar stays mounted", async ({ page }) => {
     await mockShell(page);
     await page.goto("/aerie/");
     const links = nav(page).getByRole("link");
-    await expect(links).toHaveCount(9);
+    await expect(links).toHaveCount(10);
     expect(await links.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual([
       "Live",
       "Events",
@@ -558,6 +561,7 @@ test.describe("Shell and Detection seam", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
