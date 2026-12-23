@@ -101,6 +101,7 @@ type Node struct {
 
 	// Clients and Viewers are kept by the API.
 	Clients, Viewers atomic.Int64
+	seen             clientSeen
 
 	speaking  sync.Map // cameras that are saying something now
 	workflows *workflow.Engine

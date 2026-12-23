@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"aerie/internal/config"
+	"aerie/internal/live"
 	"aerie/internal/node"
 )
 
@@ -87,6 +88,9 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			s.n.SawClient(host)
+		}
 		h(w, r)
 	}
 }
@@ -152,8 +156,8 @@ func (s *Server) live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cur, ok := ring.LiveStart()
-	if !ok {
-		http.Error(w, "no video yet", http.StatusServiceUnavailable)
+	if !ok || !ring.Fresh(time.Now(), live.StaleAfter) {
+		http.Error(w, live.ErrNotSending.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")

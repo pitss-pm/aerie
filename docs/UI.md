@@ -100,7 +100,11 @@ the UI in a Node stage before the Go binary.
   5%), Totals (`Total ↓<received> ↑<sent>`), CPU (`CPU <n>%`),
   Temperature (`Temp <n> °C`, red from 85 °C), Battery (`Battery <n>%`, `⚡`
   while plugged in, red at 15% or less when not), Net (`Net ↓
-  <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`) and
+  <down> ↑ <up> <unit>`), Disk I/O (`Disk read <r> write <w> <unit>`),
+  Address (`IP <address>`, the wired one first; all are in the tooltip), Wi-Fi
+  (a button that opens the network chooser, only while the node has a Wi-Fi
+  card and a wired connection), Clients (`<n> client(s)`: addresses that used
+  the UI or API in the last 15 s) and
   Mesh (`<n> node(s)`). Compact labels under 640px: `Mem`, `Disk`, `CPU `,
   `Total `, `Net ` and `Disk read … write …` become `747 MB/5 GB`, `6 GB
   free`, `18%`, `Σ…`, `↓… ↑… <unit>`, `R… W… <unit>`, `1`. Each item has

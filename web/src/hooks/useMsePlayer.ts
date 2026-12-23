@@ -44,6 +44,10 @@ export const VIDEO_CODECS = [
 const MAX_QUEUE_CHUNKS = 120;
 const WATCHDOG_MS = 8000;
 const STALL_MS = 5000;
+const NOT_SENDING_RETRY_MS = 5000;
+// NOT_SENDING is the server's answer for a camera that delivers nothing. It
+// passes by itself, so the player keeps asking.
+export const NOT_SENDING = "the camera is not sending video";
 
 // pickMediaSourceCtor prefers ManagedMediaSource (Safari/iOS) and falls back
 // to MediaSource. It returns null where MSE does not exist.
@@ -205,6 +209,28 @@ export function useMsePlayer(
       }
     };
 
+    // wait clears the picture and asks again later.
+    const wait = () => {
+      if (stopped || fatal) return;
+      clearWatchdog();
+      clearStall();
+      queue = [];
+      live = false;
+      detachSocket();
+      releaseSource();
+      try {
+        el.load(); // drop the last frame
+      } catch {
+        /* jsdom has no media pipeline */
+      }
+      stateRef.current?.("error", "The camera is not sending video");
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!stopped && !fatal) open();
+      }, NOT_SENDING_RETRY_MS);
+    };
+
     const markLive = () => {
       if (stopped || fatal || live) return;
       live = true;
@@ -356,6 +382,8 @@ export function useMsePlayer(
           if (m.type === "mse" && typeof m.value === "string") {
             if (attempt > 0) attempt = 0;
             startSource(m.value);
+          } else if (m.type === "error" && m.value === NOT_SENDING) {
+            wait();
           } else if (m.type === "error") {
             fail(typeof m.value === "string" && m.value ? m.value : "The stream reported an error");
           }

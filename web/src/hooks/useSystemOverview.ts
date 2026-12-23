@@ -155,6 +155,13 @@ export type Overview = {
   uploads: OverviewUploads;
   pool_version: number;
   discovery: OverviewDiscovery;
+  network?: OverviewNetwork;
+};
+
+export type OverviewNetwork = {
+  addresses: { interface: string; ip: string; kind: "lan" | "wifi" | "other" }[];
+  clients: number; // devices that used the UI or API just now
+  wifi: boolean; // Wi-Fi can be chosen: there is a card and the LAN is connected
 };
 
 // useSystemOverview loads the overview once and then every `every`
