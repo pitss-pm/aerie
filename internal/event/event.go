@@ -422,7 +422,11 @@ func (s *Store) MergeFaces(id string, faces []Face) bool {
 		next[i].Name, next[i].Known = f.Name, f.Known
 	}
 	slices.SortStableFunc(next, compareFaces)
+	before := *e
 	e.Faces = next
+	if !slices.Equal(before.Faces, next) {
+		s.publishLocked(Message{Type: Update, Before: before, After: *e})
+	}
 	return true
 }
 

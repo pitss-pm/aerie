@@ -225,7 +225,7 @@ test("the nav rail links to Detection and the page shows live activity", async (
   await mockApi(page, state);
   await page.goto("/aerie/");
   const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(nav.getByRole("link")).toHaveCount(9);
+  await expect(nav.getByRole("link")).toHaveCount(10);
   const detectionLink = nav.getByRole("link", { name: "Detection", exact: true });
   await expect(detectionLink).toBeVisible();
   await expect(nav.getByRole("link", { name: "Faces", exact: true })).toBeVisible();

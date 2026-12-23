@@ -11,6 +11,7 @@ import (
 	"aerie/internal/node"
 	"aerie/internal/redact"
 	"aerie/internal/speech"
+	"aerie/internal/workflow"
 )
 
 // appPage sends an old page address to its route in the app, keeping the query.
@@ -490,4 +491,31 @@ func (a *nvrAPI) postSay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.settingResult(w, a.s.n.Say(r.Context(), r.PathValue("camera"), f.Text, f.Voice))
+}
+
+func (a *nvrAPI) getWorkflows(w http.ResponseWriter, _ *http.Request) {
+	// Webhook URLs can hold keys, so reading them needs the token too.
+	if !a.secured(w) {
+		return
+	}
+	list, runs := a.s.n.Workflows()
+	writeJSON(w, map[string]any{"workflows": list, "runs": runs})
+}
+
+func (a *nvrAPI) putWorkflows(w http.ResponseWriter, r *http.Request) {
+	var f struct {
+		Workflows []workflow.Workflow `json:"workflows"`
+	}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.SetWorkflows(f.Workflows))
+}
+
+func (a *nvrAPI) testWorkflow(w http.ResponseWriter, r *http.Request) {
+	var f struct{}
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.TestWorkflow(r.PathValue("id")))
 }
