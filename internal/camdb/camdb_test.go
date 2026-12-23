@@ -91,7 +91,7 @@ func TestDeviceKeys(t *testing.T) {
 	}
 
 	// A present camera takes a key and gives it back; an unknown one is rejected.
-	key := Key{DeviceID: "dev123", LocalKey: "0123456789abcdef"}
+	key := Key{DeviceID: "dev123", LocalKey: "0123456789abcdef-secret"}
 	if err := d.SetKey("door", key); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestDeviceKeys(t *testing.T) {
 	if err := d.db.QueryRow(`SELECT config FROM cameras WHERE name = 'door'`).Scan(&cfg); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(cfg, "dev123") || strings.Contains(cfg, "0123456789abcdef") {
+	if strings.Contains(cfg, "dev123") || strings.Contains(cfg, "0123456789abcdef-secret") {
 		t.Fatalf("the key leaked into the config blob: %s", cfg)
 	}
 

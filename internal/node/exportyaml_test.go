@@ -46,7 +46,7 @@ func TestWriteConfigYAMLKeepsCamerasButNotDeviceKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A secret device key on a camera must never reach the YAML.
-	const secret = "0123456789abcdef"
+	const secret = "0123456789abcdef-secret"
 	if err := n.Cameras().SetKey("gate", camdb.Key{DeviceID: "dev-xyz", LocalKey: secret}); err != nil {
 		t.Fatal(err)
 	}

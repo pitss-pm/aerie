@@ -63,7 +63,7 @@ func waitForMembers(t *testing.T, m *mesh.Mesh, count int) {
 // the nodes recording it wins.
 func TestOverviewPersonsFromAnotherNode(t *testing.T) {
 	cfg, err := config.Parse([]byte(`node: {id: lab}
-mesh: {enabled: true, secret: "0123456789abcdef", bind: "127.0.0.1:0", multicast: "off", heartbeat_interval: 20ms, failure_timeout: 2s, join_grace: 10ms}
+mesh: {enabled: true, secret: "0123456789abcdef-secret", bind: "127.0.0.1:0", multicast: "off", heartbeat_interval: 20ms, failure_timeout: 2s, join_grace: 10ms}
 pool: {cameras: {yard: {url: "rtsp://x/1"}}}
 `))
 	if err != nil {
