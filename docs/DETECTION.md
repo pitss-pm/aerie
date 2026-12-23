@@ -58,6 +58,17 @@ It listens on 127.0.0.1:5090 and uses the GPU when there is one (`DEVICE`,
 `HOST`, `PORT`, `MODEL` and `LABELS` override that). While it does not answer,
 motion events are kept instead.
 
+### Counting a person once across cameras
+
+`detector/fetch-reid.sh` downloads Intel's
+`person-reidentification-retail-0288` model into `detector/models`. With it
+there (mount the `detector` folder as above, or set `REID_MODEL`), the node
+takes a fingerprint of each person it follows, and a camera group counts alike
+people on different cameras once. `node.detector.same_person` (default 0.6, up
+to 1) is how alike they must be; lower merges more readily. The default has not
+been tuned on real cameras. Fingerprints stay in memory, so cameras recorded by
+different machines are matched only by named faces.
+
 ## Events, pictures and clips
 
 An event's pictures are those of its best score. Faces are looked for in a

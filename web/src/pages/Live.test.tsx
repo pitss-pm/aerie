@@ -287,6 +287,59 @@ describe("Live", () => {
     await waitFor(() => expect(container.querySelector(".ant-col-lg-8")).not.toBeNull());
   });
 
+  it("splits the wall into camera groups with counts and people", async () => {
+    const grouped = {
+      cameras: [
+        { ...overview.cameras[0], persons: 2 },
+        { ...overview.cameras[1], persons: 1 },
+      ],
+      groups: { Yard: ["front"], House: ["garage"] },
+    };
+    stubLiveFetch({ overview: () => jsonResponse(grouped) });
+    const { container } = renderLive();
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+
+    const yard = await screen.findByRole("region", { name: "Group Yard" });
+    expect(within(yard).getByRole("heading", { name: "Yard" })).toBeInTheDocument();
+    const yardHead = within(yard.querySelector(".live-group-head") as HTMLElement);
+    expect(yardHead.getByText("1 camera")).toBeInTheDocument();
+    expect(yardHead.getByRole("img", { name: "2 people in view" })).toBeInTheDocument();
+    expect(within(yard).getByRole("button", { name: "Open Front" })).toBeInTheDocument();
+
+    const house = screen.getByRole("region", { name: "Group House" });
+    const houseHead = within(house.querySelector(".live-group-head") as HTMLElement);
+    expect(houseHead.getByRole("img", { name: "1 person in view" })).toBeInTheDocument();
+
+    const ungrouped = screen.getByRole("region", { name: "Group Ungrouped" });
+    expect(within(ungrouped).getAllByText("Garden").length).toBeGreaterThan(0);
+    expect(within(ungrouped).queryByRole("img", { name: /in view/ })).toBeNull();
+    expect(container.querySelectorAll(".live-group")).toHaveLength(3);
+  });
+
+  it("keeps the wall flat without camera groups", async () => {
+    stubLiveFetch();
+    const { container } = renderLive();
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+    expect(container.querySelector(".live-group")).toBeNull();
+  });
+
+  it("keeps the camera groups when a later overview poll fails", async () => {
+    let fail = false;
+    const grouped = { cameras: overview.cameras, groups: { Yard: ["front"], House: ["garage"] } };
+    stubLiveFetch({
+      overview: () => (fail ? jsonResponse({ message: "overview down" }, 500, "Internal Server Error") : jsonResponse(grouped)),
+    });
+    const { container } = renderLive();
+    await waitFor(() => expect(container.querySelectorAll(".camera-card")).toHaveLength(3));
+    await waitFor(() => expect(container.querySelectorAll(".live-group")).toHaveLength(3));
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh cameras" }));
+    expect(await screen.findByText("Camera status is unavailable")).toBeInTheDocument();
+    expect(container.querySelectorAll(".live-group")).toHaveLength(3);
+    expect(screen.getByRole("region", { name: "Group Yard" })).toBeInTheDocument();
+  });
+
   it("shows overview status and drives pause, resume, reload, snapshot and expand", async () => {
     stubFullscreen();
     const fetchMock = stubLiveFetch({

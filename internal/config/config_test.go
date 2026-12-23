@@ -133,3 +133,32 @@ func TestBlankPoolNeverWins(t *testing.T) {
 		t.Error("a pool cannot be emptied")
 	}
 }
+
+// The re-identification threshold defaults to 0.6 only when a detector is set,
+// and an explicit value is kept.
+func TestDetectorSamePersonDefault(t *testing.T) {
+	c, err := Parse([]byte("node: {id: n, detector: {url: \"http://127.0.0.1:5090\"}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Node.Detector.SamePerson; got != 0.6 {
+		t.Fatalf("same_person default = %v, want 0.6", got)
+	}
+
+	c, err = Parse([]byte("node: {id: n, detector: {url: \"http://127.0.0.1:5090\", same_person: 0.8}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Node.Detector.SamePerson; got != 0.8 {
+		t.Fatalf("same_person = %v, want 0.8", got)
+	}
+
+	// Without a detector there is nothing to compare.
+	c, err = Parse([]byte("node: {id: n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Node.Detector.SamePerson; got != 0 {
+		t.Fatalf("same_person without a detector = %v, want 0", got)
+	}
+}

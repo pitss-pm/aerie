@@ -95,6 +95,9 @@ type DetectorConfig struct {
 	// the score an object must reach to become an event, as in Frigate.
 	MinScore  float64 `yaml:"min_score,omitempty"`
 	Threshold float64 `yaml:"threshold,omitempty"`
+	// SamePerson is how alike, up to 1, two cameras' pictures of people must
+	// be to count as one person. Lower merges more readily.
+	SamePerson float64 `yaml:"same_person,omitempty"`
 }
 
 // DefaultNodeID replaces the hostname as default node id (set by the
@@ -735,6 +738,9 @@ func (c *Config) ApplyDefaults() {
 		}
 		if d.Threshold == 0 {
 			d.Threshold = 0.7
+		}
+		if d.SamePerson == 0 {
+			d.SamePerson = 0.6
 		}
 	}
 	ms := &c.Mesh

@@ -67,6 +67,130 @@ func TestSquareOutsideIsBlack(t *testing.T) {
 	}
 }
 
+// grayY is the BGR of one gray luma value.
+func grayY(v byte) [3]byte {
+	c := 1.164 * max(float64(v)-16, 0)
+	b := byte(math.Max(0, math.Min(255, math.Round(c))))
+	return [3]byte{b, b, b}
+}
+
+// Crop cuts any box and resizes it to the asked size: a square box and size is
+// Square, sampling is by cell, and what lies outside the picture is black.
+func TestCrop(t *testing.T) {
+	f := Frame{W: 4, H: 4}
+	for i := range 16 {
+		f.Y = append(f.Y, byte(100+i))
+	}
+	if got, want := Crop(f, Box{1, 1, 4, 4}, 3, 3), Square(f, 1, 1, 3, 3); !bytes.Equal(got, want) {
+		t.Fatalf("Crop of a square = %v, Square = %v", got, want)
+	}
+
+	// A 4x2 box into 2x1 samples the middle of each cell: (1,1) and (3,1).
+	got := pixels(Crop(f, Box{0, 0, 4, 2}, 2, 1))
+	want := [][3]byte{grayY(105), grayY(107)}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("wide crop = %v, want %v", got, want)
+	}
+
+	// A 2x4 box into 1x2 samples (1,1) and (1,3).
+	got = pixels(Crop(f, Box{0, 0, 2, 4}, 1, 2))
+	want = [][3]byte{grayY(105), grayY(113)}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("tall crop = %v, want %v", got, want)
+	}
+
+	// Colour keeps its chroma, as Square does.
+	colour := Frame{W: 2, H: 2, Y: []byte{81, 81, 81, 81}, U: []byte{90}, V: []byte{240}}
+	for i, p := range pixels(Crop(colour, Box{0, 0, 2, 2}, 2, 2)) {
+		if p != [3]byte{0, 24, 255} {
+			t.Fatalf("colour pixel %d = %v", i, p)
+		}
+	}
+
+	// An empty box, a box outside the picture and an empty picture are black.
+	for name, got := range map[string][]byte{
+		"empty box":   Crop(f, Box{2, 2, 2, 4}, 2, 2),
+		"outside":     Crop(f, Box{-4, -4, 0, 0}, 2, 2),
+		"empty frame": Crop(Frame{}, Box{0, 0, 1, 1}, 1, 1),
+	} {
+		if len(got) == 0 || !bytes.Equal(got, make([]byte, len(got))) {
+			t.Fatalf("%s = %v, want black", name, got)
+		}
+	}
+}
+
+// Embed sends the person crop and returns the detector's fingerprint.
+func TestRemoteEmbed(t *testing.T) {
+	f := Frame{W: 64, H: 64, Y: make([]byte, 64*64)}
+	box := Box{8, 8, 40, 60}
+	var sent []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/embed" {
+			t.Errorf("%s %s", r.Method, r.URL.Path)
+		}
+		if ct := r.Header.Get("Content-Type"); ct != "application/octet-stream" {
+			t.Errorf("content type %q", ct)
+		}
+		sent, _ = io.ReadAll(r.Body)
+		io.WriteString(w, `{"embedding":[0.5,-0.25]}`)
+	}))
+	defer srv.Close()
+
+	got, err := NewRemote(srv.URL+"/").Embed(context.Background(), f, box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != 0.5 || got[1] != -0.25 {
+		t.Fatalf("embedding = %v", got)
+	}
+	if want := Crop(f, box, PersonWidth, PersonHeight); !bytes.Equal(sent, want) {
+		t.Fatalf("sent %d bytes, want the %dx%d crop (%d bytes)", len(sent), PersonWidth, PersonHeight, len(want))
+	}
+}
+
+// Embed fails with the detector's status, a broken answer or no fingerprint.
+func TestRemoteEmbedErrors(t *testing.T) {
+	f := Frame{W: 8, H: 8, Y: make([]byte, 64)}
+	box := Box{0, 0, 8, 8}
+	serve := func(t *testing.T, body string, status int) *Remote {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			io.WriteString(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return NewRemote(srv.URL)
+	}
+
+	// A detector without the re-identification model answers 404.
+	if _, err := serve(t, "not found", http.StatusNotFound).Embed(context.Background(), f, box); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("404: %v", err)
+	}
+	if _, err := serve(t, "busy", http.StatusServiceUnavailable).Embed(context.Background(), f, box); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("503: %v", err)
+	}
+	for _, c := range []struct{ name, body, want string }{
+		{"not json", `{"embedding":`, ""},
+		{"no field", `{}`, "no embedding"},
+		{"empty", `{"embedding":[]}`, "no embedding"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := serve(t, c.body, http.StatusOK).Embed(context.Background(), f, box)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+
+	// A detector that is gone is an error, not an empty fingerprint.
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+	if _, err := NewRemote(url).Embed(context.Background(), f, box); err == nil {
+		t.Fatal("a closed detector answered")
+	}
+}
+
 // Find sends the square of the frame and maps the detector's boxes back into
 // the frame's pixels, dropping the ones that cover nothing.
 func TestRemoteFind(t *testing.T) {
