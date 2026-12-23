@@ -55,4 +55,35 @@ Aerie announces an audio stream to the camera over RTSP and records into it.
 Cameras need not advertise this, and one without a speaker may accept the
 sound and stay silent.
 
-Live two-way talk from a microphone is not implemented.
+## Talking and voice messages
+
+The phone button on a live card offers:
+
+- **Talk**: your microphone plays on the camera (one way).
+- **Two-way call**: the same, and the camera's sound plays here. Turn the
+  camera's **Sound** switch on to hear it.
+- **Voice message**: record up to 60 seconds, or send a sound file.
+
+Browsers only give a page the microphone over HTTPS (or on `localhost`). Set
+`api.tls_listen` and open `https://<server>:5443`:
+
+```yaml
+api:
+  listen: ":5080"
+  tls_listen: ":5443"
+  # tls_cert: /etc/aerie/cert.pem   # otherwise a self-signed one is made and
+  # tls_key: /etc/aerie/key.pem     # kept beside node.settings_file
+```
+
+The browser warns once about a self-signed certificate. Sending a sound file
+works over plain HTTP too. A camera takes one voice at a time, and needs
+`api.token` to be set.
+
+For automations, `POST /api/aerie/talk/{camera}` takes raw 16-bit
+little-endian mono PCM at 8 kHz:
+
+```bash
+ffmpeg -i hello.mp3 -ac 1 -ar 8000 -f s16le - | curl -X POST \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @- http://aerie:5080/api/aerie/talk/front_door
+```

@@ -63,13 +63,20 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 			s.n.Clients.Add(-1)
 		}
 	}
+	secure, err := s.secureServer(srv)
+	if err != nil {
+		return err
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		if secure != nil {
+			secure.Shutdown(sctx)
+		}
 	}()
-	err := srv.ListenAndServe()
+	err = srv.ListenAndServe()
 	if err == http.ErrServerClosed {
 		return nil
 	}

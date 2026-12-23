@@ -95,6 +95,9 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/aerie/workflows", a.getWorkflows},
 		{"PUT /api/aerie/workflows", a.putWorkflows},
 		{"POST /api/aerie/workflows/{id}/run", a.testWorkflow},
+		{"GET /api/aerie/talk", a.getTalk},
+		{"POST /api/aerie/talk/{camera}", a.postTalk},
+		{"GET /api/aerie/talk/{camera}/ws", a.talk},
 		{"GET /api/aerie/say", a.getSay},
 		{"POST /api/aerie/say/{camera}", a.postSay},
 		{"GET /api/aerie/onvif/{camera}", a.getONVIF},
@@ -245,6 +248,11 @@ func (s *Server) sign(exp int64) string {
 
 func (s *Server) session(r *http.Request) bool {
 	c, err := r.Cookie(sessionCookie)
+	if r.TLS != nil {
+		if secure, secureErr := r.Cookie(sessionCookie + "_tls"); secureErr == nil {
+			c, err = secure, nil
+		}
+	}
 	if err != nil || s.token == "" {
 		return false
 	}
@@ -286,7 +294,13 @@ func (a *nvrAPI) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *nvrAPI) cookie(w http.ResponseWriter, r *http.Request, v string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
+	// HTTPS has a cookie of its own: a Secure one under the same name would
+	// keep a later sign-in over plain HTTP from being stored.
+	name := sessionCookie
+	if r.TLS != nil {
+		name = sessionCookie + "_tls"
+	}
+	http.SetCookie(w, &http.Cookie{Name: name, Value: v, Path: "/", MaxAge: age, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
 }
 
