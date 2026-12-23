@@ -61,11 +61,60 @@ func Open(path string) (*DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return &DB{db}, nil
+}
+
+// migrate brings an older database up to the current schema. Each step is
+// written so that running it again on an up-to-date database does nothing.
+func migrate(db *sql.DB) error {
+	// Device credentials (such as a Tuya local key, used to talk to the
+	// camera over the LAN without the vendor's cloud) live in their own
+	// columns, not in the config blob, so they never reach a YAML export.
+	for _, col := range []string{"device_id", "local_key"} {
+		has, err := hasColumn(db, "cameras", col)
+		if err != nil {
+			return err
+		}
+		if has {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE cameras ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasColumn(db *sql.DB, table, col string) (bool, error) {
+	r, err := db.Query(`SELECT 1 FROM pragma_table_info(?) WHERE name = ?`, table, col)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	return r.Next(), r.Err()
 }
 
 // Close closes the database.
 func (d *DB) Close() error { return d.db.Close() }
+
+// Snapshot writes a consistent copy of the database to dest, which must not
+// already exist. It uses VACUUM INTO, so the copy is a clean single file with
+// no journal, safe to read or archive even while the database is in use.
+func (d *DB) Snapshot(dest string) error {
+	if _, err := os.Stat(dest); err == nil {
+		return fmt.Errorf("snapshot: %s already exists", dest)
+	}
+	// The destination is created by SQLite; a vacuumed copy inherits no
+	// permissions from us, so tighten it to match the live database.
+	if _, err := d.db.Exec(`VACUUM INTO ?`, dest); err != nil {
+		return err
+	}
+	return os.Chmod(dest, 0o600)
+}
 
 type row struct {
 	source, config, hash string
@@ -250,6 +299,79 @@ func (d *DB) Rename(from, to string) error {
 		_, err := tx.Exec(`UPDATE cameras SET name = ?, removed = 0, updated_at = datetime('now') WHERE name = ?`, to, from)
 		return err
 	})
+}
+
+// A Key is a camera's device credentials for talking to it directly, such as
+// a Tuya device id and local key. It is kept out of the config blob, so a YAML
+// export never carries it, but it is included in a settings backup.
+type Key struct {
+	DeviceID string `json:"device_id"`
+	LocalKey string `json:"local_key"`
+}
+
+// Set reports whether the key holds anything.
+func (k Key) Set() bool { return k.DeviceID != "" || k.LocalKey != "" }
+
+// SetKey records a camera's device credentials. The camera must be present and
+// not removed; a camera unknown to the database is rejected, so a stray name
+// cannot leave an orphaned key behind.
+func (d *DB) SetKey(name string, k Key) error {
+	res, err := d.db.Exec(`UPDATE cameras SET device_id = ?, local_key = ?, updated_at = datetime('now')
+		WHERE name = ? AND removed = 0`, k.DeviceID, k.LocalKey, name)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("camera %q not found", name)
+	}
+	return nil
+}
+
+// ClearKey removes a camera's device credentials, leaving the rest of its row.
+// A camera with no key, or none by that name, is not an error.
+func (d *DB) ClearKey(name string) error {
+	_, err := d.db.Exec(`UPDATE cameras SET device_id = '', local_key = '', updated_at = datetime('now')
+		WHERE name = ?`, name)
+	return err
+}
+
+// Key returns a camera's device credentials. ok is false when the camera is
+// unknown or removed; a present camera with no key set returns a zero Key and
+// ok true.
+func (d *DB) Key(name string) (k Key, ok bool, err error) {
+	row := d.db.QueryRow(`SELECT device_id, local_key FROM cameras WHERE name = ? AND removed = 0`, name)
+	switch err := row.Scan(&k.DeviceID, &k.LocalKey); err {
+	case nil:
+		return k, true, nil
+	case sql.ErrNoRows:
+		return Key{}, false, nil
+	default:
+		return Key{}, false, err
+	}
+}
+
+// Keys returns the device credentials of every present camera that has one.
+func (d *DB) Keys() (map[string]Key, error) {
+	r, err := d.db.Query(`SELECT name, device_id, local_key FROM cameras
+		WHERE removed = 0 AND (device_id != '' OR local_key != '')`)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	out := map[string]Key{}
+	for r.Next() {
+		var name string
+		var k Key
+		if err := r.Scan(&name, &k.DeviceID, &k.LocalKey); err != nil {
+			return nil, err
+		}
+		out[name] = k
+	}
+	return out, r.Err()
 }
 
 // Sources tells where each camera was declared.
