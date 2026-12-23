@@ -1,0 +1,114 @@
+.wf-layout {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+
+.wf-list {
+  width: 200px;
+}
+
+.wf-item {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wf-item span:first-child {
+  flex: 1;
+}
+
+.wf-item.current {
+  border-color: #0f766e;
+}
+
+.wf-main {
+  flex: 1;
+  min-width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wf-bar,
+.wf-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.wf-bar .wf-name {
+  width: 220px;
+}
+
+.wf-canvas {
+  height: 560px;
+  border: 1px solid rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.wf-node {
+  width: 200px;
+  padding: 8px 10px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+}
+
+.wf-node.trigger {
+  border-color: #0f766e;
+  border-width: 2px;
+}
+
+.wf-node.selected {
+  box-shadow: 0 0 0 2px #1677ff;
+}
+
+.wf-node-title {
+  font-weight: 600;
+}
+
+.wf-node-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+/* The canvas follows the app's theme, not the system's. */
+.wf-canvas,
+.wf-canvas .react-flow {
+  color-scheme: light;
+}
+
+.wf-canvas.dark,
+.wf-canvas.dark .react-flow {
+  color-scheme: dark;
+}
+
+.wf-canvas.dark .wf-node {
+  background: #1f1f1f;
+}
+
+.wf-panel {
+  width: 260px;
+}
+
+.wf-panel .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

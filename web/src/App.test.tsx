@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe("App shell", () => {
-  it("renders the fixed rail with all nine nav links, active state and landmarks", async () => {
+  it("renders the fixed rail with all ten nav links, active state and landmarks", async () => {
     stubShellFetch();
     renderApp("/");
     await flush();
@@ -82,6 +82,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
@@ -93,6 +94,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
@@ -260,6 +262,7 @@ describe("App shell", () => {
       "Review",
       "Detection",
       "Faces",
+      "Workflows",
       "System",
       "Mesh",
       "Settings",
