@@ -410,6 +410,13 @@ Routes outside the app's own files:
   static `/aerie/settings` page stays served unchanged for embedded links.
 - **NotFound** is the styled 404 inside the shell for unknown hash routes.
 
+### Lag
+
+Live tiles show `lag <n> s` beside the frame rate, and the expanded view a
+Lag figure: how far the picture on screen is behind the newest video the
+browser has received. It is shown only while the stream is live. The delay
+inside the camera and on the way to the node is not part of it.
+
 ## Scope: faces, explore and export
 
 Aerie implements a Go face library in the node backend and the React **Faces**

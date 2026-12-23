@@ -260,7 +260,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     label={`${pretty} live stream`}
                     onState={onState}
                     onResolution={setResolution}
-                    onStats={showStats ? setStats : undefined}
+                    onStats={setStats}
                     style={{ height: "100%" }}
                   />
                 ) : (
@@ -390,6 +390,11 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                   <div className="cam-bottom">
                     <span className="cam-chip">{stateLabel}</span>
                     <span className="cam-chip">{fps != null ? `${fps.toFixed(1)} fps` : "– fps"}</span>
+                    {playerMounted && badge === "live" && stats && (
+                      <span className="cam-chip" title="How far the picture is behind the newest video received">
+                        lag {stats.latency.toFixed(1)} s
+                      </span>
+                    )}
                     <span className="cam-chip">{ov ? formatRate(ov.rate) : "–"}</span>
                     <PersonCount count={ov?.persons} />
                     {ov?.motion && (
