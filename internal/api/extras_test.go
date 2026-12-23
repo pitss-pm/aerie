@@ -385,3 +385,105 @@ func TestExtrasPeopleGroupsFaceSensitivityAPI(t *testing.T) {
 		t.Fatalf("older payload face defaults: %#v", sens)
 	}
 }
+
+// Pause on battery round-trips through the settings API, defaults off, and the
+// settings report whether detection is paused right now.
+func TestExtrasPauseOnBatteryAPI(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.yml")
+	cfg, err := config.Parse([]byte("node: {id: n, settings_file: " + file + "}\napi: {token: s3cret}\n" +
+		"pool: {cameras: {yard: {url: \"rtsp://x/1\"}}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := node.New(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(n)
+	s.EnableAerie(slog.New(slog.DiscardHandler))
+	h := s.Handler()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer s3cret")
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	settings := func() map[string]any {
+		w := do("GET", "/api/aerie/settings", "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("get settings: %d %s", w.Code, w.Body.String())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	extras := func() map[string]any {
+		got := settings()
+		m, ok := got["extras"].(map[string]any)
+		if !ok {
+			t.Fatalf("extras is not an object: %#v", got["extras"])
+		}
+		return m
+	}
+
+	// Off by default, and nothing is paused without a battery.
+	got := settings()
+	if got["detection_paused"] != false || extras()["pause_on_battery"] != false {
+		t.Fatalf("pause defaults: %v %v", got["detection_paused"], extras()["pause_on_battery"])
+	}
+
+	// Turning it on round-trips through PUT and GET.
+	if w := do("PUT", "/api/aerie/settings/extras", `{"pause_on_battery":true}`); w.Code != http.StatusOK {
+		t.Fatalf("put pause on battery: %d %s", w.Code, w.Body.String())
+	}
+	if !n.Extras().PauseOnBatteryOn() || extras()["pause_on_battery"] != true {
+		t.Fatalf("pause on battery not stored: %+v", n.Extras())
+	}
+	if got := settings(); got["detection_paused"] != false {
+		t.Fatalf("paused without a battery: %v", got["detection_paused"])
+	}
+
+	// A reported battery that is discharging pauses detection; charging
+	// does not.
+	n.SetBattery(20, false)
+	if got := settings(); got["detection_paused"] != true {
+		t.Fatalf("not reported as paused on battery: %v", got["detection_paused"])
+	}
+	n.SetBattery(20, true)
+	if got := settings(); got["detection_paused"] != false {
+		t.Fatalf("reported as paused while charging: %v", got["detection_paused"])
+	}
+
+	// The setting is kept in the settings file.
+	saved, err := config.ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Extras == nil || !saved.Extras.PauseOnBatteryOn() {
+		t.Fatalf("pause on battery was not saved: %+v", saved.Extras)
+	}
+
+	// Turning it off while on battery clears both the setting and the pause.
+	n.SetBattery(20, false)
+	if w := do("PUT", "/api/aerie/settings/extras", `{"pause_on_battery":false}`); w.Code != http.StatusOK {
+		t.Fatalf("put pause off: %d %s", w.Code, w.Body.String())
+	}
+	got = settings()
+	if got["detection_paused"] != false || extras()["pause_on_battery"] != false {
+		t.Fatalf("pause still on after turning it off: %v %v", got["detection_paused"], extras()["pause_on_battery"])
+	}
+
+	// An older payload without the key keeps it off.
+	if w := do("PUT", "/api/aerie/settings/extras", `{"motion":true}`); w.Code != http.StatusOK {
+		t.Fatalf("put older extras: %d %s", w.Code, w.Body.String())
+	}
+	if n.Extras().PauseOnBatteryOn() || extras()["pause_on_battery"] != false {
+		t.Fatalf("older payload turned pause on: %+v", n.Extras())
+	}
+}

@@ -195,3 +195,11 @@ Lowering a memory limit uploads what is waiting first.
   [docs/FACES.md](FACES.md); neural face embeddings, multi-node people counts
   and cross-camera identity tracking beyond similarity clustering are not
   implemented.
+
+## Pause on battery
+
+`Pause on battery` on the Detection page (`pause_on_battery`, off by default)
+stops motion, object, face and sound detection while the device runs on its
+battery. Cameras reconnect when the charger is unplugged or returns; recording
+and uploads carry on. A device that reports no battery is never paused, which
+includes a desktop on a UPS that does not show as one.

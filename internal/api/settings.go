@@ -269,16 +269,18 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
+		"detection_paused": n.PausedOnBattery(),
 		"extras": map[string]any{
-			"enabled":     extras.EnabledOn(),
-			"motion":      extras.MotionOn(),
-			"detection":   extras.DetectionOn(),
-			"events":      extras.EventsOn(),
-			"people":      extras.PeopleOn(),
-			"types":       boolMap(extras.Types),
-			"cameras":     boolMap(extras.Cameras),
-			"groups":      groupsMap(extras.Groups),
-			"sensitivity": sensitivityFormOf(extras.Sensitivity),
+			"enabled":          extras.EnabledOn(),
+			"motion":           extras.MotionOn(),
+			"detection":        extras.DetectionOn(),
+			"events":           extras.EventsOn(),
+			"people":           extras.PeopleOn(),
+			"pause_on_battery": extras.PauseOnBatteryOn(),
+			"types":            boolMap(extras.Types),
+			"cameras":          boolMap(extras.Cameras),
+			"groups":           groupsMap(extras.Groups),
+			"sensitivity":      sensitivityFormOf(extras.Sensitivity),
 		},
 	})
 }
@@ -375,6 +377,7 @@ func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 		Detection   *bool               `json:"detection"`
 		Events      *bool               `json:"events"`
 		People      *bool               `json:"people"`
+		OnBattery   *bool               `json:"pause_on_battery"`
 		Types       map[string]bool     `json:"types"`
 		Cameras     map[string]bool     `json:"cameras"`
 		Groups      map[string][]string `json:"groups"`
@@ -388,7 +391,7 @@ func (a *nvrAPI) putExtras(w http.ResponseWriter, r *http.Request) {
 		sens = f.Sensitivity.setting()
 	}
 	a.settingResult(w, a.s.n.SetExtras(config.ExtraSetting{Enabled: f.Enabled, Motion: f.Motion,
-		Detection: f.Detection, Events: f.Events, People: f.People, Types: f.Types, Cameras: f.Cameras,
+		Detection: f.Detection, Events: f.Events, People: f.People, PauseOnBattery: f.OnBattery, Types: f.Types, Cameras: f.Cameras,
 		Groups: f.Groups, Sensitivity: sens}))
 }
 

@@ -50,7 +50,7 @@ func (n *Node) CameraDetectionOn(name string) bool { return n.Extras().CameraOn(
 // switch, the motion switch, the master detection switch and the camera's
 // detection switch must all be on.
 func (n *Node) motionAnalysis(name string, cam config.CameraConfig) bool {
-	return cam.Motion.On() && n.MotionOn() && n.DetectionEnabledOn() && n.CameraDetectionOn(name)
+	return cam.Motion.On() && n.MotionOn() && n.detectionRuns() && n.CameraDetectionOn(name)
 }
 
 // normalizeGroups checks the camera groups of the extras settings: group
@@ -118,6 +118,7 @@ func (n *Node) SetExtras(e config.ExtraSetting) error {
 		return err
 	}
 	onOff := map[bool]string{true: "on", false: "off"}
+	defer n.applyPower()
 	switch {
 	case was.EnabledOn() != e.EnabledOn():
 		n.restartCameras("detection was switched " + onOff[e.EnabledOn()])
@@ -170,7 +171,7 @@ func (n *Node) Events() *event.Store { return n.events }
 // loop, so it does no work that can wait.
 func (n *Node) detected(camera string, at time.Time, frame []byte, w, h int, boxes []motion.Box) {
 	extras := n.Extras()
-	if !extras.EnabledOn() || !extras.DetectionOn() || !extras.EventsOn() || !extras.CameraOn(camera) {
+	if !n.detectionRuns() || !extras.DetectionOn() || !extras.EventsOn() || !extras.CameraOn(camera) {
 		return
 	}
 	pool := n.Pool()

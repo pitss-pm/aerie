@@ -64,9 +64,15 @@ type Node struct {
 	handoff    map[string]time.Time
 	stopping   map[string]chan struct{}
 	fetching   map[string]time.Time
+	// paused is whether cameras were last started with detection paused for
+	// running on battery, under powerMu.
+	powerMu sync.Mutex
+	paused  bool
 	// temperature is what SetTemperature last said, 0 if never.
 	temperature float64
-	battery     struct {
+	// batteryMu guards battery, which is read while mu is held.
+	batteryMu sync.Mutex
+	battery   struct {
 		known    bool
 		level    int
 		charging bool
@@ -204,6 +210,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.measure(ctx)
 	go n.discoverLoop(ctx)
 	go n.mergeFacesLoop(ctx)
+	go n.watchPower(ctx)
 	messages, unsubscribe := n.events.Subscribe()
 	defer unsubscribe()
 	go n.watchEvents(ctx, messages)
@@ -446,7 +453,7 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
 	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
-	if cam.SoundDetection.Enabled {
+	if cam.SoundDetection.Enabled && !n.PausedOnBattery() {
 		r.listen = func(src source.Source) { n.watchSound(name, cam.SoundDetection.Trigger(), src) }
 		r.deaf = func() { n.endSound(name) }
 	}
@@ -514,13 +521,12 @@ func (n *Node) advert() mesh.Advert {
 			active = append(active, name)
 		}
 	}
-	bat := n.battery
 	n.mu.Unlock()
-	if !bat.known { // nobody reported one, so take what the system says
-		if b, ok := n.sys.Battery(); ok {
-			bat.known, bat.level, bat.charging = true, b.Level, b.Charging
-		}
+	var bat struct {
+		level           int
+		charging, known bool
 	}
+	bat.level, bat.charging, bat.known = n.batteryState()
 	sort.Strings(active)
 	var battery *mesh.Battery
 	if bat.known {
@@ -564,9 +570,9 @@ func (n *Node) SetTemperature(celsius float64) {
 
 // SetBattery reports the device battery (Android).
 func (n *Node) SetBattery(level int, charging bool) {
-	n.mu.Lock()
+	n.batteryMu.Lock()
 	n.battery.known, n.battery.level, n.battery.charging = true, level, charging
-	n.mu.Unlock()
+	n.batteryMu.Unlock()
 }
 
 // Pool returns the current pool.

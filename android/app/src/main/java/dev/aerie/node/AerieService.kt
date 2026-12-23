@@ -36,8 +36,10 @@ class AerieService : Service() {
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            // Plugged in counts even when a charge limit holds the level.
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             if (level >= 0) Mobile.setBattery((level * 100 / scale).toLong(), charging)
             val tenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
             if (tenths > 0) Mobile.setTemperature(tenths / 10.0)

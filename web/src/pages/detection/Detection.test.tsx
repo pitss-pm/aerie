@@ -257,6 +257,7 @@ describe("Detection page", () => {
     const switches = screen.getAllByRole("switch");
     expect(switches.map((s) => s.getAttribute("aria-label"))).toEqual([
       "Enable detection",
+      "Pause on battery",
       "Motion detection",
       "Person detection",
       "Car detection",
@@ -267,9 +268,23 @@ describe("Detection page", () => {
       "Detect on Drive",
       "Count people",
     ]);
-    for (const sw of switches.slice(0, -1)) {
-      expect(sw).toBeChecked();
-      expect(sw).toBeEnabled();
+    // Pause on battery and people counting are off by default.
+    const pause = screen.getByRole("switch", { name: "Pause on battery" });
+    expect(pause).not.toBeChecked();
+    expect(pause).toBeEnabled();
+    for (const name of [
+      "Enable detection",
+      "Motion detection",
+      "Person detection",
+      "Car detection",
+      "Analyse video for motion",
+      "Follow what moves",
+      "Keep events",
+      "Detect on Front Yard",
+      "Detect on Drive",
+    ]) {
+      expect(screen.getByRole("switch", { name })).toBeChecked();
+      expect(screen.getByRole("switch", { name })).toBeEnabled();
     }
     // People counting is off by default, with no people API request.
     expect(switches[switches.length - 1]).not.toBeChecked();
@@ -371,6 +386,7 @@ describe("Detection page", () => {
         detection: true,
         events: true,
         people: false,
+        pause_on_battery: false,
         types: { motion: true, person: true, car: true },
         cameras: { front_yard: true, drive: true },
         groups: {},
@@ -445,6 +461,7 @@ describe("Detection page", () => {
         detection: false,
         events: false,
         people: false,
+        pause_on_battery: false,
         types: { motion: true, person: true, car: false },
         cameras: { front_yard: true, drive: false },
         groups: {},
@@ -496,6 +513,7 @@ describe("Detection page", () => {
       detection: true,
       events: true,
       people: false,
+      pause_on_battery: false,
       types: { motion: false },
       cameras: { front_yard: true, drive: true },
       groups: {},
@@ -930,6 +948,7 @@ describe("Detection page", () => {
       detection: true,
       events: true,
       people: true,
+      pause_on_battery: false,
       types: { motion: true, person: true, car: true },
       cameras: { front_yard: true, drive: true },
       groups: { Porch: ["front_yard", "drive"] },
@@ -1278,5 +1297,52 @@ describe("Detection page", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(2));
     expect(state.requests[1].body).toMatchObject({ sensitivity: { face_merge_similarity: 0.5 } });
+  });
+
+  it("keeps pause on battery off by default, saves it and shows the paused notice", async () => {
+    const user = userEvent.setup();
+    const state = makeState();
+    mockApi(state);
+    renderDetection();
+
+    const pause = await screen.findByRole("switch", { name: "Pause on battery" });
+    expect(pause).not.toBeChecked();
+    expect(screen.queryByText("Detection is paused: this device is running on battery.")).not.toBeInTheDocument();
+
+    await user.click(pause);
+    expect(pause).toBeChecked();
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    // Once saved, the node reports that detection is really paused.
+    state.settings = { ...state.settings, detection_paused: true };
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(state.requests.filter((r) => r.method === "PUT")).toHaveLength(1));
+    expect(state.requests[0].body).toMatchObject({ pause_on_battery: true });
+    expect(await screen.findByText("Detection is paused: this device is running on battery.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+  });
+
+  it("loads a saved pause on battery with its notice", async () => {
+    const state = makeState({
+      settings: {
+        extras: {
+          enabled: true,
+          motion: true,
+          detection: true,
+          events: true,
+          pause_on_battery: true,
+          types: {},
+          cameras: {},
+        },
+        cameras: [{ name: "front_yard" }, { name: "drive" }],
+        persistent: true,
+        detection_paused: true,
+      },
+    });
+    mockApi(state);
+    renderDetection();
+
+    expect(await screen.findByRole("switch", { name: "Pause on battery" })).toBeChecked();
+    expect(screen.getByText("Detection is paused: this device is running on battery.")).toBeInTheDocument();
   });
 });
