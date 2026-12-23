@@ -311,7 +311,8 @@ func EmbedGray(gray []byte, w, h int, b Box) Descriptor {
 
 // Similarity is the cosine similarity of two embeddings: 1 for identical
 // directions, 0 for unrelated ones. Empty or differently sized embeddings
-// have similarity 0.
+// have similarity 0. The cosine of a face model's embeddings is put on the
+// scale of the built-in ones, so one set of thresholds serves both.
 func Similarity(a, b Descriptor) float64 {
 	if len(a) == 0 || len(a) != len(b) {
 		return 0
@@ -332,7 +333,32 @@ func Similarity(a, b Descriptor) float64 {
 	} else if s < -1 {
 		s = -1
 	}
+	if len(a) == modelSize {
+		return calibrate(s)
+	}
 	return s
+}
+
+const (
+	// modelSize is the length of a face model's embedding (see
+	// detect.FaceEmbedSize); the built-in ones are longer.
+	modelSize = 256
+	// modelSame is the cosine at which the model's embeddings are taken for one
+	// person. On test video pairs of one person scored 0.47 and up and pairs
+	// of different people under 0.3.
+	modelSame = 0.40
+)
+
+// calibrate maps a model's cosine so that modelSame reads as
+// DefaultPeopleMinSimilarity, keeping 0 and 1 where they are.
+func calibrate(c float64) float64 {
+	switch {
+	case c <= 0:
+		return c
+	case c <= modelSame:
+		return c * DefaultPeopleMinSimilarity / modelSame
+	}
+	return DefaultPeopleMinSimilarity + (c-modelSame)*(1-DefaultPeopleMinSimilarity)/(1-modelSame)
 }
 
 // ThumbnailGray cuts a square crop around b from a grayscale frame, resizes

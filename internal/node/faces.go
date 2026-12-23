@@ -64,11 +64,12 @@ func (n *Node) facesOf(job faceJob) {
 	}
 	f, ok := n.sharpFrame(job.camera)
 	if !ok {
-		n.ProcessFaces(job.camera, job.eventID, job.at, job.frame, job.w, job.h)
+		f = detect.Frame{W: job.w, H: job.h, Y: job.frame}
+		n.facesIn(job, f, detect.Box{X2: f.W, Y2: f.H})
 		return
 	}
 	if e.Label != "person" || !n.detectorUp() {
-		n.ProcessFaces(job.camera, job.eventID, job.at, f.Y, f.W, f.H)
+		n.facesIn(job, f, detect.Box{X2: f.W, Y2: f.H})
 		return
 	}
 	person, ok := n.personIn(f, e.Box, job.w, job.h)
@@ -78,15 +79,26 @@ func (n *Node) facesOf(job faceJob) {
 	img := imageOf(f)
 	n.events.SetPicture(e.ID, jpegOf(img, around(person)), jpegOf(img, img.Bounds()))
 	// The face is in the upper part of a person.
-	x1, y1 := max(person.X1, 0), max(person.Y1, 0)
-	w, h := min(person.X2, f.W)-x1, (person.Y2-person.Y1)*3/5
-	h = min(h, f.H-y1)
-	if w <= 0 || h <= 0 {
+	upper := person
+	upper.Y2 = person.Y1 + (person.Y2-person.Y1)*3/5
+	n.facesIn(job, f, upper)
+}
+
+// facesIn looks for faces inside box of a picture and records them.
+func (n *Node) facesIn(job faceJob, f detect.Frame, box detect.Box) {
+	sens := n.Extras().Sensitivity.Effective()
+	if inputs, ok := n.neuralFaces(f, box, sens.FaceMinSize); ok {
+		n.recognize(job.camera, job.eventID, job.at, inputs)
+		return
+	}
+	box = box.Clamp(f.W, f.H)
+	w, h := box.X2-box.X1, box.Y2-box.Y1
+	if box.Empty() {
 		return
 	}
 	crop := make([]byte, w*h)
 	for y := range h {
-		copy(crop[y*w:(y+1)*w], f.Y[(y1+y)*f.W+x1:])
+		copy(crop[y*w:(y+1)*w], f.Y[(box.Y1+y)*f.W+box.X1:])
 	}
 	n.ProcessFaces(job.camera, job.eventID, job.at, crop, w, h)
 }
@@ -184,9 +196,18 @@ func (n *Node) ProcessFaces(camera, eventID string, at time.Time, frame []byte, 
 			Thumbnail: faces.ThumbnailGray(luma, w, h, d.Box, faces.ThumbnailSize),
 		})
 	}
+	return n.recognize(camera, eventID, at, inputs)
+}
+
+// recognize matches faces against the library and links them to the event.
+func (n *Node) recognize(camera, eventID string, at time.Time, inputs []faces.FaceInput) []event.Face {
 	if len(inputs) == 0 {
 		return nil
 	}
+	if _, ok := n.events.Get(eventID); !ok {
+		return nil
+	}
+	sens := n.Extras().Sensitivity.Effective()
 	// The match and its link to the event must not straddle a merge.
 	n.faceLinks.Lock()
 	defer n.faceLinks.Unlock()

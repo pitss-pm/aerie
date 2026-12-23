@@ -164,22 +164,12 @@ func (a *nvrAPI) enrollFace(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "The image could not be read.")
 			return
 		}
-		gray, gw, gh := faces.GrayOf(img)
-		sens := a.s.n.Extras().Sensitivity.Effective()
-		dets := faces.DetectGray(gray, gw, gh, sens.FaceMinSize)
-		if len(dets) == 0 {
+		found, ok := a.s.n.EnrollPicture(img)
+		if !ok {
 			fail(w, http.StatusBadRequest, "No face was found in the image.")
 			return
 		}
-		// Detections are sorted strongest first; its box is the enrolled face.
-		best := dets[0]
-		emb := faces.EmbedGray(gray, gw, gh, best.Box)
-		if len(emb) == 0 {
-			fail(w, http.StatusBadRequest, "No face could be read from the image.")
-			return
-		}
-		thumb := faces.ThumbnailGray(gray, gw, gh, best.Box, faces.ThumbnailSize)
-		p := a.s.n.EnrollFace(name, emb, thumb, time.Now())
+		p := a.s.n.EnrollFace(name, found.Embedding, found.Thumbnail, time.Now())
 		writeJSON(w, map[string]any{"person": p})
 	case f.FaceID != "":
 		p, ok := a.s.n.RenameFace(f.FaceID, name)

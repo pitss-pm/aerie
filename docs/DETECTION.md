@@ -69,6 +69,11 @@ to 1) is how alike they must be; lower merges more readily. The default has not
 been tuned on real cameras. Fingerprints stay in memory, so cameras recorded by
 different machines are matched only by named faces.
 
+### Face models
+
+`detector/fetch-faces.sh` downloads three face models into `detector/models`;
+restart the detector afterwards. See [FACES.md](FACES.md#face-models).
+
 ## Events, pictures and clips
 
 An event's pictures are those of its best score. Faces are looked for in a
