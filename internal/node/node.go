@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"aerie/internal/archive"
+	"aerie/internal/backup"
 	"aerie/internal/buffer"
 	"aerie/internal/camdb"
 	"aerie/internal/config"
@@ -123,6 +124,8 @@ type Node struct {
 	// cameras records each camera and where it was declared; nil without a
 	// settings file.
 	cameras *camdb.DB
+	// backups saves and restores the configuration; nil when cameras is.
+	backups *backup.Service
 }
 
 // New builds a node from its configuration.

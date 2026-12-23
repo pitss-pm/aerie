@@ -137,6 +137,18 @@ func (a *Archive) Generation() int {
 	return a.gen
 }
 
+// Library returns the storage in use, for reading and writing backups.
+// It errors when no storage is configured. Unlike manage it does not wait for
+// the recording list, which a backup does not need.
+func (a *Archive) Library() (upload.Library, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.lib == nil {
+		return nil, ErrUnsupported
+	}
+	return a.lib, nil
+}
+
 // SetLibrary switches storage (nil when it cannot be read) and starts over.
 func (a *Archive) SetLibrary(l upload.Library) {
 	a.mu.Lock()
