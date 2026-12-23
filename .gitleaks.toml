@@ -4,9 +4,9 @@
 useDefault = true
 
 [allowlist]
-description = "Secrets the tests use to sign mesh heartbeats, never real credentials."
+description = "Fixed fake secrets the tests use (mesh heartbeats and device keys), never real credentials."
 regexTarget = "secret"
 regexes = [
   '''e2e-mesh-secret-0123456789''',
-  '''0123456789abcdef-secret''',
+  '''0123456789abcdef''',
 ]
