@@ -88,6 +88,9 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			s.n.SawClient(host)
+		}
 		h(w, r)
 	}
 }

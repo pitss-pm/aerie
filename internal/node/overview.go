@@ -153,6 +153,8 @@ type Overview struct {
 	Uploads     upload.Activity  `json:"uploads"`
 	PoolVersion int64            `json:"pool_version"`
 	Discovery   OverviewSearch   `json:"discovery"`
+	// Network is how this node is reached.
+	Network OverviewNetwork `json:"network"`
 	// Groups are this node's camera groups, by name.
 	Groups map[string][]string `json:"groups,omitempty"`
 }
@@ -312,6 +314,7 @@ func (n *Node) Overview() Overview {
 	if o.Storage.Error == "" && strings.HasPrefix(st.Archive.LastError, "list recordings") {
 		o.Storage.Error = st.Archive.LastError
 	}
+	o.Network = n.network()
 	d := n.Discovery()
 	o.Discovery = OverviewSearch{Auto: d.Auto, Last: d.Last, Found: len(d.Found), Added: len(d.Added)}
 	return o

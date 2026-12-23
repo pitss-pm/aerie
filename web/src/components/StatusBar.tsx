@@ -10,6 +10,7 @@ import {
   type BarItem,
   STORAGE_TO,
 } from "../lib/statusbar";
+import WifiModal from "./WifiModal";
 
 // Exact icon paths from the deployed menu.js so the bar looks the same.
 const ICONS: Record<BarIconName, string> = {
@@ -20,6 +21,9 @@ const ICONS: Record<BarIconName, string> = {
   disk: "M3 13h18v7H3zM3 13l3-9h12l3 9M7 16.500h.01",
   battery: "M2 7h17v10H2zM22 11v2M6 11v2M10 11v2",
   temp: "M14 14.760V3.500a2.500 2.500 0 0 0-5 0v11.260a4.500 4.500 0 1 0 5 0z",
+  ip: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20",
+  clients: "M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9.500 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.870M16 3.130a4 4 0 0 1 0 7.750",
+  wifi: "M5 12.500a11 11 0 0 1 14 0M2 9a15 15 0 0 1 20 0M8.500 16a6 6 0 0 1 7 0M12 20h.01",
 };
 const CHECK = "M20 6 9 17l-5-5";
 const WARN = "M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z";
@@ -60,6 +64,8 @@ const FAILED: BarItem = {
 export default function StatusBar() {
   const [tight, setTight] = useState(() => typeof window !== "undefined" && window.innerWidth < 640);
 
+  const [wifiOpen, setWifiOpen] = useState(false);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onResize = () => setTight(window.innerWidth < 640);
@@ -96,18 +102,28 @@ export default function StatusBar() {
   return (
     <footer className="statusbar">
       <div id="aerie-bar" role="status" aria-live="off" aria-label="System status">
-        {items.map((item) => (
-          <Link
-            key={item.id}
-            to={item.to}
-            title={item.title}
-            aria-label={item.title}
-            className={`statusbar-item${item.bad ? " bad" : ""}`}
-          >
-            <Icon d={ICONS[item.icon]} />
-            <span>{item.text}</span>
-          </Link>
-        ))}
+        {items.map((item) => {
+          const shared = {
+            title: item.title,
+            "aria-label": item.title,
+            className: `statusbar-item${item.bad ? " bad" : ""}`,
+          };
+          const body = (
+            <>
+              <Icon d={ICONS[item.icon]} />
+              <span>{item.text}</span>
+            </>
+          );
+          return item.action === "wifi" ? (
+            <button key={item.id} type="button" onClick={() => setWifiOpen(true)} {...shared}>
+              {body}
+            </button>
+          ) : (
+            <Link key={item.id} to={item.to} {...shared}>
+              {body}
+            </Link>
+          );
+        })}
       </div>
       {showHealth && (
         <span
@@ -119,6 +135,7 @@ export default function StatusBar() {
           <span>{healthText}</span>
         </span>
       )}
+      {wifiOpen && <WifiModal onClose={() => setWifiOpen(false)} />}
     </footer>
   );
 }

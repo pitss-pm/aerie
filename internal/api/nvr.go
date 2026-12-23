@@ -75,6 +75,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"PUT /api/aerie/retention", a.putRetention},
 		{"POST /api/aerie/retention/preview", a.previewRetention},
 		{"GET /api/aerie/overview", a.overview},
+		{"GET /api/aerie/wifi", a.getWiFi},
+		{"POST /api/aerie/wifi", a.postWiFi},
 		{"GET /api/aerie/settings", a.getSettings},
 		{"PUT /api/aerie/settings/storage", a.putStorage},
 		{"PUT /api/aerie/settings/memory", a.putMemory},

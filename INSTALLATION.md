@@ -286,6 +286,47 @@ curl -s http://server:5080/api/health
 Open `http://server:5080/aerie/` and sign in with `admin` and the
 `api.token` value. Keep `config.yml` and `env` out of version control.
 
+## Choosing Wi-Fi from the web UI
+
+A Linux node with a Wi-Fi card shows a Wi-Fi button in the status bar while a
+network cable is connected. It needs `api.token` and NetworkManager. The cable
+is required so that a wrong choice cannot cut you off; cameras that are only
+reachable over Wi-Fi do drop when the network changes.
+
+Run without Docker, Aerie only needs `nmcli` and permission to use it. In
+Docker (the image has `nmcli`; add `networkmanager-cli` to your own
+`Dockerfile.local`) the container also has to reach the host's NetworkManager:
+
+```yaml
+services:
+  aerie:
+    network_mode: host
+    volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    security_opt:
+      - apparmor=unconfined   # Ubuntu's default profile blocks D-Bus
+```
+
+and the host has to allow the user Aerie runs as, here UID 65534, in
+`/etc/polkit-1/rules.d/50-aerie-wifi.rules`:
+
+```js
+polkit.addRule(function (action, subject) {
+  var allowed = [
+    "org.freedesktop.NetworkManager.network-control",
+    "org.freedesktop.NetworkManager.wifi.scan",
+    "org.freedesktop.NetworkManager.settings.modify.system",
+  ];
+  if (subject.user == "nobody" && allowed.indexOf(action.id) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+```
+
+This lets anything running as that user on the host change its networking, and
+the container can talk to the system bus. Leave it out if you do not want that:
+the button then reports that NetworkManager refused.
+
 ## Running as a service without Docker
 
 Install `bin/aerie` (and `ffmpeg`), a config at `/etc/aerie/config.yml`, and

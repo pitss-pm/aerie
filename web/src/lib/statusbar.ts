@@ -3,8 +3,8 @@
 import { HOT, knownTemp, lowBattery } from "../pages/mesh/format";
 import type { NodeLoad, Overview, OverviewNode, OverviewStorage } from "../hooks/useSystemOverview";
 
-export type BarIconName = "storage" | "cpu" | "disk" | "net" | "mesh" | "battery" | "temp";
-export type BarItemId = "storage" | "mem" | "space" | "total" | "cpu" | "net" | "disk" | "mesh" | "temp" | "battery";
+export type BarIconName = "storage" | "cpu" | "disk" | "net" | "mesh" | "battery" | "temp" | "ip" | "clients" | "wifi";
+export type BarItemId = "storage" | "mem" | "space" | "total" | "cpu" | "net" | "disk" | "mesh" | "temp" | "battery" | "ip" | "clients" | "wifi";
 
 export type BarItem = {
   id: BarItemId;
@@ -13,6 +13,8 @@ export type BarItem = {
   text: string;
   title: string;
   bad: boolean;
+  // action opens something instead of following the link.
+  action?: "wifi";
 };
 
 // The bar links to the app's own routes.
@@ -161,6 +163,33 @@ export function statusbarModel(o: Overview, tight: boolean): BarItem[] {
       to: MESH_TO,
       text: tight ? `R${r} W${w} ${du}` : `Disk read ${r} write ${w} ${du}`,
       title: "Disk traffic of the whole machine: read and written",
+      bad: false,
+    });
+  }
+
+  const net = o?.network;
+  if (net?.addresses?.length) {
+    const ip = net.addresses[0].ip;
+    items.push({
+      id: "ip",
+      icon: "ip",
+      to: MESH_TO,
+      text: tight ? ip : `IP ${ip}`,
+      title: `Addresses of this device: ${net.addresses.map((a) => `${a.ip} (${a.interface})`).join(", ")}`,
+      bad: false,
+    });
+  }
+  if (net?.wifi) {
+    items.push({ id: "wifi", icon: "wifi", to: MESH_TO, action: "wifi", text: "Wi-Fi", title: "Choose the Wi-Fi network", bad: false });
+  }
+  if (net) {
+    const c = finite(net.clients);
+    items.push({
+      id: "clients",
+      icon: "clients",
+      to: MESH_TO,
+      text: tight ? String(c) : `${c} ${c === 1 ? "client" : "clients"}`,
+      title: "Devices that are using Aerie now",
       bad: false,
     });
   }
