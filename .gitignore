@@ -19,7 +19,7 @@ web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
 
-# Models fetched by detector/fetch-reid.sh.
+# Models fetched by detector/fetch-reid.sh and fetch-faces.sh.
 detector/models/
 
 # Test and tool output.

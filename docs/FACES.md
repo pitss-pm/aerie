@@ -69,6 +69,25 @@ Every face observation carries the camera, event id, timestamp and score.
 An `Updated` event refreshes the observation's time; an ended event keeps
 its observation until the people window expires.
 
+## Face models
+
+If the detector service has the face models (`detector/fetch-faces.sh`, then
+restart it), they are used instead of the pipeline above: Intel's
+`face-detection-retail-0004`, `landmarks-regression-retail-0009` and
+`face-reidentification-retail-0095` (Open Model Zoo, Apache-2.0). `POST
+/faces` takes the upper part of a person as a full size BGR picture; each face
+is turned upright by its eyes, nose and mouth and given a 256 value embedding.
+Faces under 0.6 detection score or `face_min_size` are dropped. Without the
+models the built-in pipeline works as before.
+
+The embeddings' cosine is rescaled so that 0.40 reads as 0.70, which keeps the
+match and merge settings meaningful for both kinds. On Intel's
+`face-demographics-walking.mp4` pairs of one person had a cosine of 0.47 and up
+(1st percentile) and different people under 0.3. That is one short clip.
+
+The two kinds of embedding cannot be compared: people saved before the models
+were added are not matched by them and have to be enrolled or named again.
+
 ## Merging alike faces
 
 Every 15 minutes unknown clusters that are at least
