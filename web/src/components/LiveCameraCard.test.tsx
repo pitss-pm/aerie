@@ -149,7 +149,7 @@ describe("LiveCameraCard", () => {
     render(<LiveCameraCard camera={hereCamera} onExpand={onExpand} onNotify={onNotify} />);
 
     expect(screen.getAllByText("Front").length).toBeGreaterThan(0);
-    expect(screen.getByText("here")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Recorded here" })).toBeInTheDocument();
     expect(screen.getByText("streaming")).toBeInTheDocument();
     expect(screen.getByText("24.0 fps")).toBeInTheDocument();
     expect(screen.getByText("250 KB/s")).toBeInTheDocument();

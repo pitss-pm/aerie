@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Descriptions, Modal, Space, Tag, Tooltip, Typography } from "antd";
+import HereTag from "./HereTag";
 import {
   BarChartOutlined,
   CameraOutlined,
@@ -246,7 +247,7 @@ export default function LiveCameraModal({ camera: c, onClose }: Props) {
     ) : state === "elsewhere" ? (
       <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
-      <Tag color="green">here</Tag>
+      <HereTag />
     );
 
   const offLabel =

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import OnvifTag from "./OnvifTag";
+import HereTag from "./HereTag";
 import PtzPad from "./PtzPad";
 import SayPad from "./SayPad";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
@@ -204,7 +205,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
     ) : state === "elsewhere" ? (
       <Tag>{activeNode ? `on ${activeNode}` : `assigned to ${assignedNode}`}</Tag>
     ) : (
-      <Tag color="green">here</Tag>
+      <HereTag />
     );
 
   const stop = (e: ReactMouseEvent) => e.stopPropagation();
