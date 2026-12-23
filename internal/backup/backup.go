@@ -136,7 +136,9 @@ func (s *Service) Create(ctx context.Context, store Store) (Record, error) {
 		return Record{}, errors.New("no storage backend is configured")
 	}
 
-	tmp, err := os.MkdirTemp("", "aerie-backup-*")
+	// Work beside the database, which is on writable storage. The system
+	// temp dir may be unavailable, for example in a read-only container.
+	tmp, err := os.MkdirTemp(filepath.Dir(s.dbPath), "aerie-backup-*")
 	if err != nil {
 		return Record{}, err
 	}
@@ -274,7 +276,8 @@ func (s *Service) Restore(ctx context.Context, store Store, id string) (Result, 
 		return Result{}, ErrNotFound
 	}
 
-	tmp, err := os.MkdirTemp("", "aerie-restore-*")
+	// Beside the database, for the same reason as in Create.
+	tmp, err := os.MkdirTemp(filepath.Dir(s.dbPath), "aerie-restore-*")
 	if err != nil {
 		return Result{}, err
 	}

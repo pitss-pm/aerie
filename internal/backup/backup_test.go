@@ -176,6 +176,25 @@ func TestCreateAndRestoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestCreateAndRestoreWithoutSystemTempDir(t *testing.T) {
+	// A hardened node runs with a read-only root and no writable system temp
+	// dir. Point TMPDIR at a path that does not exist, so anything staged
+	// under os.TempDir() would fail, and confirm backup and restore still
+	// work by staging beside the database instead.
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "absent"))
+	s, store, _ := setup(t, "cameras-and-keys", "retention: 7")
+	store.settings = []byte(`{"enabled":true,"days":7}`)
+	ctx := context.Background()
+
+	rec, err := s.Create(ctx, store)
+	if err != nil {
+		t.Fatalf("Create without a system temp dir: %v", err)
+	}
+	if _, err := s.Restore(ctx, store, rec.ID); err != nil {
+		t.Fatalf("Restore without a system temp dir: %v", err)
+	}
+}
+
 func TestCreateWithoutSettingsOrRetention(t *testing.T) {
 	s, store, _ := setup(t, "only-db", "") // no settings file
 	ctx := context.Background()            // store.settings stays nil
