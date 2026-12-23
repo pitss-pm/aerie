@@ -22,6 +22,12 @@ seconds. The page shows how loud each camera is now, to help choose. It works
 with the `rtsp` source and G.711 cameras, whether or not sound is recorded.
 It detects loudness only, not what made the sound.
 
+## ONVIF tag
+
+A camera that answers ONVIF has an **ONVIF** tag on its live card and in
+Settings › Cameras. It only says the camera answers: moving it still needs the
+login below, and it does not mean the camera can move or play speech.
+
 ## Pan and tilt
 
 Cameras that offer PTZ over ONVIF get a move button on their live card; hold an

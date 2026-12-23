@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Input, Select, Skeleton, Slider, Switch, Tag, Typography } from "antd";
 import { EditOutlined, PlusOutlined, SearchOutlined, SyncOutlined } from "@ant-design/icons";
 import { request } from "./api";
+import OnvifTag from "../../components/OnvifTag";
 import { clearAudioCache } from "../../lib/live";
 import { capitalize } from "./format";
 import { useDiscovery } from "./useDiscovery";
@@ -204,6 +205,7 @@ export default function CamerasTab({ active, onChanged }: { active: boolean; onC
                     <div className="discovery-main">
                       <span className="discovery-name">{name}</span>
                     </div>
+                    <OnvifTag camera={name} />
                     {sources.has(name) && <Tag>{sourceNames[sources.get(name)!]}</Tag>}
                     {audio.has(name) && (
                       <span className="camera-sound">
