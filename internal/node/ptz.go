@@ -19,20 +19,27 @@ type ptzEntry struct {
 	err  error
 }
 
-// ptzOf finds how to move a camera; guarded answers are remembered so that a
-// move starts at once.
-func (n *Node) ptzOf(ctx context.Context, camera string) (*discover.PTZ, error) {
+// ONVIFWorks tells whether a camera accepts the ONVIF login, whether or not it
+// can move.
+func (n *Node) ONVIFWorks(ctx context.Context, camera string) bool {
+	e, err := n.onvifOf(ctx, camera)
+	return err == nil && (e.err == nil || errors.Is(e.err, discover.ErrNoPTZ))
+}
+
+// onvifOf logs in to a camera over ONVIF; answers are remembered so that a move
+// starts at once. The error says why it could not be asked.
+func (n *Node) onvifOf(ctx context.Context, camera string) (ptzEntry, error) {
 	cam, ok := n.Pool().Cameras[camera]
 	if !ok {
-		return nil, bad("There is no camera %q.", camera)
+		return ptzEntry{}, bad("There is no camera %q.", camera)
 	}
 	u, err := url.Parse(cam.URL)
 	if err != nil || u.Hostname() == "" {
-		return nil, bad("This camera has no network address.")
+		return ptzEntry{}, bad("This camera has no network address.")
 	}
 	login := discover.Login{Username: n.cfg.Discovery.ONVIF.Username, Password: n.cfg.Discovery.ONVIF.Password}
 	if login.Password == "" {
-		return nil, bad("Set discovery.onvif to the camera's ONVIF login to move it.")
+		return ptzEntry{}, bad("Set discovery.onvif to the camera's ONVIF login to move it.")
 	}
 	n.ptzMu.Lock()
 	e, ok := n.ptz[camera]
@@ -41,8 +48,19 @@ func (n *Node) ptzOf(ctx context.Context, camera string) (*discover.PTZ, error) 
 		p, err := discover.OpenPTZ(ctx, u.Hostname(), login)
 		e = ptzEntry{u.Hostname(), time.Now(), p, err}
 		n.ptzMu.Lock()
-		n.ptz[camera] = e
+		if ctx.Err() == nil { // a caller that gave up learned nothing
+			n.ptz[camera] = e
+		}
 		n.ptzMu.Unlock()
+	}
+	return e, nil
+}
+
+// ptzOf finds how to move a camera.
+func (n *Node) ptzOf(ctx context.Context, camera string) (*discover.PTZ, error) {
+	e, err := n.onvifOf(ctx, camera)
+	if err != nil {
+		return nil, err
 	}
 	switch {
 	case errors.Is(e.err, discover.ErrRefused):

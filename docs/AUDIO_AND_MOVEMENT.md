@@ -24,9 +24,9 @@ It detects loudness only, not what made the sound.
 
 ## ONVIF tag
 
-A camera that answers ONVIF has an **ONVIF** tag on its live card and in
-Settings › Cameras. It only says the camera answers: moving it still needs the
-login below, and it does not mean the camera can move or play speech.
+A camera that accepts the ONVIF login below has an **ONVIF** tag on its live
+card and in Settings › Cameras. It does not mean the camera can move or play
+speech.
 
 ## Pan and tilt
 

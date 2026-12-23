@@ -1,4 +1,4 @@
-// Marks a camera that answers ONVIF.
+// Marks a camera that accepts the ONVIF login.
 import { useEffect, useState } from "react";
 import { Tag } from "antd";
 import { request } from "../pages/settings/api";

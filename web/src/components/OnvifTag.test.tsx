@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe("OnvifTag", () => {
-  it("shows the tag for a camera that answers ONVIF", async () => {
+  it("shows the tag for a camera that accepts the ONVIF login", async () => {
     const fetchMock = stubFetch(() => jsonResponse({ supported: true }));
     render(<OnvifTag camera="front door" />);
     expect(await screen.findByText("ONVIF")).toBeTruthy();

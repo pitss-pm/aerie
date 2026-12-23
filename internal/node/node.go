@@ -106,8 +106,6 @@ type Node struct {
 	speaking  sync.Map // cameras that are saying something now
 	workflows *workflow.Engine
 
-	onvif sync.Map // whether each host answers ONVIF
-
 	// ptz remembers how each camera is moved.
 	ptzMu sync.Mutex
 	ptz   map[string]ptzEntry

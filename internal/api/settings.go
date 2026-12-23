@@ -457,9 +457,9 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	a.settingResult(w, err)
 }
 
-// getONVIF tells whether a camera answers ONVIF.
+// getONVIF tells whether a camera accepts the ONVIF login.
 func (a *nvrAPI) getONVIF(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"supported": a.s.n.SpeaksONVIF(r.Context(), r.PathValue("camera"))})
+	writeJSON(w, map[string]any{"supported": a.s.n.ONVIFWorks(r.Context(), r.PathValue("camera"))})
 }
 
 // getPTZ tells whether a camera can be moved, and if not why.
