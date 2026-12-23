@@ -457,6 +457,11 @@ func (a *nvrAPI) postDiscovery(w http.ResponseWriter, r *http.Request) {
 	a.settingResult(w, err)
 }
 
+// getONVIF tells whether a camera answers ONVIF.
+func (a *nvrAPI) getONVIF(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"supported": a.s.n.SpeaksONVIF(r.Context(), r.PathValue("camera"))})
+}
+
 // getPTZ tells whether a camera can be moved, and if not why.
 func (a *nvrAPI) getPTZ(w http.ResponseWriter, r *http.Request) {
 	if err := a.s.n.CanMove(r.Context(), r.PathValue("camera")); err != nil {

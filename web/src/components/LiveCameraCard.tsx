@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import OnvifTag from "./OnvifTag";
 import PtzPad from "./PtzPad";
 import SayPad from "./SayPad";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
@@ -219,7 +220,12 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
             <span className="live-card-name">{pretty}</span>
           </Space>
         }
-        extra={extra}
+        extra={
+          <>
+            <OnvifTag camera={c.name} />
+            {extra}
+          </>
+        }
         styles={{ body: { padding: 0 } }}
       >
         <div className="live-card-media">

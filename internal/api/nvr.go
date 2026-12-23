@@ -95,6 +95,7 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"POST /api/aerie/workflows/{id}/run", a.testWorkflow},
 		{"GET /api/aerie/say", a.getSay},
 		{"POST /api/aerie/say/{camera}", a.postSay},
+		{"GET /api/aerie/onvif/{camera}", a.getONVIF},
 		{"GET /api/aerie/ptz/{camera}", a.getPTZ},
 		{"POST /api/aerie/ptz/{camera}", a.postPTZ},
 		{"POST /api/aerie/cameras", a.addCamera},
