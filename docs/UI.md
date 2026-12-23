@@ -47,7 +47,7 @@ also serve a static UI at `/`; Aerie's React app is always at `/aerie/`.
 | `src/hooks/usePlaybackDay.ts`, `useReviewDay.ts`, `useSystemView.ts` | Playback/Review day data and System URL-view state. |
 | `src/lib/format.ts`, `live.ts`, `review.ts`, `playback.ts`, `system.ts`, `spark.ts` | Display helpers and page logic. |
 | `src/components/*` | `MsePlayer`, `PlaybackPlayer`, `PlaybackTimeline`, `PlaybackHours`, `LiveCameraCard`, `LiveCameraModal`, `review/*`, `system/*`. |
-| `web/login.html` | Standalone sign-in page embedded in the Go binary (`web.LoginPage`) and served at `/login` when `nvr.ui_dir` has no `login.html`. |
+| `src/pages/login/Login.tsx` | The sign-in page: the app served at `/login` when `nvr.ui_dir` has no `login.html`, shown without the shell. |
 | `web/menu.js`, `web/logo.svg` | The script that adds Aerie's links, settings and status bar to a UI served from `nvr.ui_dir`, and the logo. |
 | `vite.config.ts` | React plugin, `base: "/aerie/"`, build to `dist`. |
 | `tsconfig.json` | Strict TypeScript settings for `src`. |
@@ -122,10 +122,10 @@ the UI in a Node stage before the Go binary.
 - **Auth and 401s:** `POST /api/login` and `GET /api/logout` are registered by
   `EnableAerie`, so a standalone token-protected node has them even without
   `nvr.config`. `/login` serves a `login.html` from
-  `nvr.ui_dir` when present, otherwise Aerie's embedded `web/login.html`
+  `nvr.ui_dir` when present, otherwise the app's sign-in page
   (posts JSON `{user:"admin", password:<api.token>}` to `/api/login`, shows
   401/429 errors, honours a safe local `?next=` path, and links back to
-  `/aerie/`). Both `web/login.html` and `safeNextPath()` in `api.ts` accept
+  `/aerie/`). The sign-in page and the redirects to it share `safeNextPath()` in `api.ts`, which accepts
   only same-origin absolute paths: a single leading slash, no backslash or
   control characters, no protocol-relative or foreign origin, and never
   `/login…`; anything else falls back to `/aerie/`. `api()`,
@@ -434,8 +434,8 @@ Both plain modes (`"dark"`) and a JSON theme value such as
 `{"theme":"dark","colorScheme":"blue"}` are accepted; storage access is
 guarded so private mode/sandboxed frames do not throw. With the teal accent the
 chosen mode is written as a plain string to `aerie-ui-theme` (otherwise as
-`{theme, colorScheme}`), which the sign-in page reads as
-well (its inline script parses both plain and JSON values). An inline script
+`{theme, colorScheme}`), which the sign-in page, part of the
+app, reads too. An inline script
 in `web/index.html` sets `data-theme` and `color-scheme` before the bundle
 loads to avoid a light flash, and `theme-color` metas exist for light/dark. In
 `system` mode the app listens for `prefers-color-scheme` changes.

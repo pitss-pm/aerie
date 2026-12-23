@@ -153,11 +153,23 @@ func TestStandaloneLogin(t *testing.T) {
 		return w.Result()
 	}
 
-	// The sign in page is served without a session and is not cached.
+	// The sign in page is served without a session and is not cached. It is
+	// the app's own page: the built index when web/dist has one, else a 503
+	// that says how to build it.
 	r := do("GET", "/login", "", nil)
 	page := readBody(t, r)
-	if r.StatusCode != http.StatusOK || !strings.Contains(page, "Sign in") || !strings.Contains(page, `/api/login`) {
-		t.Fatalf("standalone /login: %d %q", r.StatusCode, page)
+	index, err := fs.ReadFile(web.Dist, "dist/index.html")
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if r.StatusCode != http.StatusServiceUnavailable || !strings.Contains(page, "The web UI is not built") {
+			t.Fatalf("standalone /login without a build: %d %q", r.StatusCode, page)
+		}
+	case err != nil:
+		t.Fatal(err)
+	default:
+		if r.StatusCode != http.StatusOK || page != string(index) {
+			t.Fatalf("standalone /login: %d %q", r.StatusCode, page)
+		}
 	}
 	if r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("X-Frame-Options") != "SAMEORIGIN" {
 		t.Fatalf("/login headers: %q %q", r.Header.Get("Cache-Control"), r.Header.Get("X-Frame-Options"))

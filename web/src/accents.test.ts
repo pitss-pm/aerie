@@ -7,7 +7,6 @@ const read = (path: string) => readFileSync(`${process.cwd()}/${path}`, "utf8");
 const faces = read("src/pages/faces/faces.css");
 const detection = read("src/pages/detection/detection.css");
 const indexHtml = read("index.html");
-const loginHtml = read("login.html");
 
 function luminance(hex: string): number {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`not a hex colour: ${hex}`);
@@ -32,7 +31,7 @@ describe.each(Object.keys(ACCENTS) as Accent[])("the %s accent", (accent) => {
   const vars = accentVars(accent);
   const shade = (name: string) => vars[`--accent-${name}`];
 
-  it("has the same shades in theme.tsx, accents.css and the sign-in page", () => {
+  it("has the same shades in theme.tsx and accents.css", () => {
     const { c400, c700, c800, c900 } = ACCENTS[accent];
     expect([c400, c700, c800, c900]).toEqual([shade("400"), shade("700"), shade("800"), shade("900")]);
     expect(themeTokens(false, accent).colorPrimary).toBe(c700);
@@ -41,8 +40,7 @@ describe.each(Object.keys(ACCENTS) as Accent[])("the %s accent", (accent) => {
       expect(vars[`--accent-${name}-rgb`]).toBe(rgb);
     }
     if (accent !== "teal") {
-      expect(loginHtml).toContain(`:root[data-accent="${accent}"] { --accent: ${c700}; --accent-hover: ${c800}; --bright: ${c400}; }`);
-      for (const html of [indexHtml, loginHtml]) expect(html).toMatch(new RegExp(`\\|?${accent}\\b`));
+      expect(indexHtml).toMatch(new RegExp(`\\|?${accent}\\b`));
     }
   });
 

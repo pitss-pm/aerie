@@ -302,7 +302,13 @@ func (a *nvrAPI) loginPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	w.Write(web.LoginPage)
+	// Aerie's own is a page of the app, whose assets load without a session.
+	b, err := fs.ReadFile(web.Dist, "dist/index.html")
+	if err != nil {
+		http.Error(w, "The web UI is not built. Run make web and rebuild.", http.StatusServiceUnavailable)
+		return
+	}
+	w.Write(b)
 }
 
 // --- Web UI -------------------------------------------------------------------
