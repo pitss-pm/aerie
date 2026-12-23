@@ -13,6 +13,7 @@ export type Sensitivity = {
 };
 
 export type ExtrasData = {
+  pause_on_battery?: boolean;
   enabled?: boolean;
   motion?: boolean;
   detection?: boolean;
@@ -26,6 +27,8 @@ export type ExtrasData = {
 
 export type DetectionSettings = {
   extras?: ExtrasData | null;
+  // Detection is paused right now because this device runs on battery.
+  detection_paused?: boolean;
   cameras?: { name?: string }[] | null;
   persistent?: boolean;
 };
@@ -97,6 +100,7 @@ export type CameraGroups = Record<string, string[]>;
 
 // Draft is the editable state of the Detection controls.
 export type Draft = {
+  pause_on_battery: boolean;
   enabled: boolean;
   motion: boolean;
   detection: boolean;
@@ -110,6 +114,7 @@ export type Draft = {
 
 // ExtrasPayload is the PUT /api/aerie/settings/extras body.
 export type ExtrasPayload = {
+  pause_on_battery: boolean;
   enabled: boolean;
   motion: boolean;
   detection: boolean;

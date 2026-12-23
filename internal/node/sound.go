@@ -44,7 +44,7 @@ func (n *Node) SoundLevel(camera string) (int, bool) {
 // after a quiet spell.
 func (n *Node) heard(camera string, trigger, level int, at time.Time) {
 	extras := n.Extras()
-	on := extras.EnabledOn() && extras.EventsOn() && extras.CameraOn(camera)
+	on := n.detectionRuns() && extras.EventsOn() && extras.CameraOn(camera)
 	n.soundMu.Lock()
 	defer n.soundMu.Unlock()
 	s := n.sounds[camera]

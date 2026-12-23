@@ -287,6 +287,10 @@
 :root[data-theme="dark"] .detection-master-card {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 6px 20px rgba(0, 0, 0, 0.3);
 }
+/* On its own row, so it takes its content's height, not the header column's basis. */
+.detection-battery-card {
+  flex: none;
+}
 .detection-master-card.is-off {
   border-color: var(--d-warn-border);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);

@@ -114,6 +114,7 @@ describe("draft and payload", () => {
       detection: true,
       events: true,
       people: false,
+      pause_on_battery: false,
       types: { motion: true, person: true, car: true },
       cameras: { front: true, drive: true },
       groups: {},
@@ -137,13 +138,15 @@ describe("draft and payload", () => {
       detection: true,
       events: false,
       people: false,
+      pause_on_battery: false,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: false },
       groups: {},
       sensitivity: defaultSensitivity,
     });
-    expect(draftFrom({ people: true, groups: { Porch: ["front"] } }, typeKeys, cameras)).toMatchObject({
+    expect(draftFrom({ people: true, pause_on_battery: true, groups: { Porch: ["front"] } }, typeKeys, cameras)).toMatchObject({
       people: true,
+      pause_on_battery: true,
       groups: { Porch: ["front"] },
     });
   });
@@ -157,17 +160,20 @@ describe("draft and payload", () => {
       detection: true,
       events: true,
       people: false,
+      pause_on_battery: false,
       types: { motion: true, person: false, car: true },
       cameras: { front: true, drive: true },
       groups: {},
       sensitivity: defaultPayloadSensitivity,
     });
+    expect(payloadFrom({ ...draft, pause_on_battery: true }, typeKeys, cameras).pause_on_battery).toBe(true);
     expect(Object.keys(payload)).toEqual([
       "enabled",
       "motion",
       "detection",
       "events",
       "people",
+      "pause_on_battery",
       "types",
       "cameras",
       "groups",
@@ -183,6 +189,7 @@ describe("draft and payload", () => {
     expect(sameDraft(a, b)).toBe(true);
     expect(sameDraft(a, { ...a, events: false })).toBe(false);
     expect(sameDraft(a, { ...a, people: true })).toBe(false);
+    expect(sameDraft(a, { ...a, pause_on_battery: true })).toBe(false);
     expect(sameDraft(a, { ...a, groups: { Porch: ["front"] } })).toBe(false);
     expect(sameDraft(a, { ...a, types: { ...a.types, car: false } })).toBe(false);
     expect(sameDraft(a, { ...a, cameras: { ...a.cameras, drive: false } })).toBe(false);

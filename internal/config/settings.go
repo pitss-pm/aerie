@@ -44,6 +44,9 @@ type ExtraSetting struct {
 	Events *bool `yaml:"events,omitempty"`
 	// People switches the people counter on; it is off unless set to true.
 	People *bool `yaml:"people,omitempty"`
+	// PauseOnBattery stops all detection while the device runs on its battery;
+	// it is off unless set to true.
+	PauseOnBattery *bool `yaml:"pause_on_battery,omitempty"`
 	// Types switches single detection labels off; missing labels are on.
 	Types map[string]bool `yaml:"types,omitempty"`
 	// Cameras switches detection off for single cameras; missing cameras are on.
@@ -165,6 +168,9 @@ func (e ExtraSetting) EventsOn() bool { return e.Events == nil || *e.Events }
 // PeopleOn tells whether the people counter is switched on. It is off unless
 // people is explicitly set to true, so new and older installs default off.
 func (e ExtraSetting) PeopleOn() bool { return e.People != nil && *e.People }
+
+// PauseOnBatteryOn tells whether detection stops on battery power.
+func (e ExtraSetting) PauseOnBatteryOn() bool { return e.PauseOnBattery != nil && *e.PauseOnBattery }
 
 // TypeOn tells whether detections with this label are kept. A label that is
 // not listed stays on; only an explicit false switches it off.

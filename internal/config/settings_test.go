@@ -173,6 +173,45 @@ func TestExtrasSwitchesAndPersistence(t *testing.T) {
 	}
 }
 
+// Pause on battery is off unless it was explicitly turned on, and keeps its
+// value in the settings file.
+func TestPauseOnBatterySetting(t *testing.T) {
+	var zero ExtraSetting
+	if zero.PauseOnBatteryOn() {
+		t.Fatal("pause on battery must default off")
+	}
+	off, on := false, true
+	if (ExtraSetting{PauseOnBattery: &off}).PauseOnBatteryOn() {
+		t.Fatal("explicit off read as on")
+	}
+	if !(ExtraSetting{PauseOnBattery: &on}).PauseOnBatteryOn() {
+		t.Fatal("explicit on read as off")
+	}
+
+	file := filepath.Join(t.TempDir(), "settings.yml")
+	if err := (Settings{Extras: &ExtraSetting{PauseOnBattery: &on}}).Write(file); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || !got.Extras.PauseOnBatteryOn() {
+		t.Fatalf("pause on battery did not round-trip: %+v", got.Extras)
+	}
+	// The documented key is the one in the file.
+	if err := os.WriteFile(file, []byte("extras: {pause_on_battery: true}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ReadSettings(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Extras == nil || !got.Extras.PauseOnBatteryOn() {
+		t.Fatalf("pause_on_battery key not read: %+v", got.Extras)
+	}
+}
+
 func TestSensitivitySetting(t *testing.T) {
 	var zero SensitivitySetting
 	if err := zero.Validate(); err != nil {

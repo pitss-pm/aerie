@@ -592,9 +592,13 @@ function DetectionForm({
                 <label htmlFor="detection-enable" className="detection-master-label">
                   Enable detection
                 </label>
-                <span className={`detection-status-pill${draft.enabled ? " is-on" : " is-off"}`} role="status" aria-live="polite">
+                <span
+                  className={`detection-status-pill${draft.enabled && !settings.detection_paused ? " is-on" : " is-off"}`}
+                  role="status"
+                  aria-live="polite"
+                >
                   <span className="detection-status-dot" aria-hidden="true" />
-                  {draft.enabled ? "Detection active" : "Detection paused"}
+                  {!draft.enabled ? "Detection paused" : settings.detection_paused ? "Paused on battery" : "Detection active"}
                 </span>
               </div>
               <p className="detection-master-help">
@@ -612,6 +616,36 @@ function DetectionForm({
           </div>
         </div>
       </header>
+
+      <div className="detection-master-card detection-battery-card">
+        <div className="detection-master-copy">
+          <div className="detection-master-head">
+            <label htmlFor="detection-pause-battery" className="detection-master-label">
+              Pause on battery
+            </label>
+          </div>
+          <p className="detection-master-help">
+            Stops motion, object, face and sound detection while this device runs on battery, with no charger or AC
+            power. Recording and uploads carry on. Devices without a battery are not affected.
+          </p>
+        </div>
+        <Switch
+          id="detection-pause-battery"
+          className="detection-master-switch"
+          checked={draft.pause_on_battery}
+          onChange={(on) => update({ pause_on_battery: on })}
+          disabled={saving}
+          aria-label="Pause on battery"
+        />
+      </div>
+      {settings.detection_paused && (
+        <Alert
+          className="detection-persistent-notice"
+          type="warning"
+          showIcon
+          title="Detection is paused: this device is running on battery."
+        />
+      )}
 
       {settings.persistent === false && (
         <Alert

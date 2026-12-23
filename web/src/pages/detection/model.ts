@@ -375,6 +375,7 @@ export function draftFrom(extras: ExtrasData | null | undefined, typeKeys: strin
     detection: e.detection !== false,
     events: e.events !== false,
     people: e.people === true,
+    pause_on_battery: e.pause_on_battery === true,
     types,
     cameras,
     groups: cleanGroups(e.groups),
@@ -396,6 +397,7 @@ export function sameDraft(a: Draft, b: Draft): boolean {
     a.detection === b.detection &&
     a.events === b.events &&
     a.people === b.people &&
+    a.pause_on_battery === b.pause_on_battery &&
     sameMap(a.types, b.types) &&
     sameMap(a.cameras, b.cameras) &&
     sameGroups(a.groups, b.groups) &&
@@ -420,6 +422,7 @@ export function payloadFrom(draft: Draft, typeKeys: string[], cameraNames: strin
     detection: draft.detection,
     events: draft.events,
     people: draft.people,
+    pause_on_battery: draft.pause_on_battery,
     types,
     cameras,
     groups: copyGroups(draft.groups),
