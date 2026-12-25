@@ -321,6 +321,90 @@ exit 0
 	}
 }
 
+// argLines are the command lines ffmpeg was started with so far.
+func argLines(t *testing.T, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// stays checks for d that cond never becomes true. What must not happen has no
+// event to wait for, so it is given a while to happen and fails if it does.
+func stays(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if cond() {
+			t.Fatalf("%s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Another camera's choice is not this camera's business: its decoder goes on
+// undisturbed. Its own choice is: the decoder starts again, on the CPU here.
+func TestRunKeepsTheDecoderWhenAnotherCamerasChoiceChanges(t *testing.T) {
+	ctx := context.Background()
+	g := hwaccel.New(probeFFmpeg(t), discard())
+	g.SetAll(ctx, hwaccel.Off, map[string]string{"yard": hwaccel.NVIDIA})
+
+	ffmpeg, args := runFFmpeg(t, `exec 0<&-
+`+frames)
+	startRun(t, discard(), g, ffmpeg)
+	waitFor(t, "the decoder on the card", func() bool { return len(argLines(t, args)) == 1 })
+	if line := argLines(t, args)[0]; !strings.Contains(line, "-hwaccel") {
+		t.Fatalf("the first decoder is not on the card: %s", line)
+	}
+
+	// door gets a choice; yard keeps its own and must keep running.
+	g.SetCameras(ctx, map[string]string{"yard": hwaccel.NVIDIA, "door": hwaccel.AMD})
+	stays(t, "yard's decoder was restarted when another camera's choice changed", 250*time.Millisecond,
+		func() bool { return len(argLines(t, args)) > 1 })
+
+	// yard's own choice changes: off the card.
+	g.SetCameras(ctx, map[string]string{"yard": hwaccel.Off, "door": hwaccel.AMD})
+	waitFor(t, "a run without the card", func() bool {
+		lines := argLines(t, args)
+		return len(lines) == 2 && !strings.Contains(lines[1], "-hwaccel")
+	})
+}
+
+// A camera's own choice takes its decoder onto the card, and off it again.
+func TestRunRestartsTheDecoderWhenItsOwnChoiceChanges(t *testing.T) {
+	ctx := context.Background()
+	g := hwaccel.New(probeFFmpeg(t), discard())
+	g.SetAll(ctx, hwaccel.Off, nil)
+
+	ffmpeg, args := runFFmpeg(t, `exec 0<&-
+`+frames)
+	startRun(t, discard(), g, ffmpeg)
+	waitFor(t, "the first decoder", func() bool { return len(argLines(t, args)) == 1 })
+	if line := argLines(t, args)[0]; strings.Contains(line, "-hwaccel") {
+		t.Fatalf("the first decoder is on a card though it was off: %s", line)
+	}
+
+	g.SetCameras(ctx, map[string]string{"yard": hwaccel.NVIDIA})
+	waitFor(t, "a run on the card", func() bool {
+		lines := argLines(t, args)
+		return len(lines) == 2 && strings.Contains(lines[1], "-hwaccel")
+	})
+
+	g.SetCameras(ctx, map[string]string{"yard": hwaccel.Off})
+	waitFor(t, "a run off the card again", func() bool {
+		lines := argLines(t, args)
+		return len(lines) == 3 && !strings.Contains(lines[2], "-hwaccel")
+	})
+}
+
 // Run can start before the card is first tried. The Set that follows closes the
 // Changed channel Run is watching; that must restart the loop, not cancel the
 // decoder that is just starting and send it to the backoff.

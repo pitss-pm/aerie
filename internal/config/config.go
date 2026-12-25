@@ -68,8 +68,9 @@ type NodeConfig struct {
 	MaxCameras int `yaml:"max_cameras"`
 	// FFmpegPath is the ffmpeg binary used by cameras with source: ffmpeg.
 	FFmpegPath string `yaml:"ffmpeg_path"`
-	// GPU is the graphics card ffmpeg uses: off (the default), auto, nvidia,
-	// amd or intel. When it does not work the CPU is used.
+	// GPU is the graphics card ffmpeg uses for cameras that do not choose one
+	// themselves: off (the default), auto, nvidia, amd or intel. When it does
+	// not work the CPU is used.
 	GPU string `yaml:"gpu,omitempty"`
 	// ShutdownTimeout bounds how long a stopping node keeps uploading what is
 	// still buffered.
@@ -410,10 +411,12 @@ type CameraConfig struct {
 	// memory only (live view and the hot window), and nothing leaves the node.
 	Upload *bool `yaml:"upload"`
 	// RetainDays overrides storage.retention.days. 0 = use that.
-	RetainDays float64         `yaml:"retain_days,omitempty"`
-	Motion     MotionConfig    `yaml:"motion,omitempty"`
-	Detection  DetectionConfig `yaml:"detection,omitempty"`
-	Placement  PlacementConfig `yaml:"placement"`
+	RetainDays float64 `yaml:"retain_days,omitempty"`
+	// GPU overrides node.gpu for this camera.
+	GPU       string          `yaml:"gpu,omitempty"`
+	Motion    MotionConfig    `yaml:"motion,omitempty"`
+	Detection DetectionConfig `yaml:"detection,omitempty"`
+	Placement PlacementConfig `yaml:"placement"`
 }
 
 // MotionConfig sets up motion detection, which needs ffmpeg. The names and
@@ -975,6 +978,9 @@ func (p *PoolConfig) Validate() error {
 			if err := cam.Motion.validate(); err != nil {
 				errs = append(errs, fmt.Errorf("camera %s: %w", name, err))
 			}
+		}
+		if !hwaccel.ValidMode(cam.GPU) {
+			errs = append(errs, fmt.Errorf("camera %s: gpu %q is not one of %s", name, cam.GPU, strings.Join(hwaccel.Modes, ", ")))
 		}
 		if !cameraName.MatchString(name) {
 			errs = append(errs, fmt.Errorf("camera name %q may only use letters, digits, _ and -", name))

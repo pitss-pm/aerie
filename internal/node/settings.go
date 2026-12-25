@@ -270,6 +270,9 @@ func (n *Node) SetCameras(ctx context.Context, set map[string]config.CameraSetti
 		if c.Sound == nil {
 			c.Sound = all[name].Sound
 		}
+		if c.GPU == nil {
+			c.GPU = all[name].GPU
+		}
 		all[name] = c
 	}
 	s := n.saved

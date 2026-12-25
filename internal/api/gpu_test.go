@@ -45,7 +45,8 @@ exit 0
 
 func gpuAPI(t *testing.T, token string) (*nvrAPI, *node.Node) {
 	t.Helper()
-	yamlText := "node: {id: n, ffmpeg_path: \"" + gpuFFmpeg(t) + "\"}\n"
+	yamlText := "node: {id: n, ffmpeg_path: \"" + gpuFFmpeg(t) + "\"}\n" +
+		"pool: {cameras: {yard: {url: \"rtsp://x/1\"}}}\n"
 	if token != "" {
 		yamlText += "api: {token: " + token + "}\n"
 	}
@@ -98,15 +99,54 @@ func TestGPUSettings(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "success") {
 		t.Fatalf("put: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = call(t, a.getGPU, "GET", "/api/aerie/gpu", "")
-	var shown struct {
-		Mode   string `json:"mode"`
-		Active bool   `json:"active"`
+	shown := struct {
+		Mode   string            `json:"mode"`
+		Active bool              `json:"active"`
+		Own    map[string]string `json:"own"`
+	}{}
+	read := func() {
+		t.Helper()
+		rec := call(t, a.getGPU, "GET", "/api/aerie/gpu", "")
+		if rec.Code != 200 {
+			t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+		}
+		shown = struct {
+			Mode   string            `json:"mode"`
+			Active bool              `json:"active"`
+			Own    map[string]string `json:"own"`
+		}{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &shown); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &shown); err != nil {
-		t.Fatal(err)
-	}
+	read()
 	if shown.Mode != hwaccel.NVIDIA || !shown.Active {
 		t.Fatalf("get shows %+v", shown)
+	}
+
+	// A camera's own choice is shown.
+	rec = call(t, a.putGPU, "PUT", "/api/aerie/settings/gpu", `{"mode":"nvidia","cameras":{"yard":"amd"}}`)
+	if rec.Code != 200 {
+		t.Fatalf("put a camera: %d %s", rec.Code, rec.Body.String())
+	}
+	read()
+	if shown.Own["yard"] != hwaccel.AMD {
+		t.Fatalf("get shows own = %v, want yard on amd", shown.Own)
+	}
+
+	// A camera left out keeps its choice.
+	rec = call(t, a.putGPU, "PUT", "/api/aerie/settings/gpu", `{"mode":"nvidia"}`)
+	if rec.Code != 200 {
+		t.Fatalf("put the mode: %d %s", rec.Code, rec.Body.String())
+	}
+	read()
+	if shown.Own["yard"] != hwaccel.AMD {
+		t.Fatalf("a camera left out lost its choice: %v", shown.Own)
+	}
+
+	// An unknown camera is refused.
+	rec = call(t, a.putGPU, "PUT", "/api/aerie/settings/gpu", `{"mode":"nvidia","cameras":{"nope":"amd"}}`)
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "nope") {
+		t.Fatalf("an unknown camera: %d %s", rec.Code, rec.Body.String())
 	}
 }
