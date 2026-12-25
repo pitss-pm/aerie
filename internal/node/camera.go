@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/hwaccel"
 	"aerie/internal/motion"
 	"aerie/internal/redact"
 	"aerie/internal/source"
@@ -28,6 +30,7 @@ type camRunner struct {
 	ring   *buffer.Ring
 	log    *slog.Logger
 	ffmpeg string
+	gpu    *hwaccel.GPU
 
 	// Both nil unless sounds are detected: listen is given each source before
 	// it runs, and deaf is called when the camera stops.
@@ -127,8 +130,15 @@ func (w *watchWriter) Write(p []byte) (int, error) {
 func (r *camRunner) loop(ctx context.Context) {
 	seg := tsseg.New(r.ring, r.cfg.Segment.Duration.D(), r.cfg.Segment.MaxDuration.D())
 	backoff := time.Second
+	// suspect is how the graphics card last failed to give video. The camera may
+	// be to blame, so the CPU tries next, and only when that works is it the card.
+	var suspect error
 	for ctx.Err() == nil {
-		src, err := source.New(r.name, r.cfg, r.ffmpeg, r.log)
+		var dev *hwaccel.Device
+		if source.Transcodes(r.cfg) && suspect == nil {
+			dev = r.gpu.Encoder(ctx, r.name)
+		}
+		src, err := source.New(r.name, r.cfg, r.ffmpeg, dev, r.log)
 		if err != nil {
 			r.setState("error", err)
 			r.log.Error("camera misconfigured", "camera", r.name, "err", redact.String(err.Error()))
@@ -144,7 +154,16 @@ func (r *camRunner) loop(ctx context.Context) {
 		r.setState("connecting", nil)
 
 		sctx, cancel := context.WithCancel(ctx)
+		var got atomic.Bool
+		blame, release := suspect, func() {}
 		ww := &watchWriter{w: seg, first: func() {
+			got.Store(true)
+			if blame != nil {
+				r.gpu.Failed(r.name, blame)
+			}
+			if dev != nil {
+				release = r.gpu.Using(r.name)
+			}
 			r.setState("streaming", nil)
 			r.log.Info("camera streaming", "camera", r.name, "source", src.Kind())
 		}}
@@ -184,6 +203,7 @@ func (r *camRunner) loop(ctx context.Context) {
 		}()
 		err = src.Run(sctx, ww)
 		cancel()
+		release()
 		// Close the partial segment so it is uploaded, and start the next
 		// connection on a fresh keyframe.
 		r.ring.Close(time.Now())
@@ -191,6 +211,13 @@ func (r *camRunner) loop(ctx context.Context) {
 		<-analysed
 		if ctx.Err() != nil {
 			break
+		}
+		suspect = nil
+		if dev != nil && (!got.Load() || time.Since(started) < 30*time.Second) {
+			suspect = cmp.Or(err, io.EOF)
+			if f, ok := src.(*source.FFmpeg); ok {
+				suspect = f.Reason(suspect)
+			}
 		}
 		r.mu.Lock()
 		r.restarts++

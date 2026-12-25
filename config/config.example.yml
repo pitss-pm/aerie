@@ -14,6 +14,7 @@ node:
   weight: 0                # 0 = automatic, from the memory budget
   max_cameras: 0           # 0 = no cap
   ffmpeg_path: ffmpeg      # only needed for cameras with source: ffmpeg
+  # gpu: auto              # decode on a graphics card: off (default), auto, nvidia, amd, intel; docs/GPU.md
   shutdown_timeout: 20s    # time to upload what is buffered when stopping
   # settings_file: /state/settings.yml  # keeps what is changed in the web UI
   # disks: [/disks/big]                 # folders the web UI may record to
@@ -118,7 +119,7 @@ pool:
       source: ffmpeg              # only nodes with ffmpeg take this camera
       ffmpeg:
         input_args: preset-http-mjpeg-generic
-        output_args: -map 0:v:0 -c:v libx264 -preset veryfast -an
+        output_args: preset-record-h264   # makes H.264, on the graphics card with node.gpu
       placement:
         labels: [lan-a]           # only nodes on the camera's network
 

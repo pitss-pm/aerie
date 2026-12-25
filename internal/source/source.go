@@ -12,6 +12,7 @@ import (
 	"log/slog"
 
 	"aerie/internal/config"
+	"aerie/internal/hwaccel"
 )
 
 // Version is reported in user agents.
@@ -23,13 +24,14 @@ type Source interface {
 	Kind() string
 }
 
-// New builds the source for a camera.
-func New(name string, cam config.CameraConfig, ffmpegPath string, log *slog.Logger) (Source, error) {
+// New builds the source for a camera. dev is the graphics card to encode with,
+// nil for the CPU.
+func New(name string, cam config.CameraConfig, ffmpegPath string, dev *hwaccel.Device, log *slog.Logger) (Source, error) {
 	switch cam.EffectiveSource() {
 	case "rtsp":
 		return &RTSP{URL: cam.URL, Transport: cam.RTSP.Transport, Audio: cam.Audio, FFmpegPath: ffmpegPath, log: log}, nil
 	case "ffmpeg":
-		args, err := FFmpegArgs(cam)
+		args, err := FFmpegArgs(cam, dev)
 		if err != nil {
 			return nil, fmt.Errorf("camera %s: %w", name, err)
 		}

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"aerie/internal/hwaccel"
 	"aerie/internal/redact"
 )
 
@@ -21,7 +22,12 @@ type FFmpeg struct {
 	Path string
 	Args []string
 	log  *slog.Logger
+	said hwaccel.Complaint
 }
+
+// Reason is the first thing that went wrong, in place of the last lines that
+// Run's error has.
+func (f *FFmpeg) Reason(err error) error { return f.said.Explain(err) }
 
 func (f *FFmpeg) Kind() string { return "ffmpeg" }
 
@@ -51,6 +57,7 @@ func (f *FFmpeg) Run(ctx context.Context, w io.Writer) error {
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
 			line := redact.String(sc.Text())
+			f.said.Write([]byte(line + "\n"))
 			if f.log != nil {
 				f.log.Debug("ffmpeg", "line", line)
 			}

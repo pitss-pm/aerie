@@ -460,7 +460,7 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 		}
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
-	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath, gpu: n.gpu}
 	if cam.SoundDetection.Enabled && !n.PausedOnBattery() {
 		r.listen = func(src source.Source) { n.watchSound(name, cam.SoundDetection.Trigger(), src) }
 		r.deaf = func() { n.endSound(name) }
