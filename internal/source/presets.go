@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"aerie/internal/config"
+	"aerie/internal/hwaccel"
 )
 
 // Input presets for ffmpeg (assuming libavformat >= 59, i.e. ffmpeg 5 or
@@ -60,8 +61,18 @@ func expand(args []string, presets map[string][]string) []string {
 	return args
 }
 
-// FFmpegArgs builds the ffmpeg command line (without the binary).
-func FFmpegArgs(cam config.CameraConfig) ([]string, error) {
+// transcodePreset makes H.264 of a camera's video, on the graphics card when
+// there is one. The other presets copy it.
+const transcodePreset = "preset-record-h264"
+
+// Transcodes tells whether a camera's video is made anew by the preset.
+func Transcodes(cam config.CameraConfig) bool {
+	return cam.EffectiveSource() == "ffmpeg" && len(cam.FFmpeg.OutputArgs) == 1 && cam.FFmpeg.OutputArgs[0] == transcodePreset
+}
+
+// FFmpegArgs builds the ffmpeg command line (without the binary). The device
+// only matters to cameras that Transcodes; nil is the CPU.
+func FFmpegArgs(cam config.CameraConfig, dev *hwaccel.Device) ([]string, error) {
 	args := []string{"-hide_banner", "-loglevel", "warning", "-nostdin", "-nostats"}
 	args = append(args, cam.FFmpeg.GlobalArgs...)
 
@@ -77,6 +88,10 @@ func FFmpegArgs(cam config.CameraConfig) ([]string, error) {
 			return nil, fmt.Errorf("unknown ffmpeg input preset %q", a)
 		}
 	}
+	before, after := dev.EncodeArgs()
+	if Transcodes(cam) {
+		args = append(args, before...)
+	}
 	args = append(args, in...)
 	args = append(args, "-i", cam.URL)
 
@@ -85,6 +100,12 @@ func FFmpegArgs(cam config.CameraConfig) ([]string, error) {
 		out = []string{"preset-record-generic"}
 		if cam.Audio {
 			out = []string{"preset-record-generic-audio-aac"}
+		}
+	}
+	if Transcodes(cam) {
+		out = append([]string{"-map", "0:v:0"}, after...)
+		if cam.Audio {
+			out = append(out, "-map", "0:a:0?", "-c:a", "aac")
 		}
 	}
 	out = expand(out, outputPresets)

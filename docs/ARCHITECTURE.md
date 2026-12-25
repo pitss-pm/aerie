@@ -7,6 +7,7 @@
 | `cmd/aerie` | the node binary |
 | `cmd/aerie-devlab` | local bench: RTSP server, synthetic cameras, in-memory S3 |
 | `internal/config` | YAML config, `{AERIE_*}` substitution, defaults, validation, pool hashing |
+| `internal/hwaccel` | the graphics card for ffmpeg: which one, a real trial decode, and the fall back to the CPU |
 | `internal/source` | camera readers: native RTSP (gortsplib → MPEG-TS in memory) and ffmpeg (stdout pipe); ffmpeg input/output presets |
 | `internal/tsseg` | cuts a TS byte stream into self-contained segments on keyframes |
 | `internal/buffer` | per-camera rings of segments; the store that holds them to the budget |

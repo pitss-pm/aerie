@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Aerie's object detector: an OpenVINO SSD model behind a small HTTP server.
+"""Aerie's object detector: a small HTTP server around OpenVINO or ONNX Runtime.
 
-It runs inside the Frigate image, which carries OpenVINO, the model and the
-label map. POST /detect takes a 300x300 BGR picture as raw bytes and answers
+It runs inside the Frigate image, which carries OpenVINO, an SSD model and the
+label map. OpenVINO uses Intel graphics or the CPU. With MODEL set to a YOLOX
+.onnx file (see fetch-onnx.sh), ONNX Runtime looks for objects instead, on an
+NVIDIA or AMD card when the image has a build for it. Faces and
+re-identification always stay with OpenVINO: their models exist for nothing
+else, and saved faces only compare with those of the same model.
+
+POST /detect takes a 300x300 BGR picture as raw bytes and answers
 {"objects": [[label, score, x1, y1, x2, y2], ...]} with coordinates from 0 to 1.
 
 With a re-identification model (see fetch-reid.sh), POST /embed takes a 128x256
@@ -14,6 +20,7 @@ with the box from 0 to 1.
 """
 import json
 import os
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -39,14 +46,101 @@ MAX_SIDE = 4096  # of a picture to search for faces
 ALIGNED = np.array([(0.31556875, 0.4615741), (0.68262291, 0.4615741), (0.50026249, 0.6405741),
                     (0.34947187, 0.8246919), (0.65343645, 0.8246919)]) * 128
 
-with open(LABELS) as f:
-    labels = [line.strip() for line in f]
+# What a YOLOX model can see, in its order.
+COCO = """person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,
+parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,
+frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,
+wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,
+couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,
+refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush""".replace("\n", "").split(",")
+# ONNX Runtime's names for graphics cards, and what to call them.
+CARDS = {"CUDAExecutionProvider": "NVIDIA (CUDA)", "MIGraphXExecutionProvider": "AMD (MIGraphX)"}
+
+
+def boxes_of(raw, side):
+    """Turns what a YOLOX model answers into score, class and box (0 to 1)."""
+    strides = [np.full(((side // s) ** 2, 1), s) for s in (8, 16, 32)]
+    cells = [np.stack(np.meshgrid(np.arange(side // s), np.arange(side // s)), -1).reshape(-1, 2) for s in (8, 16, 32)]
+    strides, cells = np.concatenate(strides), np.concatenate(cells)
+    scores = raw[:, 4:5] * raw[:, 5:]
+    classes = scores.argmax(1)
+    scores = scores[np.arange(len(scores)), classes]
+    keep = scores >= 0.3
+    centre = (raw[:, :2] + cells)[keep] * strides[keep] / side
+    half = np.exp(raw[:, 2:4][keep]) * strides[keep] / side / 2
+    scores, classes = scores[keep], classes[keep]
+    boxes = np.concatenate([centre - half, centre + half], 1).clip(0, 1)
+    area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    out = []
+    left = np.argsort(-scores)
+    while len(left):  # of boxes that overlap, keep the best of each class
+        best, rest = left[0], left[1:]
+        out.append((float(scores[best]), int(classes[best]), [float(v) for v in boxes[best]]))
+        size = np.minimum(boxes[best, 2:], boxes[rest, 2:]) - np.maximum(boxes[best, :2], boxes[rest, :2])
+        shared = size.clip(0).prod(1)
+        same = shared > 0.45 * (area[best] + area[rest] - shared)
+        left = rest[~(same & (classes[rest] == classes[best]))]
+    return out
+
+
+class Onnx:
+    """A YOLOX model in ONNX Runtime, on a graphics card if one works."""
+
+    def __init__(self, path, want):
+        import onnxruntime
+        self.runtime, self.path, self.reason = onnxruntime, path, ""
+        cards = [c for c in CARDS if c in onnxruntime.get_available_providers()] if want != "CPU" else []
+        if want == "GPU" and not cards:
+            self.reason = "this ONNX Runtime has no NVIDIA or AMD support"
+        for card in cards:
+            try:
+                self.open(card)
+                return
+            except Exception as e:  # a missing driver shows up in many ways
+                self.fell_back(CARDS[card], e)
+        self.open("CPUExecutionProvider")
+
+    def fell_back(self, card, error):
+        self.reason = f"{card}: {' '.join(str(error).split())[:300]}"
+        print(f"detector: the graphics card cannot be used, so objects are found on the CPU: {self.reason}",
+              file=sys.stderr, flush=True)
+
+    def open(self, provider):
+        session = self.runtime.InferenceSession(self.path, providers=[provider])
+        # ONNX Runtime carries on without a card it cannot open, so ask it.
+        if session.get_providers()[0] != provider:
+            raise RuntimeError("ONNX Runtime could not open it; its messages above say why")
+        shape = session.get_inputs()[0].shape
+        self.session, self.name, self.side = session, session.get_inputs()[0].name, shape[2]
+        self.device = CARDS.get(provider, "CPU")
+        self.run(np.zeros((SIZE, SIZE, 3), np.uint8))  # a card can also fail at work
+
+    def run(self, picture):
+        at = ((np.arange(self.side) + 0.5) * SIZE / self.side).astype(int)
+        picture = picture[at][:, at].transpose(2, 0, 1)[None].astype(np.float32)  # BGR, not scaled
+        return boxes_of(self.session.run(None, {self.name: picture})[0][0], self.side)
+
+    def detect(self, picture):
+        try:
+            found = self.run(picture)
+        except Exception as e:
+            if self.device == "CPU":
+                raise
+            self.fell_back(self.device, e)
+            self.open("CPUExecutionProvider")
+            found = self.run(picture)
+        return [[COCO[cls], score, *box] for score, cls, box in found if cls < len(COCO)]
+
 
 core = ov.Core()
-if DEVICE == "AUTO":
+onnx = Onnx(MODEL, DEVICE) if MODEL.endswith(".onnx") else None
+if DEVICE == "AUTO" or onnx and DEVICE == "GPU":  # GPU then means the card ONNX Runtime uses
     DEVICE = "GPU" if any(d.startswith("GPU") for d in core.available_devices) else "CPU"
-compiled = core.compile_model(core.read_model(MODEL), DEVICE)
-request = compiled.create_infer_request()
+if onnx is None:
+    with open(LABELS) as f:
+        labels = [line.strip() for line in f]
+    compiled = core.compile_model(core.read_model(MODEL), DEVICE)
+    request = compiled.create_infer_request()
 lock = threading.Lock()  # one request object, one picture at a time
 reid = None
 if os.path.exists(REID_MODEL):
@@ -126,6 +220,9 @@ def faces(picture):
 
 def detect(raw):
     picture = np.frombuffer(raw, np.uint8).reshape(1, SIZE, SIZE, 3)
+    if onnx:
+        with lock:
+            return onnx.detect(picture[0])
     with lock:
         out = request.infer({0: picture})[compiled.output(0)]
         objects = []
@@ -135,6 +232,14 @@ def detect(raw):
             box = [float(np.clip(v, 0, 1)) for v in (x1, y1, x2, y2)]
             objects.append([labels[int(cls)], float(score), *box])
     return objects
+
+
+def about():
+    info = {"device": onnx.device if onnx else DEVICE, "model": os.path.basename(MODEL),
+            "runtime": "ONNX Runtime" if onnx else "OpenVINO"}
+    if onnx and onnx.reason:
+        info["reason"] = onnx.reason
+    return info
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -150,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        self.reply(200, {"device": DEVICE, "model": os.path.basename(MODEL)})
+        self.reply(200, about())
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -178,6 +283,6 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-print(f"detector: {os.path.basename(MODEL)} on {DEVICE}, listening on {HOST}:{PORT}"
+print(f"detector: {os.path.basename(MODEL)} on {about()['device']}, listening on {HOST}:{PORT}"
       f"{', with re-identification' if reid else ''}{', with faces' if face_models else ''}", flush=True)
 ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

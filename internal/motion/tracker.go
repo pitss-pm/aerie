@@ -3,6 +3,7 @@ package motion
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	"aerie/internal/buffer"
 	"aerie/internal/config"
+	"aerie/internal/hwaccel"
 	"aerie/internal/live"
 	"aerie/internal/redact"
 )
@@ -25,6 +27,13 @@ const (
 	// in memory.
 	remember = time.Hour
 )
+
+// silence is how long the graphics card may go without giving a picture before
+// it counts as stuck.
+var silence = 30 * time.Second
+
+// errChanged ends a decoder because another card, or none, is to be used.
+var errChanged = errors.New("the graphics card setting changed")
 
 type sample struct {
 	at    int64 // Unix milliseconds
@@ -49,6 +58,7 @@ type Event struct {
 // Tracker remembers the motion of all cameras on this node.
 type Tracker struct {
 	log *slog.Logger
+	gpu *hwaccel.GPU // nil: the CPU decodes
 
 	mu   sync.Mutex
 	cams map[string]*track
@@ -65,6 +75,9 @@ func (t *Tracker) OnFrame(f func(camera string, at time.Time, frame []byte, w, h
 	t.onFrame = f
 	t.mu.Unlock()
 }
+
+// UseGPU sets where video is decoded. Call it before a camera runs.
+func (t *Tracker) UseGPU(g *hwaccel.GPU) { t.gpu = g }
 
 // NewTracker returns an empty tracker.
 func NewTracker(log *slog.Logger) *Tracker {
@@ -234,7 +247,14 @@ func (t *Tracker) Run(ctx context.Context, cfg config.MotionConfig, d *Detector,
 			}
 		}
 		began := time.Now()
-		err := t.decode(ctx, cfg, d, live.NewReaderAt(ctx, ring, cur), start, ffmpeg, camera)
+		changed := t.gpu.Changed() // before Decoder, so no change is missed
+		dev := t.gpu.Decoder(ctx, camera)
+		select {
+		case <-changed:
+			continue // while the card was being tried, and the video moved on
+		default:
+		}
+		err := t.decode(ctx, cfg, d, live.NewReaderAt(ctx, ring, cur), start, ffmpeg, camera, dev, changed)
 		// Nothing is analysed until the retry starts, so motion ends now
 		// instead of staying on through the backoff.
 		t.mu.Lock()
@@ -242,6 +262,13 @@ func (t *Tracker) Run(ctx context.Context, cfg config.MotionConfig, d *Detector,
 		t.mu.Unlock()
 		if ctx.Err() != nil {
 			return
+		}
+		if errors.Is(err, errChanged) {
+			continue
+		}
+		if failed := (gpuError{}); errors.As(err, &failed) {
+			t.gpu.Failed(camera, failed.error)
+			continue // at once, on the CPU
 		}
 		if time.Since(began) > time.Minute {
 			backoff = time.Second
@@ -287,21 +314,56 @@ func (c *clock) tick(now time.Time) time.Time {
 	return at
 }
 
-// decode runs ffmpeg, which reads and writes pipes only.
-func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detector, video io.Reader, start time.Time, ffmpeg, camera string) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1",
-		"-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0", "-an", "-vf", fmt.Sprintf("fps=%d,scale=%d:%d", cfg.FPS, cfg.Width, cfg.Height),
+// gpuError is a failure of the graphics card, not of the camera's video.
+type gpuError struct{ error }
+
+// decodeArgs is ffmpeg's command line. A nil device is the CPU.
+func decodeArgs(cfg config.MotionConfig, dev *hwaccel.Device) []string {
+	args := append([]string{"-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1"}, dev.DecodeArgs()...)
+	return append(args, "-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0", "-an",
+		"-vf", fmt.Sprintf("fps=%d,%sscale=%d:%d", cfg.FPS, dev.Download(), cfg.Width, cfg.Height),
 		"-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1")
+}
+
+// decode runs ffmpeg, which reads and writes pipes only.
+func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detector, video io.Reader, start time.Time, ffmpeg, camera string,
+	dev *hwaccel.Device, changed <-chan struct{}) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	cancel := func() { stop(nil) }
+	defer cancel()
+	go func() {
+		select {
+		case <-changed:
+			stop(errChanged)
+		case <-ctx.Done():
+		}
+	}()
+	cmd := exec.CommandContext(ctx, ffmpeg, decodeArgs(cfg, dev)...)
 	var complaints tail
+	var first hwaccel.Complaint
 	cmd.Stdin, cmd.Stderr, cmd.WaitDelay = video, &complaints, time.Second
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
+	if dev != nil {
+		cmd.Stderr = io.MultiWriter(&complaints, &first)
+	}
 	if err := cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return err
+	}
+	alive := func() {}
+	if dev != nil {
+		stuck := time.AfterFunc(silence, func() {
+			stop(gpuError{fmt.Errorf("no picture for %v", silence)})
+		})
+		defer stuck.Stop()
+		used := sync.OnceValue(func() func() { return t.gpu.Using(camera) })
+		defer func() { used()() }()
+		alive = func() { stuck.Reset(silence); used() }
 	}
 	luma := cfg.Width * cfg.Height
 	frame := make([]byte, luma*3/2)
@@ -310,6 +372,7 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 		if _, err = io.ReadFull(out, frame); err != nil {
 			break
 		}
+		alive()
 		at := clock.tick(time.Now())
 		boxes := d.DetectMotion(frame[:luma])
 		t.add(camera, at, len(boxes), cfg.OffDelay.D())
@@ -320,8 +383,19 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 			hook(camera, at, frame, cfg.Width, cfg.Height, boxes)
 		}
 	}
+	if dev != nil && ctx.Err() == nil {
+		// ffmpeg closed its output, so it is ending: whether it failed tells
+		// the card's fault from the end of the video.
+		if werr := cmd.Wait(); cmd.ProcessState != nil && cmd.ProcessState.ExitCode() != 0 && ctx.Err() == nil {
+			return gpuError{first.Explain(werr)}
+		}
+	}
+	cause := context.Cause(ctx)
 	cancel()
 	cmd.Wait()
+	if failed := (gpuError{}); errors.Is(cause, errChanged) || errors.As(cause, &failed) {
+		return cause
+	}
 	if s := complaints.String(); s != "" {
 		return fmt.Errorf("%w: %s", err, redact.String(s))
 	}

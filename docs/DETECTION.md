@@ -58,6 +58,9 @@ It listens on 127.0.0.1:5090 and uses the GPU when there is one (`DEVICE`,
 `HOST`, `PORT`, `MODEL` and `LABELS` override that). While it does not answer,
 motion events are kept instead.
 
+On an NVIDIA or AMD card, or to use a YOLOX model, see
+[GPU.md](GPU.md#object-detector).
+
 ### Counting a person once across cameras
 
 `detector/fetch-reid.sh` downloads Intel's

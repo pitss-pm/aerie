@@ -29,6 +29,7 @@ import (
 	"aerie/internal/detect"
 	"aerie/internal/event"
 	"aerie/internal/faces"
+	"aerie/internal/hwaccel"
 	"aerie/internal/memory"
 	"aerie/internal/mesh"
 	"aerie/internal/motion"
@@ -54,6 +55,7 @@ type Node struct {
 	rates     rates
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
+	gpu       *hwaccel.GPU
 	apiPort   int
 
 	poolCh chan struct{}
@@ -184,6 +186,8 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 		n.detector = detect.NewRemote(url)
 	}
 	n.motion = motion.NewTracker(log)
+	n.gpu = hwaccel.New(cfg.Node.FFmpegPath, log)
+	n.motion.UseGPU(n.gpu)
 	n.motion.OnFrame(n.detected)
 	up.OnMotion(n.motion.Lag, n.motion.Count)
 	n.arc = archive.New(n.store.Get, log)
@@ -207,6 +211,7 @@ func (n *Node) Run(ctx context.Context) error {
 	upCtx, stopUploads := context.WithCancel(context.Background())
 	defer stopUploads()
 	go n.up.Run(upCtx)
+	go n.gpu.Set(ctx, n.cfg.Node.GPU)
 	go n.gov.Run(ctx)
 	go n.store.Run(ctx)
 	go n.sys.Run(ctx)
@@ -455,7 +460,7 @@ func (n *Node) startLocked(name string, cam config.CameraConfig, key string) {
 		}
 	}
 	ring := n.store.Ring(name, cam.Buffer, cam.UploadEnabled())
-	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath}
+	r := &camRunner{name: name, cfg: cam, cfgKey: key, ring: ring, log: n.log, ffmpeg: n.cfg.Node.FFmpegPath, gpu: n.gpu}
 	if cam.SoundDetection.Enabled && !n.PausedOnBattery() {
 		r.listen = func(src source.Source) { n.watchSound(name, cam.SoundDetection.Trigger(), src) }
 		r.deaf = func() { n.endSound(name) }

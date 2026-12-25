@@ -502,3 +502,22 @@
 .camera-sound-now {
   white-space: nowrap;
 }
+
+.settings-gpu-status {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 12px 0;
+}
+
+.settings-gpu-status dt {
+  font-weight: 600;
+}
+
+.settings-gpu-status dd {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}

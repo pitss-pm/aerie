@@ -69,6 +69,37 @@ func (r *Remote) Find(ctx context.Context, f Frame, x, y, side int) ([]Detection
 	return out, nil
 }
 
+// Info is what the detector says about itself. Older detectors leave out
+// Runtime and Reason.
+type Info struct {
+	Device  string `json:"device"`
+	Model   string `json:"model"`
+	Runtime string `json:"runtime,omitempty"`
+	// Reason says why it is not on the graphics card it was asked to use.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Info asks what the detector runs on.
+func (r *Remote) Info(ctx context.Context) (Info, error) {
+	var info Info
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL+"/", nil)
+	if err != nil {
+		return info, err
+	}
+	res, err := r.Client.Do(req)
+	if err != nil {
+		return info, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return info, fmt.Errorf("detector: %s", res.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&info); err != nil {
+		return info, fmt.Errorf("detector: %w", err)
+	}
+	return info, nil
+}
+
 // The size of the picture of a person a re-identification model takes.
 const (
 	PersonWidth  = 128

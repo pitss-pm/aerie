@@ -30,6 +30,8 @@ type Settings struct {
 	Discovery *DiscoverySettings `yaml:"discovery,omitempty"`
 	// Extras switches off optional work, to save CPU.
 	Extras *ExtraSetting `yaml:"extras,omitempty"`
+	// GPU overrides node.gpu when set.
+	GPU string `yaml:"gpu,omitempty"`
 }
 
 // ExtraSetting switches off optional work. A missing value is on.
@@ -356,6 +358,9 @@ func (c *Config) LoadSettings() error {
 
 // Apply lays the settings over the configuration.
 func (s Settings) Apply(c *Config) {
+	if s.GPU != "" {
+		c.Node.GPU = s.GPU
+	}
 	if s.Storage != nil {
 		st := *s.Storage
 		st.FillSecrets(c.Pool.Storage)

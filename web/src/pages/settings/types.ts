@@ -120,4 +120,17 @@ export type DiscoveryData = {
   declared?: DeclaredCamera[];
 };
 
+export type GpuStatus = {
+  mode: string;
+  checking: boolean;
+  device: string;
+  active: boolean;
+  reason?: string;
+  encodes: boolean;
+  encode_reason?: string;
+  cameras: string[];
+  fallbacks: { camera: string; reason: string }[];
+  detector?: { device: string; model: string; runtime?: string; reason?: string; error?: string };
+};
+
 export type Feedback = { kind: "ok" | "error" | "info" | "warning"; text: string };
