@@ -55,7 +55,7 @@ services:
 ```
 
 The image sets `NVIDIA_DRIVER_CAPABILITIES=compute,utility,video`. If you set it
-yourself, keep `video`: without it NVDEC and NVENC are not visible.
+yourself, keep `video`, which NVIDIA requires for NVDEC and NVENC.
 
 ### AMD and Intel
 
@@ -80,8 +80,9 @@ with one line in the log and the reason in Settings. **Apply** or **Try again**
 tests the card once more.
 
 A card can also fail one camera later, for example for a format it does not know
-(older cards lack H.265, and 10-bit video is not supported here), or when its
-memory is full. That camera alone goes to the CPU, with one line in the log. It
+(older cards lack H.265, and 10-bit video is not supported on NVIDIA here), when
+its memory is full, or when the video is damaged: Intel's driver gives up on
+missing pictures that NVIDIA's and the CPU cover up. That camera alone goes to the CPU, with one line in the log. It
 tries the card again when its analysis next starts after ten minutes, or when
 the setting is applied. Cameras read over RTSP do not pass through ffmpeg, so
 their recording goes on whatever the card does.
@@ -94,14 +95,30 @@ their recording goes on whatever the card does.
 | no AMD graphics card was found in /dev/dri | pass `/dev/dri` to the container |
 | the render node cannot be opened | `group_add` the group of `/dev/dri/renderD*` |
 
+## What to expect
+
+Seven synthetic cameras (four 1080p H.264, three 1440p H.265, 20 fps, 5 and
+11 Mbit/s) with motion detection, on an i7-7700HQ:
+
+| Decoding on | CPU used by the container | of which long-running ffmpeg |
+|---|---|---|
+| CPU | 4.8 cores | 2.6 cores |
+| GeForce GTX 1050 | 2.7 cores | 0.5 cores |
+| Intel HD 630 (two cameras fell back) | 3.9 cores | 1.6 cores |
+
+Looking for motion in the decoded pictures (about 1.5 cores here) stays on the
+CPU.
+
 ## Limits
 
-- Each camera's ffmpeg opens the card for itself, which takes graphics memory.
-  Cameras that no longer fit use the CPU.
+- Each camera's ffmpeg opens the card for itself, which takes graphics memory:
+  126 to 198 MB a camera above, 1.1 GB in all. Cameras that no longer fit use the
+  CPU.
 - NVIDIA does not cap how many streams are decoded, but caps encoding on GeForce
   cards per system; the number is in the
   [NVENC application note](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/nvenc-application-note/index.html).
-  Only `preset-record-h264` encodes. Beyond the cap the CPU does.
+  Only `preset-record-h264` encodes. Beyond the cap the CPU does: of 16 such
+  cameras on a GTX 1050 with driver 580, the card took 8.
 - Which formats a card decodes is in NVIDIA's
   [support matrix](https://developer.nvidia.com/video-encode-decode-support-matrix),
   or for VAAPI in what `vainfo` prints.
