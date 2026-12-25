@@ -754,6 +754,7 @@ test("multi-select supports Ctrl-click, Ctrl+A, Escape and bulk delete", async (
 });
 
 test("Motion mode shows per-camera tiles, honest states, controls and playback links", async ({ page }) => {
+  await page.clock.install();
   const state = await mockReview(page);
   await page.goto(DAY_ROUTE);
   await expect(page.locator(".review-event-card")).toHaveCount(3);
@@ -775,10 +776,16 @@ test("Motion mode shows per-camera tiles, honest states, controls and playback l
   await expect(page.locator(".review-motion-controls")).toContainText("03:10");
   await expect(page.getByRole("button", { name: "Next motion" })).toBeEnabled();
 
-  // Play/pause and playback rates are real controls.
+  // Play/pause and playback rates are real controls. Playback jumps to the
+  // next motion within a fraction of a second, so hold the clock to pause first.
+  await page.clock.pauseAt(Date.now() + 5_000);
   await page.getByRole("button", { name: "Play motion" }).click();
   await expect(page.getByRole("button", { name: "Pause motion" })).toBeVisible();
   await page.getByRole("button", { name: "Pause motion" }).click();
+  await expect(page.getByRole("button", { name: "Play motion" })).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(page.locator(".review-motion-controls")).toContainText("03:10");
+  await page.clock.resume();
   const speed = page.getByRole("radiogroup", { name: "Motion playback speed" });
   await expect(speed.getByText("4×")).toBeVisible();
   await expect(speed.getByText("16×")).toBeVisible();
@@ -1309,7 +1316,8 @@ test.describe("Review Round 3 rolling window and timeline", () => {
     await expect(slider).toHaveAttribute("aria-valuenow", String(11 * 3600 + 35 * 60));
     await expect(page.locator(".timeline-playhead")).toBeVisible();
     await expect(page.locator(".timeline-status")).toContainText("Cursor 11:35:00");
-    const tip = page.getByRole("tooltip");
+    // The mouse still rests on "Zoom in", whose own tooltip may be open too.
+    const tip = page.locator(".timeline-tooltip");
     await expect(tip).toContainText("11:35");
     await expect(tip).toContainText("Enter selects 11:35 – 11:40");
     await page.keyboard.press("Enter");
