@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -14,8 +15,22 @@ import (
 	"github.com/minio/minio-go/v7"
 )
 
-// maxDoc bounds a document read back.
-const maxDoc = 64 << 20
+// maxDoc bounds a document read back. The events are the largest: 500 of them
+// with their pictures take about 75 MB.
+const maxDoc = 512 << 20
+
+// readDoc reads a whole document, and fails on one over limit rather than
+// return a part of it.
+func readDoc(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("the document is larger than %d MiB", limit>>20)
+	}
+	return b, nil
+}
 
 // Documents is storage that also keeps a few named files of Aerie's own, such
 // as the events, apart from the recordings.
@@ -33,7 +48,7 @@ func (s *S3Sink) LoadDoc(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer o.Close()
-	b, err := io.ReadAll(io.LimitReader(o, maxDoc))
+	b, err := readDoc(o, maxDoc)
 	if minio.ToErrorResponse(err).Code == "NoSuchKey" {
 		return nil, nil
 	}
@@ -101,7 +116,7 @@ func (g *gDrive) LoadDoc(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer body.Close()
-	return io.ReadAll(io.LimitReader(body, maxDoc))
+	return readDoc(body, maxDoc)
 }
 
 func (g *gDrive) SaveDoc(ctx context.Context, name string, b []byte) error {
