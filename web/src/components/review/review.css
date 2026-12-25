@@ -33,6 +33,21 @@
   }
 }
 
+/* Days one click away; a phone scrolls them sideways. */
+.review-quick-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.review-quick-day-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+
 /* Event cards ------------------------------------------------------------- */
 
 .review-event-card {
@@ -108,6 +123,19 @@
 .review-thumb img,
 .review-thumb video {
   pointer-events: none;
+}
+/* The preview lies over the picture and shows once it plays, so waiting for
+   the clip never turns the card black. */
+.review-thumb-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.review-thumb-video[data-playing="true"] {
+  opacity: 1;
 }
 .review-thumb-badge {
   position: absolute;
@@ -246,6 +274,14 @@
 /* Mobile density -------------------------------------------------------------- */
 
 @media (max-width: 575px) {
+  .review-quick-days {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .review-quick-days .ant-btn {
+    flex: none;
+  }
   .review-filter-select {
     width: 100% !important;
     min-width: 0 !important;

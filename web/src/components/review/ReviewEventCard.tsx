@@ -6,10 +6,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Card, Flex, Space, Tag, Typography, theme } from "antd";
-import { CheckOutlined, PlayCircleFilled, VideoCameraOutlined } from "@ant-design/icons";
+import { CheckOutlined, LoadingOutlined, PlayCircleFilled, VideoCameraOutlined } from "@ant-design/icons";
 import type { Event } from "../../types";
-import { clockTime, formatDuration, percent } from "../../lib/review";
+import { PREVIEW_SPEED, clockTime, formatDuration, percent, previewClipUrl } from "../../lib/review";
 import type { TimeConfig } from "../../lib/review";
+
+// How long the pointer rests on a card before its preview loads, so moving
+// across the page does not ask for every clip on the way.
+const HOVER_DELAY_MS = 200;
 
 function canHoverPreview(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -27,7 +31,7 @@ function zonesOf(event: Event): string[] {
 
 // ReviewThumb shows the event picture, a loading shimmer until it arrives, a
 // camera icon when no picture was kept or it fails, and the muted clip preview
-// while it is playing. The play badge stays visible even when has_clip is
+// over the picture once it is playing, looped and sped up like a GIF. The play badge stays visible even when has_clip is
 // false, because the node serves the clip endpoint regardless of that flag.
 function ReviewThumb({
   event,
@@ -45,14 +49,19 @@ function ReviewThumb({
   const { token } = theme.useToken();
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
     setLoaded(false);
     setFailed(false);
   }, [event.id]);
 
-  const showImage = event.has_snapshot && !failed && !previewing;
+  const showImage = event.has_snapshot && !failed;
   const showVideo = previewing && !previewFailed;
+
+  useEffect(() => {
+    if (!showVideo) setPlaying(false);
+  }, [showVideo]);
 
   const boxStyle = compact
     ? {
@@ -76,20 +85,7 @@ function ReviewThumb({
 
   return (
     <div className="review-thumb" style={boxStyle} data-previewing={showVideo ? "true" : "false"}>
-      {showVideo ? (
-        <video
-          key={`${event.id}-preview`}
-          src={`/api/events/${encodeURIComponent(event.id)}/clip.mp4`}
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="metadata"
-          aria-label={`Preview of ${event.label} on ${event.camera}`}
-          onError={onPreviewFailed}
-          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", background: "#000" }}
-        />
-      ) : showImage ? (
+      {showImage ? (
         <>
           <img
             src={`/api/events/${encodeURIComponent(event.id)}/thumbnail.jpg`}
@@ -106,9 +102,28 @@ function ReviewThumb({
           <VideoCameraOutlined style={{ fontSize: compact ? 18 : 28 }} aria-label="No picture" />
         </div>
       )}
-      {!showVideo && (
+      {showVideo && (
+        <video
+          key={`${event.id}-preview`}
+          className="review-thumb-video"
+          data-playing={playing ? "true" : "false"}
+          src={previewClipUrl(event)}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          aria-label={`Preview of ${event.label} on ${event.camera}`}
+          onLoadedMetadata={(ev) => {
+            ev.currentTarget.playbackRate = PREVIEW_SPEED;
+          }}
+          onPlaying={() => setPlaying(true)}
+          onError={onPreviewFailed}
+        />
+      )}
+      {!playing && (
         <span className="review-thumb-badge" aria-hidden>
-          <PlayCircleFilled />
+          {showVideo ? <LoadingOutlined spin /> : <PlayCircleFilled />}
         </span>
       )}
     </div>
@@ -216,7 +231,7 @@ export default function ReviewEventCard({
     if (!canHoverPreview()) return;
     clearHover();
     setPreviewFailed(false);
-    hoverTimer.current = window.setTimeout(() => onPreviewStart(event.id), 500);
+    hoverTimer.current = window.setTimeout(() => onPreviewStart(event.id), HOVER_DELAY_MS);
   };
 
   const onPointerLeave = (ev: ReactPointerEvent<HTMLDivElement>) => {

@@ -23,6 +23,11 @@ export const LAST_24_HOURS_SECONDS = 86_400;
 // the reference Motion tab.
 export const MOTION_TILE_SCALE = 15;
 export const MOTION_SEGMENT_SECONDS = 30;
+// How many days the header offers beside the calendar.
+export const QUICK_DAYS = 7;
+// The most video a hover preview plays before it starts over, and how fast.
+export const PREVIEW_CLIP_SECONDS = 8;
+export const PREVIEW_SPEED = 2;
 // How many seconds before an event Playback starts when opening it from Review.
 export const REVIEW_PLAYBACK_PADDING = 4;
 
@@ -244,6 +249,24 @@ export function formatDayKey(t: number, timezone: string = browserTimezone()): s
 
 export function formatDayTitle(day: string): string {
   return dayjs(day).format("dddd, MMMM D, YYYY");
+}
+
+// quickDays are the days one click away in the header, newest first: today,
+// yesterday and the days before them by weekday and date.
+export function quickDays(today: string, days = QUICK_DAYS): { key: string; label: string }[] {
+  return Array.from({ length: days }, (_, i) => {
+    const day = dayjs(today).subtract(i, "day");
+    return { key: day.format("YYYY-MM-DD"), label: i === 0 ? "Today" : i === 1 ? "Yesterday" : day.format("ddd D") };
+  });
+}
+
+// previewClipUrl is the short clip a card plays on hover. It starts just before
+// the event: the event's own clip has five seconds of padding first, in which
+// nothing happens.
+export function previewClipUrl(event: Pick<Event, "camera" | "start_time" | "end_time">): string {
+  const from = event.start_time - 0.5;
+  const to = Math.min((event.end_time ?? Infinity) + 0.5, from + PREVIEW_CLIP_SECONDS);
+  return `/api/${encodeURIComponent(event.camera)}/start/${from.toFixed(3)}/end/${to.toFixed(3)}/clip.mp4`;
 }
 
 // nextHourStart advances one real hour from an hour boundary. Adding 3600

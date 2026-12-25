@@ -283,8 +283,12 @@ Routes outside the app's own files:
   pills and ARIA follow `ui.timezone` and `ui.time_format` (other pages that
   pass no clock keep the 24-hour browser default). Keyboard navigation starts
   inside the visible window after zooming and pans to keep the cursor visible.
-  Cards show a loading thumbnail, clip affordance, 500 ms hover preview (a
-  right swipe on touch) and multi-select for bulk delete; Export and Mark
+  The header has buttons for today, yesterday and the five days before, with a
+  dot on those that have recordings, beside the calendar.
+  Cards show a loading thumbnail, clip affordance, a hover preview (a right
+  swipe on touch) and multi-select for bulk delete. The preview starts after
+  200 ms and loops at most 8 s of video from just before the event, muted and
+  at twice the speed, over the thumbnail once it plays. Export and Mark
   reviewed are disabled with an honest note because the node answers 501 for
   those endpoints. **Motion** mode shows per-camera preview tiles from
   `/api/preview` ("No Preview Found" when no recording covers the segment),

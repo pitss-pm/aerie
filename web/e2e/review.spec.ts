@@ -188,7 +188,9 @@ async function mockReview(page: Page, options: MockOptions = {}) {
     if (/^\/api\/events\/[^/]+\/(thumbnail|snapshot)\.jpg$/.test(path)) {
       return route.fulfill({ status: 200, contentType: "image/png", body: PNG });
     }
-    if (/^\/api\/events\/[^/]+\/clip\.mp4$/.test(path)) {
+    // The event clip and the hover preview (a camera time range) share the
+    // same mocked media.
+    if (/^\/api\/events\/[^/]+\/clip\.mp4$/.test(path) || /^\/api\/[^/]+\/start\/[^/]+\/end\/[^/]+\/clip\.mp4$/.test(path)) {
       state.clipCalls.push(path);
       if (options.clip === "ok") {
         return route.fulfill({ status: 200, contentType: "video/mp4", body: CLIP_MP4 });
@@ -278,8 +280,28 @@ test("default view is the rolling Last 24 Hours window and day navigation resets
   // Today selects today's calendar day; the next day is disabled.
   await page.getByRole("button", { name: "Today" }).click();
   await expect(page.getByText(dayTitle(now))).toBeVisible();
-  await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
+});
+
+test("Yesterday in the header loads that day and marks it pressed", async ({ page }) => {
+  const state = await mockReview(page);
+  await page.goto(DAY_ROUTE);
+  await expect(page.getByText("3 events")).toBeVisible();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const todayButton = page.getByRole("button", { name: "Today" });
+  const yesterdayButton = page.getByRole("button", { name: "Yesterday" });
+  await expect(todayButton).toHaveAttribute("aria-pressed", "true");
+
+  await yesterdayButton.click();
+
+  await expect(yesterdayButton).toHaveAttribute("aria-pressed", "true");
+  await expect(todayButton).toHaveAttribute("aria-pressed", "false");
+  await expect(page).toHaveURL(new RegExp(`day=${dayKey(yesterday)}`));
+  await expect(page.getByText(dayTitle(yesterday))).toBeVisible();
+  await expect
+    .poll(() => new URLSearchParams(state.eventsCalls[state.eventsCalls.length - 1]).get("after"))
+    .toBe(String(Math.floor(yesterday.getTime() / 1000)));
 });
 
 test("day view shows the motion timeline, event markers and event cards", async ({ page }) => {
@@ -666,9 +688,16 @@ test("hover plays one muted preview clip and clip badges show for has_clip=false
   await personCard.hover();
   const preview = page.getByLabel("Preview of person on cam0");
   await expect(preview).toBeVisible();
-  await expect(preview).toHaveAttribute("src", "/api/events/ev-person/clip.mp4");
+  // A short clip from just before the event, capped at 8 seconds.
+  const from = person.start_time - 0.5;
+  const to = Math.min((person.end_time ?? Infinity) + 0.5, from + 8);
+  await expect(preview).toHaveAttribute("src", `/api/cam0/start/${from.toFixed(3)}/end/${to.toFixed(3)}/clip.mp4`);
   await expect.poll(() => preview.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  await expect(preview).toHaveAttribute("data-playing", "true");
+  expect(await preview.evaluate((v: HTMLVideoElement) => v.playbackRate)).toBe(2);
   expect(await preview.evaluate((v: HTMLVideoElement) => v.muted && v.loop)).toBe(true);
+  // The thumbnail stays under the preview.
+  await expect(personCard.locator(".review-thumb img")).toHaveCount(1);
 
   // Hovering another card replaces the preview: only one plays at a time.
   await page.locator("#review-event-ev-motion").hover();
@@ -1477,7 +1506,7 @@ test.describe("Review Round 3 with the browser timezone different from the node"
     await page.goto("/aerie/#/review?range=day&day=2026-12-22");
     await expect(page.getByText("Tuesday, December 22, 2026")).toBeVisible();
     await expect(page.getByRole("button", { name: "Next day" })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Today" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
     await page.getByLabel("Pick a day").click();
     await expect(page.locator(".review-calendar-day--today")).toHaveText("22");
     await expect(page.locator(".review-calendar-day--today")).toHaveAttribute("aria-current", "date");
