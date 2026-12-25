@@ -120,14 +120,20 @@ export type DiscoveryData = {
   declared?: DeclaredCamera[];
 };
 
-export type GpuStatus = {
-  mode: string;
-  checking: boolean;
+export type GpuChoice = {
   device: string;
   active: boolean;
   reason?: string;
   encodes: boolean;
   encode_reason?: string;
+};
+
+export type GpuStatus = GpuChoice & {
+  mode: string;
+  checking: boolean;
+  own: Record<string, string>;
+  choices: Record<string, GpuChoice>;
+  all_cameras: string[];
   cameras: string[];
   fallbacks: { camera: string; reason: string }[];
   detector?: { device: string; model: string; runtime?: string; reason?: string; error?: string };
