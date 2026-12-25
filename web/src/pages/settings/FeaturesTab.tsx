@@ -6,6 +6,7 @@ import { Card } from "antd";
 import { ArrowRightOutlined, RadarChartOutlined } from "@ant-design/icons";
 import { Link, useInRouterContext } from "react-router-dom";
 import { useFilesDraft, useRecDraft } from "./drafts";
+import GpuCard from "./GpuCard";
 import TogetherSummary from "./TogetherSummary";
 import type { SettingsData } from "./types";
 import "../detection/detection.css";
@@ -115,6 +116,7 @@ export default function FeaturesTab({
           <span className="settings-detection-hint">Read-only summary. Change switches on the Detection page.</span>
         </div>
       </Card>
+      <GpuCard />
     </>
   );
 }
