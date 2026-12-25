@@ -6,6 +6,7 @@ import { Card, Skeleton, Typography } from "antd";
 import BackendCard from "./BackendCard";
 import BackupCard from "./BackupCard";
 import FilesCard from "./FilesCard";
+import LimitsCard from "./LimitsCard";
 import RetentionCard, { RetentionUnavailable } from "./RetentionCard";
 import TogetherSummary from "./TogetherSummary";
 import { SettingsDraftsProvider, useFilesDraft, useRecDraft } from "./drafts";
@@ -36,6 +37,7 @@ function StorageSettings({
       />
       <BackendCard settings={settings} retention={retention} onSaved={reloadAll} />
       <FilesCard settings={settings} onSaved={onSettingsChanged} />
+      <LimitsCard settings={settings} onSaved={onSettingsChanged} />
     </>
   );
 }

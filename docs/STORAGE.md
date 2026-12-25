@@ -121,6 +121,20 @@ delayed, but video that waits is only in memory, so a crash loses it, and
 playback from storage starts later for it. Settings > Storage has both values.
 At most 256 MiB.
 
+## Upload limits
+
+```yaml
+storage:
+  concurrency: 4          # uploads at once, 1 to 64
+  max_upload_rate: 2MB    # a second, all uploads together; 0 (default): no limit
+```
+
+`max_upload_rate` leaves room on the connection for everything else. It is at
+least 64KiB, applies to recordings (not to the small settings, event and face
+files) and not to a local disk, and in a mesh each node has its own. Keep it
+above what the cameras record, or video waits in memory until the oldest is
+lost. Settings > Storage has both values.
+
 ## Playback and deleting old video
 
 Aerie can list, play and delete recordings on `s3`, `gdrive` and `disk`. The

@@ -66,6 +66,7 @@ func (n *Node) SetStorage(ctx context.Context, st config.StorageConfig) error {
 	st.FillSecrets(n.base)
 	st.Concurrency, st.Timeout, st.MaxBackoff = was.Concurrency, was.Timeout, was.MaxBackoff
 	st.Retention = was.Retention
+	st.MaxUploadRate = was.MaxUploadRate
 	st.MinFileSize, st.MaxFileWait = was.MinFileSize, was.MaxFileWait
 	if !st.CanManage() {
 		st.Retention.Enabled = false
@@ -203,6 +204,28 @@ func (n *Node) SetFiles(f config.FileSetting) error {
 	}
 	s := n.saved
 	s.Files, s.PoolVersion = &f, p.Version
+	return n.save(s)
+}
+
+// SetUploadLimits changes how fast and how many at once files are uploaded.
+func (n *Node) SetUploadLimits(l config.LimitSetting) error {
+	if err := config.ValidUploadRate(l.MaxRate); err != nil {
+		return bad("The speed limit must be empty or at least 0.1 MB a second.")
+	}
+	if l.Concurrency < 1 || l.Concurrency > config.MaxUploadConcurrency {
+		return bad("Uploads at once must be 1 to %d.", config.MaxUploadConcurrency)
+	}
+	n.saveMu.Lock()
+	defer n.saveMu.Unlock()
+	cur := n.Pool()
+	p := *cur
+	p.Storage.MaxUploadRate, p.Storage.Concurrency = l.MaxRate, l.Concurrency
+	p.Version = cur.Version + 1
+	if err := n.UpdatePool(&p); err != nil {
+		return err
+	}
+	s := n.saved
+	s.Limits, s.PoolVersion = &l, p.Version
 	return n.save(s)
 }
 

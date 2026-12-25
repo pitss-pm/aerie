@@ -220,8 +220,11 @@ type StorageConfig struct {
 	Azure    AzureConfig  `yaml:"azure,omitempty"`
 	Disk     DiskConfig   `yaml:"disk,omitempty"`
 	// Concurrency is the number of parallel uploads.
-	Concurrency int      `yaml:"concurrency"`
-	Timeout     Duration `yaml:"timeout"`
+	Concurrency int `yaml:"concurrency"`
+	// MaxUploadRate caps what all uploads of a node send together, in bytes a
+	// second. 0 = no limit. A local disk is not limited.
+	MaxUploadRate ByteSize `yaml:"max_upload_rate,omitempty"`
+	Timeout       Duration `yaml:"timeout"`
 	// MaxBackoff caps the delay between retries of a failed upload. Failed
 	// segments stay in memory and are retried until they are evicted.
 	MaxBackoff Duration        `yaml:"max_backoff"`
@@ -346,6 +349,21 @@ func (s *StorageConfig) DropSecrets(old StorageConfig) {
 	if maps.Equal(s.HTTP.Headers, old.HTTP.Headers) {
 		s.HTTP.Headers = nil
 	}
+}
+
+// MaxUploadConcurrency is the most uploads a node runs at once.
+const MaxUploadConcurrency = 64
+
+// MinUploadRate is the lowest upload speed limit: below this nothing useful
+// reaches storage.
+const MinUploadRate = 64 << 10
+
+// ValidUploadRate checks max_upload_rate.
+func ValidUploadRate(rate ByteSize) error {
+	if rate != 0 && rate < MinUploadRate {
+		return errors.New("max_upload_rate must be 0 (no limit) or at least 64KiB")
+	}
+	return nil
 }
 
 // ValidFiles checks min_file_size and max_file_wait.
@@ -928,6 +946,9 @@ func (p *PoolConfig) Validate() error {
 		errs = append(errs, fmt.Errorf("pool.storage.type %q is not one of s3, gdrive, onedrive, dropbox, webdav, azure, http, disk, discard", p.Storage.Type))
 	}
 	if err := ValidFiles(p.Storage.MinFileSize, p.Storage.MaxFileWait); err != nil {
+		errs = append(errs, fmt.Errorf("pool.storage: %w", err))
+	}
+	if err := ValidUploadRate(p.Storage.MaxUploadRate); err != nil {
 		errs = append(errs, fmt.Errorf("pool.storage: %w", err))
 	}
 	if r := p.Storage.Retention; r.Enabled && !p.Storage.CanManage() {

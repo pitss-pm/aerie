@@ -42,6 +42,7 @@ type Uploader struct {
 	wake     chan struct{}
 	inflight int
 	idle     *sync.Cond
+	limit    limiter // the upload speed, shared by all uploads
 
 	// active uploads, the upload log and per-camera totals.
 	active map[uint64]*activeUpload
@@ -218,6 +219,7 @@ func New(node string, cfg config.StorageConfig, log *slog.Logger) (*Uploader, er
 	u := &Uploader{node: node, log: log, cfg: cfg, sink: sink, wake: make(chan struct{}, 1), batches: map[*buffer.Ring]*batch{},
 		active: map[uint64]*activeUpload{}, cams: map[string]*cameraStats{}}
 	u.idle = sync.NewCond(&u.mu)
+	u.setLimit(cfg)
 	return u, nil
 }
 
@@ -229,6 +231,7 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 	}
 	u.mu.Lock()
 	u.cfg, u.sink = cfg, sink
+	u.setLimit(cfg)
 	if cfg.MinFileSize == 0 {
 		u.flushLocked(time.Time{})
 	}
@@ -236,6 +239,16 @@ func (u *Uploader) SetStorage(cfg config.StorageConfig) error {
 	u.failing.Store(0)
 	u.signal()
 	return nil
+}
+
+// setLimit applies the upload speed of cfg, also to uploads under way. A
+// local disk is not the network, so it is not held back.
+func (u *Uploader) setLimit(cfg config.StorageConfig) {
+	rate := int64(cfg.MaxUploadRate)
+	if cfg.Type == "disk" {
+		rate = 0
+	}
+	u.limit.set(rate)
 }
 
 // OnUploaded registers f, which learns where each recording was stored.
@@ -320,10 +333,13 @@ func (u *Uploader) signal() {
 	}
 }
 
+// maxWorkers is the most uploads there can be at once.
+const maxWorkers = config.MaxUploadConcurrency
+
 // Run uploads until ctx ends. Workers follow storage.concurrency.
 func (u *Uploader) Run(ctx context.Context) {
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 64)
+	sem := make(chan struct{}, maxWorkers)
 	for {
 		it, wait := u.next()
 		if it == nil {
@@ -455,10 +471,17 @@ func (u *Uploader) upload(ctx context.Context, it *item) {
 	id, sent := u.beginUpload(Active{Camera: info.Camera, Key: key, Start: info.Start, End: info.End,
 		Size: info.Size, Attempts: info.Attempts, Started: started})
 	reader := io.Reader(io.MultiReader(readers...))
+	timeout := cfg.Timeout.D() + time.Duration(info.Size/(256<<10))*time.Second // more for large files
+	if rate := int64(cfg.MaxUploadRate); rate > 0 {
+		// The speed is shared, so an upload may get only its part of it.
+		timeout += time.Duration(float64(info.Size) * float64(max(cfg.Concurrency, 1)) / float64(rate) * float64(time.Second))
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	reader = &limitedReader{ctx: pctx, r: reader, l: &u.limit}
+	// Progress counts what the limit has let through.
 	if sent != nil {
 		reader = &progressReader{r: reader, n: sent}
 	}
-	pctx, cancel := context.WithTimeout(ctx, cfg.Timeout.D()+time.Duration(info.Size/(256<<10))*time.Second) // more for large files
 	var ref string
 	var err error
 	if lib, ok := sink.(Library); ok {

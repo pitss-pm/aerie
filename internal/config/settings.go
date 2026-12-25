@@ -23,6 +23,7 @@ type Settings struct {
 	Memory      *MemorySettings   `yaml:"memory,omitempty"`
 	Recording   *RecordingSetting `yaml:"recording,omitempty"`
 	Files       *FileSetting      `yaml:"files,omitempty"`
+	Limits      *LimitSetting     `yaml:"upload_limits,omitempty"`
 	// Cameras hold what is set for single cameras.
 	Cameras map[string]CameraSetting `yaml:"cameras,omitempty"`
 	// Discovery is what finding cameras has led to.
@@ -236,6 +237,13 @@ type FileSetting struct {
 	MaxWait Duration `yaml:"max_wait"`
 }
 
+// LimitSetting is how hard uploading may use the connection.
+type LimitSetting struct {
+	// MaxRate is in bytes a second, 0 = no limit.
+	MaxRate     ByteSize `yaml:"max_rate"`
+	Concurrency int      `yaml:"concurrency"`
+}
+
 // CameraSetting is one camera's share of memory. HotWindow 0 follows the rest.
 type CameraSetting struct {
 	HotWindow  Duration `yaml:"hot_window,omitempty"`
@@ -368,6 +376,9 @@ func (s Settings) Apply(c *Config) {
 	ApplyCameras(s.Cameras, &c.Pool)
 	if f := s.Files; f != nil {
 		c.Pool.Storage.MinFileSize, c.Pool.Storage.MaxFileWait = f.MinSize, f.MaxWait
+	}
+	if l := s.Limits; l != nil {
+		c.Pool.Storage.MaxUploadRate, c.Pool.Storage.Concurrency = l.MaxRate, l.Concurrency
 	}
 	c.Pool.Version = max(c.Pool.Version, s.PoolVersion)
 }
