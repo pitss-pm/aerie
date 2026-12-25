@@ -126,6 +126,9 @@ export default function Live() {
   const screens = Grid.useBreakpoint();
   const tiny = useTinyPhone();
   const narrow = !screens.sm;
+  // Below the width where the navigation rail gives way to a drawer, the
+  // buttons sit beside the search field, within reach of a thumb.
+  const touchLayout = !screens.lg;
   const effectiveLayout: Layout = tiny ? "list" : layout ?? (narrow ? "list" : "grid");
   const [messageApi, contextHolder] = message.useMessage({ getContainer: topLayerContainer });
   const shellRef = useRef<HTMLDivElement>(null);
@@ -315,6 +318,40 @@ export default function Live() {
   const unknownCamera = Boolean(expanded && !liveCamera);
   const cols = { ...columns[density], xs: effectiveLayout === "grid" ? 12 : 24 };
 
+  const wallActions = (
+    <div className="live-toolbar-actions">
+      <Tooltip title="Play live video on motion and show stills otherwise">
+        <Button
+          icon={<ThunderboltOutlined />}
+          type={autoLive ? "primary" : "default"}
+          aria-label="Auto live"
+          aria-pressed={autoLive}
+          onClick={() => setAutoLive(!autoLive)}
+        >
+          {!narrow && "Auto live"}
+        </Button>
+      </Tooltip>
+      <Tooltip title="Refresh cameras and status">
+        <Button
+          icon={<ReloadOutlined />}
+          loading={loading}
+          disabled={loading}
+          onClick={() => void refresh()}
+          aria-label="Refresh cameras"
+        />
+      </Tooltip>
+      {supportsFullScreen && (
+        <Tooltip title={fullscreen ? "Exit fullscreen" : "Fullscreen (F)"}>
+          <Button
+            icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+            onClick={toggleFullscreen}
+            aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+          />
+        </Tooltip>
+      )}
+    </div>
+  );
+
   const wall = (list: LiveCamera[]) => (
     <Row gutter={[16, 16]}>
       {list.map((c) => (
@@ -347,7 +384,7 @@ export default function Live() {
             </Typography.Text>
           </Space>
 
-          <Space wrap size={8} className="live-toolbar-controls">
+          <div className="live-toolbar-controls">
             <Input
               allowClear
               prefix={<SearchOutlined />}
@@ -355,10 +392,12 @@ export default function Live() {
               aria-label="Search cameras"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              style={{ width: 180 }}
+              className="live-search"
             />
+            {touchLayout && wallActions}
             <Segmented
               aria-label="Filter cameras"
+              className="live-filter"
               value={filter}
               onChange={(v) => setFilter(v as Filter)}
               options={[
@@ -369,6 +408,7 @@ export default function Live() {
             />
             <Segmented
               aria-label="Grid density"
+              className="live-density"
               value={density}
               onChange={(v) => setDensity(v as Density)}
               options={[
@@ -380,6 +420,7 @@ export default function Live() {
             {narrow && (
               <Segmented
                 aria-label="Camera layout"
+                className="live-layout"
                 value={effectiveLayout}
                 disabled={tiny}
                 onChange={(v) => setLayout(v as Layout)}
@@ -389,36 +430,8 @@ export default function Live() {
                 ]}
               />
             )}
-            <Tooltip title="Play live video on motion and show stills otherwise">
-              <Button
-                icon={<ThunderboltOutlined />}
-                type={autoLive ? "primary" : "default"}
-                aria-label="Auto live"
-                aria-pressed={autoLive}
-                onClick={() => setAutoLive(!autoLive)}
-              >
-                {!narrow && "Auto live"}
-              </Button>
-            </Tooltip>
-            <Tooltip title="Refresh cameras and status">
-              <Button
-                icon={<ReloadOutlined />}
-                loading={loading}
-                disabled={loading}
-                onClick={() => void refresh()}
-                aria-label="Refresh cameras"
-              />
-            </Tooltip>
-            {supportsFullScreen && (
-              <Tooltip title={fullscreen ? "Exit fullscreen" : "Fullscreen (F)"}>
-                <Button
-                  icon={fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-                  onClick={toggleFullscreen}
-                  aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
-                />
-              </Tooltip>
-            )}
-          </Space>
+            {!touchLayout && wallActions}
+          </div>
         </div>
 
         {error && (

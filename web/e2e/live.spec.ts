@@ -413,10 +413,91 @@ test.describe("Live on a phone", () => {
     const l2 = await page.locator(".camera-card").nth(1).boundingBox();
     expect(l1 && l2 && l2.y > l1.y + l1.height - 1).toBe(true);
 
-    await page.getByRole("button", { name: "Expand Front" }).click();
+    await page.getByRole("button", { name: "Open Front" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByRole("dialog").getByRole("button", { name: "Snapshot" })).toBeVisible();
   });
+});
+
+for (const width of [320, 375, 768]) {
+  test(`Live keeps thumb-sized controls and tile actions under the picture at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stubLive(page);
+    await page.route("**/api/aerie/ptz/*", (route) => route.fulfill({ json: { available: true } }));
+    await page.goto("/aerie/");
+    await expect(page.locator(".camera-card")).toHaveCount(3);
+    await expect(page.getByRole("button", { name: "Move Front" })).toBeVisible();
+
+    const overflow = await page.locator("#main").evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+
+    const tile = await page.evaluate(() => {
+      const card = document.querySelector(".camera-card")!;
+      const picture = card.querySelector("video, .cam-still")!.getBoundingClientRect();
+      const buttons = Array.from(card.querySelectorAll(".cam-actions button"))
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0);
+      const overlaps: string[] = [];
+      for (let i = 0; i < buttons.length; i++) {
+        for (let j = i + 1; j < buttons.length; j++) {
+          const a = buttons[i];
+          const b = buttons[j];
+          const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const down = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (across > 0.5 && down > 0.5) overlaps.push(`${i}/${j}`);
+        }
+      }
+      return {
+        pictureBottom: picture.bottom,
+        buttons: buttons.map((r) => ({ width: r.width, height: r.height, top: r.top })),
+        overlaps,
+      };
+    });
+    expect(tile.buttons.length).toBeGreaterThan(0);
+    for (const b of tile.buttons) {
+      expect(b.width).toBeGreaterThanOrEqual(39.5);
+      expect(b.height).toBeGreaterThanOrEqual(43.5);
+      expect(b.top).toBeGreaterThanOrEqual(tile.pictureBottom - 0.5);
+    }
+    expect(tile.overlaps).toEqual([]);
+
+    for (const name of ["Auto live", "Refresh cameras"]) {
+      const box = await page.getByRole("button", { name }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(43.5);
+      expect(box!.height).toBeGreaterThanOrEqual(43.5);
+    }
+
+    await page.getByRole("button", { name: "Move Front" }).click();
+    const popover = page.locator(".ant-popover").last();
+    await expect(popover).toBeVisible();
+    // The popover grows to its size as it opens, so wait for the arrows' full size.
+    const arrows = page.locator(".ptz-pad .ant-btn");
+    await expect(arrows).toHaveCount(4);
+    for (let i = 0; i < 4; i++) {
+      await expect.poll(async () => (await arrows.nth(i).boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+      await expect.poll(async () => (await arrows.nth(i).boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+    }
+    const pop = await popover.boundingBox();
+    expect(pop).not.toBeNull();
+    expect(pop!.x).toBeGreaterThanOrEqual(-0.5);
+    expect(pop!.x + pop!.width).toBeLessThanOrEqual(width + 0.5);
+  });
+}
+
+test("Live keeps the tile actions over the picture on a desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubLive(page);
+  await page.goto("/aerie/");
+  await expect(page.locator(".camera-card")).toHaveCount(3);
+  const box = await page.evaluate(() => {
+    const card = document.querySelector(".camera-card")!;
+    const picture = card.querySelector("video, .cam-still")!.getBoundingClientRect();
+    const actions = card.querySelector(".cam-actions")!.getBoundingClientRect();
+    return { actionsTop: actions.top, pictureBottom: picture.bottom };
+  });
+  expect(box.actionsTop).toBeLessThan(box.pictureBottom);
+  await expect(page.getByRole("button", { name: "Expand Front" })).toBeVisible();
 });
 
 test("Live fullscreen wall keeps tooltips, menus and expansion usable", async ({ page }) => {

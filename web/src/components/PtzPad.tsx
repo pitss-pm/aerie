@@ -16,7 +16,7 @@ const moves = [
   { key: "down", label: "Down", pan: 0, tilt: -SPEED, icon: <CaretDownOutlined /> },
 ];
 
-export default function PtzPad({ camera, title }: { camera: string; title: string }) {
+export default function PtzPad({ camera, title, placement = "top" }: { camera: string; title: string; placement?: "top" | "bottom" }) {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState<string>();
   const moving = useRef(false);
@@ -62,6 +62,7 @@ export default function PtzPad({ camera, title }: { camera: string; title: strin
   return (
     <Popover
       trigger="click"
+      placement={placement}
       title={`Move ${title}`}
       onOpenChange={(open) => !open && stop()}
       content={

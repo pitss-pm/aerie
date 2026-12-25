@@ -8,7 +8,14 @@ import { request } from "../pages/settings/api";
 
 type Mode = "talk" | "call" | "record";
 
-export default function TalkPad({ camera, title, onCall }: { camera: string; title: string; onCall?: (on: boolean) => void }) {
+type Props = {
+  camera: string;
+  title: string;
+  placement?: "top" | "bottom";
+  onCall?: (on: boolean) => void;
+};
+
+export default function TalkPad({ camera, title, placement = "top", onCall }: Props) {
   const [mode, setMode] = useState<Mode>();
   const [message, setMessage] = useState<Int16Array>();
   const [busy, setBusy] = useState(false);
@@ -124,6 +131,7 @@ export default function TalkPad({ camera, title, onCall }: { camera: string; tit
   return (
     <Popover
       trigger="click"
+      placement={placement}
       title={`Talk to ${title}`}
       onOpenChange={(open) => {
         if (open && !mic) void request<{ https_port: number }>("/api/aerie/talk").then((d) => setHttpsPort(d.https_port)).catch(() => undefined);

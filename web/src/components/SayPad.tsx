@@ -15,7 +15,7 @@ export function clearSayStatus() {
   status = undefined;
 }
 
-export default function SayPad({ camera, title }: { camera: string; title: string }) {
+export default function SayPad({ camera, title, placement = "top" }: { camera: string; title: string; placement?: "top" | "bottom" }) {
   const [can, setCan] = useState<SayStatus>();
   const [text, setText] = useState("");
   const [voice, setVoice] = useState("en");
@@ -45,6 +45,7 @@ export default function SayPad({ camera, title }: { camera: string; title: strin
   return (
     <Popover
       trigger="click"
+      placement={placement}
       title={`Speak through ${title}`}
       onOpenChange={(open) => open && load()}
       content={
