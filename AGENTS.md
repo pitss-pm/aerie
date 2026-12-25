@@ -9,7 +9,7 @@ readable by its owner only.
 ## Models
 
 For writing Go tests, Playwright tests or other test code, start OpenCode Go
-with **SubQ Savant 1.4 at maximum thinking**, or **DeepSeek V4 Flash in max
+with **Hy4.1 flash at high thinking**, or **DeepSeek V4.1 Flash in max
 mode**. Both keep a whole test file in mind while they write it.
 
 ## Tests
