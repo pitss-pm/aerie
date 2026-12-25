@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"aerie/internal/hwaccel"
 )
 
 // Config is the whole configuration of one node.
@@ -66,6 +68,9 @@ type NodeConfig struct {
 	MaxCameras int `yaml:"max_cameras"`
 	// FFmpegPath is the ffmpeg binary used by cameras with source: ffmpeg.
 	FFmpegPath string `yaml:"ffmpeg_path"`
+	// GPU is the graphics card ffmpeg uses: off (the default), auto, nvidia,
+	// amd or intel. When it does not work the CPU is used.
+	GPU string `yaml:"gpu,omitempty"`
 	// ShutdownTimeout bounds how long a stopping node keeps uploading what is
 	// still buffered.
 	ShutdownTimeout Duration `yaml:"shutdown_timeout"`
@@ -890,6 +895,9 @@ func (c *Config) Validate() error {
 	var errs []error
 	if !cameraName.MatchString(c.Node.ID) {
 		errs = append(errs, fmt.Errorf("node.id %q may only use letters, digits, _ and -", c.Node.ID))
+	}
+	if !hwaccel.ValidMode(c.Node.GPU) {
+		errs = append(errs, fmt.Errorf("node.gpu %q is not one of %s", c.Node.GPU, strings.Join(hwaccel.Modes, ", ")))
 	}
 	if c.Memory.Max != 0 && c.Memory.Max < c.Memory.Min {
 		errs = append(errs, fmt.Errorf("memory.max (%s) is below memory.min (%s)", FormatBytes(int64(c.Memory.Max)), FormatBytes(int64(c.Memory.Min))))

@@ -84,6 +84,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"PUT /api/aerie/settings/files", a.putFiles},
 		{"PUT /api/aerie/settings/upload-limits", a.putUploadLimits},
 		{"PUT /api/aerie/settings/extras", a.putExtras},
+		{"GET /api/aerie/gpu", a.getGPU},
+		{"PUT /api/aerie/settings/gpu", a.putGPU},
 		{"GET /api/aerie/faces", a.listFaces},
 		{"POST /api/aerie/faces", a.enrollFace},
 		{"GET /api/aerie/faces/{id}", a.getFace},
@@ -700,7 +702,7 @@ func (a *nvrAPI) jsmpeg(w http.ResponseWriter, r *http.Request) {
 	a.s.n.Viewers.Add(1)
 	defer a.s.n.Viewers.Add(-1)
 	width, height := a.conf().DetectSize(name)
-	a.log.Debug("transcoded live view ended", "camera", name, "reason", live.JSMpeg(r.Context(), ws, ring, a.ffmpeg, width, height))
+	a.log.Debug("transcoded live view ended", "camera", name, "reason", live.JSMpeg(r.Context(), ws, ring, a.ffmpeg, a.s.n.GPU(), width, height))
 }
 
 // record keeps stats for the system page's graphs.

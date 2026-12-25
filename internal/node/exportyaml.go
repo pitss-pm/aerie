@@ -3,6 +3,8 @@ package node
 import (
 	"errors"
 	"os"
+
+	"aerie/internal/hwaccel"
 )
 
 // ErrNoConfigFile means the node was not started from a writable config file,
@@ -26,6 +28,9 @@ func (n *Node) WriteConfigYAML() (string, error) {
 	// storage) swapped in, so the file mirrors what is running now.
 	export := *n.cfg
 	export.Pool = *n.Pool()
+	if mode := n.gpu.Status().Mode; mode != hwaccel.Off || export.Node.GPU != "" {
+		export.Node.GPU = mode // may have been chosen in the UI
+	}
 	b, err := export.ExportYAML()
 	if err != nil {
 		return "", err

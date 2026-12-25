@@ -1,0 +1,484 @@
+package hwaccel
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// writeScript writes an executable shell script.
+func writeScript(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeFFmpeg writes a fake ffmpeg that lists hwaccels for -hwaccels and runs
+// body for everything else. The body sees the arguments as "$@".
+func fakeFFmpeg(t *testing.T, hwaccels, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake ffmpeg is a shell script")
+	}
+	path := filepath.Join(t.TempDir(), "ffmpeg")
+	writeScript(t, path, `for a in "$@"; do
+	if [ "$a" = "-hwaccels" ]; then
+		printf '%s\n' `+hwaccels+`
+		exit 0
+	fi
+done
+`+body)
+	return path
+}
+
+// decodeOrEncode answers a raw picture for decoding and some video for
+// encoding, so a fake can stand in for both probes.
+const decodeOrEncode = `cat > /dev/null
+case " $* " in
+*" rawvideo "*)
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	;;
+*)
+	printf 'encoded video'
+	;;
+esac
+exit 0
+`
+
+// working is a fake ffmpeg that decodes and encodes on cuda.
+func working(t *testing.T) string {
+	return fakeFFmpeg(t, "cuda vaapi", decodeOrEncode)
+}
+
+// workingGPU returns a GPU whose card has been tried and works.
+func workingGPU(t *testing.T) *GPU {
+	t.Helper()
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	if g.Status().Device != "NVIDIA (CUDA)" {
+		t.Fatalf("the fake card did not work: %+v", g.Status())
+	}
+	return g
+}
+
+func TestValidMode(t *testing.T) {
+	for _, c := range []struct {
+		mode string
+		ok   bool
+	}{
+		{"", true}, {Off, true}, {Auto, true}, {NVIDIA, true}, {AMD, true}, {Intel, true},
+		{"quantum", false}, {"CUDA", false}, {" off", false},
+	} {
+		if got := ValidMode(c.mode); got != c.ok {
+			t.Errorf("ValidMode(%q) = %v, want %v", c.mode, got, c.ok)
+		}
+	}
+}
+
+func TestDeviceArgs(t *testing.T) {
+	amd := &Device{Vendor: AMD, Node: "/dev/dri/renderD130"}
+	intel := &Device{Vendor: Intel, Node: "/dev/dri/renderD128"}
+	hwdownload := "hwdownload,format=nv12,"
+	for _, c := range []struct {
+		name    string
+		dev     *Device
+		decode  []string
+		before  []string
+		after   []string
+		display string
+	}{
+		{
+			name: "CPU", dev: nil, decode: nil,
+			before:  nil,
+			after:   []string{"-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-g", "50", "-pix_fmt", "yuv420p"},
+			display: "CPU",
+		},
+		{
+			name: "NVIDIA", dev: &Device{Vendor: NVIDIA},
+			decode:  []string{"-hwaccel", "cuda", "-hwaccel_output_format", "cuda"},
+			before:  []string{"-hwaccel", "cuda"},
+			after:   []string{"-c:v", "h264_nvenc", "-preset", "p4", "-bf", "0", "-g", "50", "-pix_fmt", "yuv420p"},
+			display: "NVIDIA (CUDA)",
+		},
+		{
+			name: "AMD", dev: amd,
+			decode:  []string{"-hwaccel", "vaapi", "-hwaccel_device", amd.Node, "-hwaccel_output_format", "vaapi"},
+			before:  []string{"-vaapi_device", amd.Node, "-hwaccel", "vaapi", "-hwaccel_device", amd.Node},
+			after:   []string{"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-bf", "0", "-g", "50"},
+			display: "AMD (VAAPI, renderD130)",
+		},
+		{
+			name: "Intel", dev: intel,
+			decode:  []string{"-hwaccel", "vaapi", "-hwaccel_device", intel.Node, "-hwaccel_output_format", "vaapi"},
+			before:  []string{"-vaapi_device", intel.Node, "-hwaccel", "vaapi", "-hwaccel_device", intel.Node},
+			after:   []string{"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-bf", "0", "-g", "50"},
+			display: "Intel (VAAPI, renderD128)",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.dev.DecodeArgs(); !slices.Equal(got, c.decode) {
+				t.Errorf("DecodeArgs = %q, want %q", got, c.decode)
+			}
+			wantDownload := ""
+			if c.dev != nil {
+				wantDownload = hwdownload
+			}
+			if got := c.dev.Download(); got != wantDownload {
+				t.Errorf("Download = %q, want %q", got, wantDownload)
+			}
+			before, after := c.dev.EncodeArgs()
+			if !slices.Equal(before, c.before) || !slices.Equal(after, c.after) {
+				t.Errorf("EncodeArgs = %q, %q, want %q, %q", before, after, c.before, c.after)
+			}
+			if got := c.dev.String(); got != c.display {
+				t.Errorf("String = %q, want %q", got, c.display)
+			}
+		})
+	}
+}
+
+// fakeDrm makes a render node for Intel, NVIDIA and AMD, as a machine with all
+// three would list them.
+func fakeDrm(t *testing.T) (dev, sys string) {
+	t.Helper()
+	dev, sys = filepath.Join(t.TempDir(), "dri"), filepath.Join(t.TempDir(), "drm")
+	if err := os.MkdirAll(dev, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for node, vendor := range map[string]string{"renderD128": "0x8086", "renderD129": "0x10de", "renderD130": "0x1002"} {
+		if err := os.WriteFile(filepath.Join(dev, node), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(sys, node, "device")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "vendor"), []byte(vendor+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dev, sys
+}
+
+func TestCandidates(t *testing.T) {
+	dev, sys := fakeDrm(t)
+	names := func(list []*Device) []string {
+		var out []string
+		for _, d := range list {
+			out = append(out, d.String())
+		}
+		return out
+	}
+	nvidia := "NVIDIA (CUDA)"
+	amd := "AMD (VAAPI, renderD130)"
+	intel := "Intel (VAAPI, renderD128)"
+
+	for _, c := range []struct {
+		mode string
+		want []string
+	}{
+		{Auto, []string{nvidia, amd, intel}},
+		{NVIDIA, []string{nvidia}},
+		{AMD, []string{amd}},
+		{Intel, []string{intel}},
+		{Off, nil},
+	} {
+		if got := names(candidates(c.mode, dev, sys)); !slices.Equal(got, c.want) {
+			t.Errorf("candidates(%q) = %q, want %q", c.mode, got, c.want)
+		}
+	}
+
+	// The NVIDIA render node is reached through CUDA, never through VAAPI.
+	for _, mode := range []string{Auto, AMD, Intel} {
+		for _, d := range candidates(mode, dev, sys) {
+			if d.Node == filepath.Join(dev, "renderD129") {
+				t.Errorf("candidates(%q) offered the NVIDIA render node for VAAPI: %v", mode, d)
+			}
+		}
+	}
+}
+
+func TestSetFindsTheCard(t *testing.T) {
+	ctx := context.Background()
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	g.Set(ctx, NVIDIA)
+	s := g.Status()
+	if !s.Active || s.Device != "NVIDIA (CUDA)" || !s.Encodes || s.Reason != "" || s.EncodeReason != "" || s.Checking {
+		t.Fatalf("status = %+v", s)
+	}
+	if g.Decoder(ctx, "yard") == nil || g.Encoder(ctx, "yard") == nil {
+		t.Fatal("the card was not offered to a camera")
+	}
+}
+
+func TestSetWithoutCuda(t *testing.T) {
+	g := New(fakeFFmpeg(t, "vaapi", decodeOrEncode), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	s := g.Status()
+	if s.Active || !strings.Contains(s.Reason, "built without CUDA") {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+func TestSetReportsWhatFfmpegSaid(t *testing.T) {
+	const driver = `[AVHWDeviceContext @ 0x55d0] Cannot load libcuda.so.1
+[AVHWDeviceContext @ 0x55d0] Could not dynamically load CUDA
+Device creation failed: -1.`
+	g := New(fakeFFmpeg(t, "cuda", "cat > /dev/null\necho '"+strings.ReplaceAll(driver, "\n", "' >&2\necho '")+"' >&2\nexit 1\n"), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	s := g.Status()
+	if s.Active {
+		t.Fatalf("a failing card was used: %+v", s)
+	}
+	if !strings.Contains(s.Reason, "NVIDIA driver is not visible") || !strings.Contains(s.Reason, "Cannot load libcuda.so.1") {
+		t.Fatalf("reason = %q, want the driver hint and ffmpeg's first line", s.Reason)
+	}
+	if strings.Contains(s.Reason, "[AVHWDeviceContext") {
+		t.Fatalf("reason keeps ffmpeg's prefix: %q", s.Reason)
+	}
+}
+
+func TestSetWithoutAPicture(t *testing.T) {
+	// Exit 0 but no picture: a driver that says it worked and produced nothing.
+	g := New(fakeFFmpeg(t, "cuda", "cat > /dev/null\nexit 0\n"), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	s := g.Status()
+	if s.Active || !strings.Contains(s.Reason, "no picture came back") {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+func TestSetDecodesButCannotEncode(t *testing.T) {
+	g := New(fakeFFmpeg(t, "cuda", `cat > /dev/null
+case " $* " in
+*" rawvideo "*)
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	exit 0
+	;;
+esac
+echo 'nvenc is broken' >&2
+exit 1
+`), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	s := g.Status()
+	if !s.Active || s.Device != "NVIDIA (CUDA)" || s.Encodes || !strings.Contains(s.EncodeReason, "nvenc is broken") {
+		t.Fatalf("status = %+v", s)
+	}
+	if g.Decoder(context.Background(), "yard") == nil || g.Encoder(context.Background(), "yard") != nil {
+		t.Fatal("a card that cannot encode was offered for encoding")
+	}
+}
+
+func TestSetWithoutFfmpeg(t *testing.T) {
+	g := New(filepath.Join(t.TempDir(), "missing-ffmpeg"), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	if s := g.Status(); s.Active || !strings.Contains(s.Reason, "ffmpeg does not run") {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+func TestAutoTriesTheNextCard(t *testing.T) {
+	dev, sys := fakeDrm(t)
+	// cuda is listed but fails; vaapi works.
+	ffmpeg := fakeFFmpeg(t, "cuda vaapi", `cat > /dev/null
+case " $* " in
+*" rawvideo "*)
+	if [ "${*#*cuda}" != "$*" ]; then
+		echo 'CUDA failed' >&2
+		exit 1
+	fi
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	exit 0
+	;;
+esac
+printf 'encoded video'
+exit 0
+`)
+	g := New(ffmpeg, slog.New(slog.DiscardHandler))
+	g.dev, g.sys = dev, sys
+	g.Set(context.Background(), Auto)
+	s := g.Status()
+	if !s.Active || s.Device != "AMD (VAAPI, renderD130)" {
+		t.Fatalf("status = %+v, want the AMD card after NVIDIA failed", s)
+	}
+}
+
+func TestSetAgainPicksUpACardThatStartsWorking(t *testing.T) {
+	dir := t.TempDir()
+	sentinel := filepath.Join(dir, "works")
+	ffmpeg := fakeFFmpeg(t, "cuda", `cat > /dev/null
+case " $* " in
+*" rawvideo "*)
+	if [ ! -f `+sentinel+` ]; then
+		echo 'the driver is not loaded yet' >&2
+		exit 1
+	fi
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	exit 0
+	;;
+esac
+printf 'encoded video'
+exit 0
+`)
+	g := New(ffmpeg, slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	if s := g.Status(); s.Active {
+		t.Fatalf("the card worked too soon: %+v", s)
+	}
+	if err := os.WriteFile(sentinel, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.Set(context.Background(), NVIDIA)
+	if s := g.Status(); !s.Active {
+		t.Fatalf("the second try did not use the card: %+v", s)
+	}
+}
+
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func TestChanged(t *testing.T) {
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), Off)
+	ch := g.Changed()
+	if closed(ch) {
+		t.Fatal("Changed closed though nothing changed")
+	}
+	g.Set(context.Background(), Off) // the same answer: no change
+	if closed(ch) {
+		t.Fatal("Changed closed when the setting stayed off")
+	}
+	g.Set(context.Background(), NVIDIA)
+	if !closed(ch) {
+		t.Fatal("Changed did not close when the card was turned on")
+	}
+	if closed(g.Changed()) {
+		t.Fatal("the channel after the change is already closed")
+	}
+}
+
+func TestOneWarningWhenTheCardCannotBeUsed(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	g := New(fakeFFmpeg(t, "vaapi", decodeOrEncode), log)
+	g.dev, g.sys = t.TempDir(), t.TempDir() // no cards at all
+	g.Set(context.Background(), Auto)
+	if n := strings.Count(buf.String(), "level=WARN"); n != 1 {
+		t.Fatalf("%d warning lines, want one:\n%s", n, buf.String())
+	}
+}
+
+func TestFailedCamerasFallBack(t *testing.T) {
+	ctx := context.Background()
+	g := workingGPU(t)
+	g.Failed("yard", errors.New("decoding broke"))
+	if g.Decoder(ctx, "yard") != nil {
+		t.Fatal("a camera the card failed still got the card")
+	}
+	if g.Decoder(ctx, "door") == nil {
+		t.Fatal("another camera lost the card too")
+	}
+	fallbacks := g.Status().Fallbacks
+	if len(fallbacks) != 1 || fallbacks[0].Camera != "yard" || !strings.Contains(fallbacks[0].Reason, "decoding broke") {
+		t.Fatalf("fallbacks = %+v", fallbacks)
+	}
+
+	// After the cooldown the camera tries the card again.
+	g.mu.Lock()
+	g.failed["yard"] = failure{reason: "decoding broke", until: time.Now().Add(-time.Second)}
+	g.mu.Unlock()
+	if g.Decoder(ctx, "yard") == nil {
+		t.Fatal("the camera did not get the card back after the cooldown")
+	}
+
+	// A new setting clears the failures.
+	g.Failed("yard", errors.New("again"))
+	g.Set(ctx, NVIDIA)
+	if g.Decoder(ctx, "yard") == nil || len(g.Status().Fallbacks) != 0 {
+		t.Fatalf("Set kept the failure: %+v", g.Status())
+	}
+}
+
+func TestUsing(t *testing.T) {
+	g := workingGPU(t)
+	done := g.Using("yard")
+	if cams := g.Status().Cameras; !slices.Equal(cams, []string{"yard"}) {
+		t.Fatalf("cameras = %q", cams)
+	}
+	done()
+	done() // harmless the second time
+	if cams := g.Status().Cameras; len(cams) != 0 {
+		t.Fatalf("cameras after done = %q", cams)
+	}
+	// Cameras are reported in order, and two can be on the card at once.
+	one, two := g.Using("yard"), g.Using("door")
+	defer one()
+	defer two()
+	if cams := g.Status().Cameras; !slices.Equal(cams, []string{"door", "yard"}) {
+		t.Fatalf("cameras = %q", cams)
+	}
+}
+
+func TestNilGPUIsTheCPU(t *testing.T) {
+	var g *GPU
+	ctx := context.Background()
+	if g.Decoder(ctx, "yard") != nil || g.Encoder(ctx, "yard") != nil {
+		t.Fatal("a nil GPU offered a card")
+	}
+	if g.Changed() != nil {
+		t.Fatal("a nil GPU has a change channel")
+	}
+	g.Failed("yard", errors.New("nothing"))
+	done := g.Using("yard")
+	done()
+}
+
+func TestDecoderWaitsForTheFirstSet(t *testing.T) {
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if d := g.Decoder(ctx, "yard"); d != nil {
+		t.Fatalf("got %v before any Set", d)
+	}
+	g.Set(context.Background(), NVIDIA)
+	if d := g.Decoder(context.Background(), "yard"); d == nil {
+		t.Fatal("no card after Set")
+	}
+}
+
+func TestComplaintKeepsTheStart(t *testing.T) {
+	var c Complaint
+	line := "decoder: rtsp://user:secret@camera/stream is not reachable\n"
+	long := line + strings.Repeat("and then it only repeated that it failed\n", 100)
+	if _, err := c.Write([]byte(long)); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.b) != 2048 {
+		t.Fatalf("kept %d bytes, want 2048", len(c.b))
+	}
+	if !bytes.HasPrefix(c.b, []byte("decoder: ")) {
+		t.Fatalf("did not keep the first bytes: %q", c.b[:20])
+	}
+	got := c.Explain(errors.New("ffmpeg failed")).Error()
+	if strings.Contains(got, "secret") || !strings.Contains(got, "rtsp://*:*@camera/stream") {
+		t.Fatalf("Explain = %q, want the password redacted", got)
+	}
+	if c.Explain(nil) != nil {
+		t.Fatal("Explain made an error out of none")
+	}
+}
