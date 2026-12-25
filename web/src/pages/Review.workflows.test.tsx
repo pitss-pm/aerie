@@ -9,6 +9,7 @@ import {
   formatDayTitle,
   parseReviewConfig,
   playbackHashForEvent,
+  previewClipUrl,
 } from "../lib/review";
 import type { MotionBin, ReviewConfigDoc } from "../lib/review";
 import { jsonResponse, stubAntdEnvironment, stubFetch } from "../test/helpers";
@@ -559,7 +560,7 @@ describe("Review default window and day navigation", () => {
 
     expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Next day" })).toBeDisabled());
-    expect(screen.getByRole("button", { name: "Today" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => {
       const urls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/events?"));
       expect(urls.length).toBeGreaterThan(0);
@@ -592,6 +593,28 @@ describe("Review default window and day navigation", () => {
     expect(await screen.findByText(formatDayTitle("2026-12-22"))).toBeInTheDocument();
     expect(window.location.hash).toContain("range=day");
     expect(window.location.hash).toContain("day=2026-12-22");
+  });
+
+  it("clicks Yesterday in the header to load that day and moves the pressed state", async () => {
+    const fetchMock = stubReviewApi({ events: [person] });
+    renderDay();
+    await screen.findByRole("button", { name: /person on cam0/ });
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "true");
+    const yesterday = dayjs().subtract(1, "day").format("YYYY-MM-DD");
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Yesterday" }));
+
+    expect(await screen.findByText(formatDayTitle(yesterday))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Yesterday" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/events?"));
+      const q = new URLSearchParams(urls[urls.length - 1].split("?")[1]);
+      const [from, before] = dayBounds(yesterday);
+      expect(q.get("after")).toBe(String(from));
+      expect(q.get("before")).toBe(String(before));
+    });
+    expect(window.location.hash).toContain("day=" + yesterday);
   });
 
   it("keeps Today on the node's date when the browser is ahead of the node timezone", async () => {
@@ -664,7 +687,8 @@ describe("Review default window and day navigation", () => {
     render(<Review />);
     await screen.findByRole("button", { name: /person on cam0 at 15:05:00/ });
 
-    const groups = screen.getAllByRole("group");
+    // The header's quick days are a group too; keep only the event hour groups.
+    const groups = screen.getAllByRole("group").filter((g) => g.getAttribute("aria-label")?.startsWith("Events from"));
     expect(groups).toHaveLength(2);
     const labels = groups.map((g) => g.getAttribute("aria-label"));
     const headings = groups.map((g) => g.querySelector("h5")?.textContent);
@@ -1289,7 +1313,7 @@ describe("Review URL state", () => {
 });
 
 describe("Review previews and gestures", () => {
-  it("plays a muted clip preview after a 500ms hover, keeps one at a time, and stops on leave", async () => {
+  it("plays a muted clip preview after a 200ms hover, keeps one at a time, and stops on leave", async () => {
     stubReviewApi({ events: [person, motion, car] });
     renderDay();
     const personCard = await screen.findByRole("button", { name: /person on cam0/ });
@@ -1299,18 +1323,55 @@ describe("Review previews and gestures", () => {
     fireEvent.pointerOver(personEl, { pointerType: "mouse" });
     expect(screen.queryByLabelText("Preview of person on cam0")).not.toBeInTheDocument();
     const video = (await screen.findByLabelText("Preview of person on cam0", {}, { timeout: 1500 })) as HTMLVideoElement;
-    expect(video).toHaveAttribute("src", "/api/events/ev-person/clip.mp4");
+    // The preview is a short clip from just before the event, not the event clip.
+    expect(video).toHaveAttribute("src", previewClipUrl(person));
     expect(video.muted).toBe(true);
     expect(video.loop).toBe(true);
+    // The picture stays under the preview while it loads.
+    expect(personEl.querySelector(".review-thumb img")).not.toBeNull();
+    expect(personEl.querySelector(".review-thumb")).toHaveAttribute("data-previewing", "true");
 
     // Moving to another card replaces the first preview: only one plays.
     fireEvent.pointerOver(motionEl, { pointerType: "mouse" });
     await waitFor(() => expect(screen.queryByLabelText("Preview of person on cam0")).not.toBeInTheDocument());
-    await screen.findByLabelText("Preview of motion on cam0", {}, { timeout: 1500 });
+    const motionVideo = await screen.findByLabelText("Preview of motion on cam0", {}, { timeout: 1500 });
+    expect(motionVideo).toHaveAttribute("src", previewClipUrl(motion));
     expect(screen.getAllByLabelText(/^Preview of /)).toHaveLength(1);
     // Card click still opens the drawer while previewing.
     fireEvent.pointerLeave(motionEl, { pointerType: "mouse" });
     await waitFor(() => expect(screen.queryByLabelText("Preview of motion on cam0")).not.toBeInTheDocument());
+  });
+
+  it("keeps the thumbnail under the preview until the video plays, sped up to 2x", async () => {
+    stubReviewApi({ events: [person, motion, car] });
+    renderDay();
+    const personCard = await screen.findByRole("button", { name: /person on cam0/ });
+    const personEl = personCard.closest(".review-event-card")!;
+    fireEvent.pointerOver(personEl, { pointerType: "mouse" });
+    const video = (await screen.findByLabelText("Preview of person on cam0", {}, { timeout: 1500 })) as HTMLVideoElement;
+
+    expect(video).toHaveAttribute("data-playing", "false");
+    expect(personEl.querySelector(".review-thumb img")).not.toBeNull();
+    fireEvent.loadedMetadata(video);
+    expect(video.playbackRate).toBe(2);
+    fireEvent.playing(video);
+    await waitFor(() => expect(video).toHaveAttribute("data-playing", "true"));
+    expect(personEl.querySelector(".review-thumb img")).not.toBeNull();
+  });
+
+  it("keeps the picture when the preview clip fails", async () => {
+    stubReviewApi({ events: [person, motion, car] });
+    renderDay();
+    const personCard = await screen.findByRole("button", { name: /person on cam0/ });
+    const personEl = personCard.closest(".review-event-card")!;
+    fireEvent.pointerOver(personEl, { pointerType: "mouse" });
+    const video = await screen.findByLabelText("Preview of person on cam0", {}, { timeout: 1500 });
+
+    fireEvent.error(video);
+
+    await waitFor(() => expect(screen.queryByLabelText("Preview of person on cam0")).not.toBeInTheDocument());
+    expect(personEl.querySelector(".review-thumb img")).not.toBeNull();
+    expect(personEl.querySelector(".review-thumb")).toHaveAttribute("data-previewing", "false");
   });
 
   it("does not autoplay previews when reduced motion is requested or on hover-less pointers", async () => {

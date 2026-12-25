@@ -34,8 +34,10 @@ import {
   percent,
   playbackHash,
   playbackHashForEvent,
+  previewClipUrl,
   prevMotionTime,
   queryString,
+  quickDays,
   resolveTimeConfig,
   reviewStateFromHash,
   reviewStateToHash,
@@ -78,6 +80,35 @@ describe("review helpers", () => {
     );
     expect(last24hBounds(1_000_000)).toEqual([1_000_000 - 86400, 1_000_000]);
     expect(REVIEW_EVENT_LIMIT).toBe(500);
+  });
+
+  it("lists seven quick days with weekday labels across month and year ends", () => {
+    const days = quickDays("2026-01-02");
+    expect(days).toHaveLength(7);
+    expect(days.map((d) => d.key)).toEqual([
+      "2026-01-02",
+      "2026-01-01",
+      "2025-12-31",
+      "2025-12-30",
+      "2025-12-29",
+      "2025-12-28",
+      "2025-12-27",
+    ]);
+    expect(days.map((d) => d.label)).toEqual(["Today", "Yesterday", "Wed 31", "Tue 30", "Mon 29", "Sun 28", "Sat 27"]);
+    // A month boundary keeps counting back into the previous month.
+    const month = quickDays("2026-03-02");
+    expect(month[2]).toEqual({ key: "2026-02-28", label: "Sat 28" });
+    expect(month[6].key).toBe("2026-02-24");
+  });
+
+  it("builds the hover preview clip: half a second around the event, at most 8 seconds", () => {
+    const base = { camera: "cam0", start_time: 100 };
+    expect(previewClipUrl({ ...base, end_time: 103 })).toBe("/api/cam0/start/99.500/end/103.500/clip.mp4");
+    expect(previewClipUrl({ ...base, end_time: 200 })).toBe("/api/cam0/start/99.500/end/107.500/clip.mp4");
+    expect(previewClipUrl({ ...base, end_time: null })).toBe("/api/cam0/start/99.500/end/107.500/clip.mp4");
+    expect(previewClipUrl({ camera: "front yard/door", start_time: 10, end_time: 12 })).toBe(
+      "/api/front%20yard%2Fdoor/start/9.500/end/12.500/clip.mp4",
+    );
   });
 
   it("computes day bounds in a configured timezone, including clock change days", () => {

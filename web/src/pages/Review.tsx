@@ -67,6 +67,7 @@ import {
   parseReviewConfig,
   playbackHash,
   playbackHashForEvent,
+  quickDays,
   reviewStateFromHash,
   reviewStateToHash,
 } from "../lib/review";
@@ -856,9 +857,6 @@ function ReviewPage({ locationKey }: { locationKey?: string }) {
               onClick={() => shift(1)}
               disabled={mode === "day" && day >= today}
             />
-            <Button onClick={() => changeDay(today)} disabled={mode === "day" && day === today}>
-              Today
-            </Button>
             {mode === "day" && (
               <Button icon={<ClockCircleOutlined />} onClick={resetLast24h} aria-label="Reset to Last 24 Hours">
                 Last 24 Hours
@@ -874,6 +872,25 @@ function ReviewPage({ locationKey }: { locationKey?: string }) {
             </Tooltip>
           </Space>
         </Flex>
+
+        <div className="review-quick-days" role="group" aria-label="Recent days">
+          {quickDays(today).map(({ key, label }) => {
+            const chosen = mode === "day" && day === key;
+            const hasRecordings = !!recorded.data?.[key];
+            return (
+              <Button
+                key={key}
+                type={chosen ? "primary" : "default"}
+                aria-pressed={chosen}
+                title={`${formatDayTitle(key)}${hasRecordings ? ", has recordings" : ""}`}
+                onClick={() => changeDay(key)}
+              >
+                {label}
+                {hasRecordings && <span className="review-quick-day-dot" aria-hidden />}
+              </Button>
+            );
+          })}
+        </div>
 
         <Flex gap={8} wrap align="center" justify="space-between" style={{ marginTop: narrow ? 8 : 12 }}>
           <Segmented
