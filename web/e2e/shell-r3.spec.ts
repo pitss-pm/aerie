@@ -61,6 +61,7 @@ function makeSettings() {
     recording_mixed: false,
     cameras: [{ name: "front", hot_window: 120, max_pending: 0, here: true, memory: 2 * MB, pending: 0, segments: 2, pending_segments: 0 }],
     files: { min_size: 8 * MB, max_wait: 60 },
+    limits: { max_rate: 0, concurrency: 4 },
     system: { total: 8 * 1024 * MB, available: 4 * 1024 * MB, budget: 512 * MB, used: 128 * MB, rate: 2_000_000 },
     persistent: true,
     mesh: false,

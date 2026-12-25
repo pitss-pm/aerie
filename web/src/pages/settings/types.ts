@@ -31,6 +31,8 @@ export type RecordingSettings = { segment: number; hot_window: number };
 
 export type FilesSettings = { min_size: number; max_wait: number };
 
+export type UploadLimits = { max_rate: number; concurrency: number };
+
 export type CameraUse = {
   name: string;
   hot_window: number;
@@ -62,6 +64,7 @@ export type SettingsData = {
   recording_mixed: boolean;
   cameras: CameraUse[];
   files: FilesSettings;
+  limits: UploadLimits;
   system: SystemInfo;
   persistent: boolean;
   mesh: boolean;

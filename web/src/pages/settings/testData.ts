@@ -62,6 +62,7 @@ export function makeSettings(overrides: Partial<SettingsData> = {}): SettingsDat
       },
     ],
     files: { min_size: 8 * MB, max_wait: 60 },
+    limits: { max_rate: 0, concurrency: 4 },
     system: { total: 8 * 1024 * MB, available: 4 * 1024 * MB, budget: 512 * MB, used: 128 * MB, rate: 2_000_000 },
     persistent: true,
     mesh: false,

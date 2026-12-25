@@ -73,7 +73,8 @@ pool:
     # dropbox:  { client_id: …, client_secret: "{AERIE_DROPBOX_SECRET}", refresh_token: "{AERIE_DROPBOX_TOKEN}" }
     # webdav:   { url: https://cloud.example.com/remote.php/dav/files/me/cams, username: me, password: "{AERIE_WEBDAV_PASSWORD}" }
     # azure:    { container_url: "{AERIE_AZURE_SAS_URL}" }
-    concurrency: 4
+    concurrency: 4            # uploads at once, 1 to 64
+    # max_upload_rate: 2MB    # most sent a second by all uploads together; unset = no limit
     timeout: 60s
     max_backoff: 60s
     retention:                    # s3 and gdrive; permanent, so off by default

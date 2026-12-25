@@ -608,6 +608,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 		was, now := n.Pool().Storage, p.Storage
 		was.Retention, now.Retention = config.RetentionConfig{}, config.RetentionConfig{}
 		was.MinFileSize, was.MaxFileWait = now.MinFileSize, now.MaxFileWait
+		was.MaxUploadRate, was.Concurrency = now.MaxUploadRate, now.Concurrency
 		if reflect.DeepEqual(was, now) {
 			n.arc.KeepLibrary(n.up.Library())
 		} else {

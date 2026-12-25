@@ -146,6 +146,11 @@ type filesForm struct {
 	MaxWait float64 `json:"max_wait"` // seconds
 }
 
+type limitsForm struct {
+	MaxRate     int64 `json:"max_rate"` // bytes a second, 0 = no limit
+	Concurrency int   `json:"concurrency"`
+}
+
 type cameraForm struct {
 	Name       string  `json:"name"`
 	HotWindow  float64 `json:"hot_window"` // seconds
@@ -211,6 +216,14 @@ func (a *nvrAPI) putFiles(w http.ResponseWriter, r *http.Request) {
 	a.settingResult(w, a.s.n.SetFiles(config.FileSetting{MinSize: config.ByteSize(f.MinSize), MaxWait: config.Duration(f.MaxWait * float64(time.Second))}))
 }
 
+func (a *nvrAPI) putUploadLimits(w http.ResponseWriter, r *http.Request) {
+	var f limitsForm
+	if !a.secured(w) || !a.readJSON(w, r, &f) {
+		return
+	}
+	a.settingResult(w, a.s.n.SetUploadLimits(config.LimitSetting{MaxRate: config.ByteSize(f.MaxRate), Concurrency: f.Concurrency}))
+}
+
 func (a *nvrAPI) putCameras(w http.ResponseWriter, r *http.Request) {
 	var f []cameraForm
 	if !a.secured(w) || !a.readJSON(w, r, &f) {
@@ -267,6 +280,7 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 		"memory":    memoryForm{int64(m.Min), int64(m.Max), m.MaxPercent, int64(m.Chunk)},
 		"recording": rec, "recording_mixed": mixed, "cameras": cameras,
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
+		"limits":     limitsForm{int64(pool.Storage.MaxUploadRate), pool.Storage.Concurrency},
 		"system":     map[string]any{"total": st.Memory.SystemTotal, "available": st.Memory.SystemAvail, "budget": st.Memory.Budget, "used": st.Memory.Used, "rate": rate},
 		"persistent": n.Persistent(), "mesh": st.Mesh != nil,
 		"detection_paused": n.PausedOnBattery(),
