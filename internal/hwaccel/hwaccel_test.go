@@ -543,3 +543,268 @@ func TestComplaintWriteTakesEverything(t *testing.T) {
 		}
 	}
 }
+
+// countingFFmpeg is a fake ffmpeg that logs every call, so a test can tell
+// whether a card was probed at all.
+func countingFFmpeg(t *testing.T) (ffmpeg, calls string) {
+	t.Helper()
+	dir := t.TempDir()
+	ffmpeg, calls = filepath.Join(dir, "ffmpeg"), filepath.Join(dir, "calls")
+	writeScript(t, ffmpeg, `printf '%s\n' "$*" >> "`+calls+`"
+for a in "$@"; do
+	if [ "$a" = "-hwaccels" ]; then
+		echo cuda vaapi
+		exit 0
+	fi
+done
+cat > /dev/null
+case " $* " in
+*" rawvideo "*)
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	;;
+*)
+	printf 'encoded video'
+	;;
+esac
+exit 0
+`)
+	return ffmpeg, calls
+}
+
+// runs counts the ffmpeg calls made so far.
+func runs(t *testing.T, calls string) int {
+	t.Helper()
+	b, err := os.ReadFile(calls)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), "\n")
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCamerasChooseTheirOwnCard(t *testing.T) {
+	ctx := context.Background()
+	g := New(working(t), slog.New(slog.DiscardHandler))
+
+	// The default is off, but this camera asked for NVIDIA.
+	g.SetAll(ctx, Off, map[string]string{"yard": NVIDIA})
+	if g.Decoder(ctx, "yard") == nil {
+		t.Fatal("the camera with its own choice got no card")
+	}
+	if g.Decoder(ctx, "door") != nil {
+		t.Fatal("a camera without a choice got a card though the default is off")
+	}
+
+	// The other way round: the default is NVIDIA, but this camera is off.
+	g.SetAll(ctx, NVIDIA, map[string]string{"yard": Off})
+	if g.Decoder(ctx, "yard") != nil {
+		t.Fatal("a camera set to off got the default's card")
+	}
+	if g.Decoder(ctx, "door") == nil {
+		t.Fatal("a camera following the default got no card")
+	}
+
+	// An empty choice follows the default.
+	g.SetAll(ctx, NVIDIA, map[string]string{"yard": ""})
+	if g.Decoder(ctx, "yard") == nil {
+		t.Fatal("an empty choice did not follow the default")
+	}
+}
+
+func TestTwoCamerasOnDifferentCards(t *testing.T) {
+	dev, sys := fakeDrm(t)
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	g.dev, g.sys = dev, sys
+	g.SetAll(context.Background(), Off, map[string]string{"yard": NVIDIA, "door": AMD})
+
+	yard, door := g.Decoder(context.Background(), "yard"), g.Decoder(context.Background(), "door")
+	if yard == nil || door == nil {
+		t.Fatalf("yard = %v, door = %v, want a card for each", yard, door)
+	}
+	if yard.String() != "NVIDIA (CUDA)" || door.String() != "AMD (VAAPI, renderD130)" {
+		t.Fatalf("yard = %v, door = %v, want the NVIDIA and the AMD card", yard, door)
+	}
+	if yard.Same(door) {
+		t.Fatal("two cameras on different cards got the same device")
+	}
+}
+
+func TestNothingIsProbedWhileOff(t *testing.T) {
+	ffmpeg, calls := countingFFmpeg(t)
+	g := New(ffmpeg, slog.New(slog.DiscardHandler))
+	g.SetAll(context.Background(), Off, nil)
+	if n := runs(t, calls); n != 0 {
+		t.Fatalf("%d ffmpeg runs while everything is off, want none", n)
+	}
+}
+
+func TestSetCamerasProbesOnlyWhatIsNotInUse(t *testing.T) {
+	ctx := context.Background()
+	dev, sys := fakeDrm(t)
+	ffmpeg, calls := countingFFmpeg(t)
+	g := New(ffmpeg, slog.New(slog.DiscardHandler))
+	g.dev, g.sys = dev, sys
+
+	g.SetAll(ctx, NVIDIA, nil)
+	first := runs(t, calls)
+	if first == 0 {
+		t.Fatal("the default card was not probed")
+	}
+
+	// NVIDIA is already in use, so a camera joining it probes nothing.
+	g.SetCameras(ctx, map[string]string{"yard": NVIDIA})
+	if n := runs(t, calls); n != first {
+		t.Fatalf("%d ffmpeg runs after adding a camera to the card in use, want %d", n, first)
+	}
+
+	// AMD is new.
+	g.SetCameras(ctx, map[string]string{"yard": AMD})
+	second := runs(t, calls)
+	if second <= first {
+		t.Fatalf("%d ffmpeg runs after choosing a new card, want more than %d", second, first)
+	}
+
+	// The same choices again do nothing, and tell nobody.
+	changed := g.Changed()
+	g.SetCameras(ctx, map[string]string{"yard": AMD})
+	if closed(changed) {
+		t.Fatal("Changed closed though the choices stayed the same")
+	}
+	if n := runs(t, calls); n != second {
+		t.Fatalf("%d ffmpeg runs after the same choices again, want %d", n, second)
+	}
+}
+
+func TestSetCamerasClearsOnlyTheChangedCamerasFailure(t *testing.T) {
+	ctx := context.Background()
+	g := workingGPU(t)
+	dev, sys := fakeDrm(t)
+	g.dev, g.sys = dev, sys
+	g.Failed("yard", errors.New("yard broke"))
+	g.Failed("door", errors.New("door broke"))
+
+	g.SetCameras(ctx, map[string]string{"yard": AMD})
+	fb := g.Status().Fallbacks
+	if len(fb) != 1 || fb[0].Camera != "door" || !strings.Contains(fb[0].Reason, "door broke") {
+		t.Fatalf("fallbacks = %+v, want only door", fb)
+	}
+	if g.Decoder(ctx, "yard") == nil {
+		t.Fatal("the camera whose choice changed did not get its new card")
+	}
+	if g.Decoder(ctx, "door") != nil {
+		t.Fatal("the failure of another camera was cleared too")
+	}
+
+	// Setting the default again clears them all.
+	g.Set(ctx, NVIDIA)
+	if fb := g.Status().Fallbacks; len(fb) != 0 {
+		t.Fatalf("fallbacks after Set = %+v, want none", fb)
+	}
+	if g.Decoder(ctx, "door") == nil {
+		t.Fatal("door did not get the card back")
+	}
+}
+
+func TestDecoderKeepsTheOldChoiceWhileACardIsTried(t *testing.T) {
+	dir := t.TempDir()
+	gate, started := filepath.Join(dir, "gate"), filepath.Join(dir, "started")
+	ffmpeg := fakeFFmpeg(t, "cuda vaapi", `cat > /dev/null
+if [ -f `+gate+` ]; then
+	touch `+started+`
+	while [ -f `+gate+` ]; do sleep 0.01; done
+fi
+case " $* " in
+*" rawvideo "*)
+	dd if=/dev/zero bs=86400 count=1 2>/dev/null
+	;;
+*)
+	printf 'encoded video'
+	;;
+esac
+exit 0
+`)
+	g := New(ffmpeg, slog.New(slog.DiscardHandler))
+	g.Set(context.Background(), NVIDIA)
+	old := g.Decoder(context.Background(), "yard")
+	if old == nil {
+		t.Fatal("the first card did not work")
+	}
+	g.dev, g.sys = fakeDrm(t) // so that the AMD card has a render node to try
+
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.SetAll(context.Background(), AMD, nil)
+	}()
+	waitFor(t, "the new card to be probed", func() bool { _, err := os.Stat(started); return err == nil })
+
+	// The probe is stuck, but the camera still gets what is in use.
+	if now := g.Decoder(context.Background(), "yard"); !now.Same(old) {
+		t.Fatalf("Decoder answered %v while %v was still in use", now, old)
+	}
+
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+}
+
+func TestStatusShowsTheDefaultAndTheCamerasChoices(t *testing.T) {
+	ctx := context.Background()
+	dev, sys := fakeDrm(t)
+	g := New(working(t), slog.New(slog.DiscardHandler))
+	g.dev, g.sys = dev, sys
+	g.SetAll(ctx, NVIDIA, map[string]string{"yard": AMD, "door": ""})
+
+	s := g.Status()
+	if s.Mode != NVIDIA || s.Device != "NVIDIA (CUDA)" || !s.Active {
+		t.Fatalf("status = %+v, want the default NVIDIA card", s)
+	}
+	if len(s.Own) != 1 || s.Own["yard"] != AMD {
+		t.Fatalf("own = %v, want only yard on AMD", s.Own)
+	}
+	if c := s.Choices[NVIDIA]; !c.Active || c.Device != "NVIDIA (CUDA)" {
+		t.Fatalf("choices[nvidia] = %+v", c)
+	}
+	if c := s.Choices[AMD]; !c.Active || c.Device != "AMD (VAAPI, renderD130)" {
+		t.Fatalf("choices[amd] = %+v", c)
+	}
+}
+
+func TestDeviceSame(t *testing.T) {
+	amd := &Device{Vendor: AMD, Node: "/dev/dri/renderD130"}
+	for _, c := range []struct {
+		name string
+		a, b *Device
+		want bool
+	}{
+		{"both CPU", nil, nil, true},
+		{"CPU and card", nil, &Device{Vendor: NVIDIA}, false},
+		{"card and CPU", &Device{Vendor: NVIDIA}, nil, false},
+		{"the same card", amd, &Device{Vendor: AMD, Node: "/dev/dri/renderD130"}, true},
+		{"another node", amd, &Device{Vendor: AMD, Node: "/dev/dri/renderD128"}, false},
+		{"another vendor", amd, &Device{Vendor: NVIDIA}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := c.a.Same(c.b); got != c.want || c.b.Same(c.a) != c.want {
+				t.Fatalf("Same = %v and %v, want %v", c.a.Same(c.b), c.b.Same(c.a), c.want)
+			}
+		})
+	}
+}

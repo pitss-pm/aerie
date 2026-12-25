@@ -45,6 +45,11 @@ func (d *Device) String() string {
 	return names[d.Vendor] + " (VAAPI, " + filepath.Base(d.Node) + ")"
 }
 
+// Same tells whether d and o are one card, or both the CPU.
+func (d *Device) Same(o *Device) bool {
+	return d == o || d != nil && o != nil && *d == *o
+}
+
 // api is ffmpeg's name for how the card is reached.
 func (d *Device) api() string {
 	if d.Vendor == NVIDIA {

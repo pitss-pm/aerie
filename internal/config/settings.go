@@ -254,6 +254,9 @@ type CameraSetting struct {
 	Audio *bool `yaml:"audio,omitempty"`
 	// Sound overrides sound detection; nil follows the configuration.
 	Sound *SoundDetection `yaml:"sound_detection,omitempty"`
+	// GPU overrides the graphics card; nil follows the configuration, and an
+	// empty one the choice for all cameras.
+	GPU *string `yaml:"gpu,omitempty"`
 }
 
 // Apply sets the cameras of p that it knows.
@@ -272,6 +275,9 @@ func ApplyCameras(set map[string]CameraSetting, p *PoolConfig) {
 		}
 		if s.Sound != nil {
 			cam.SoundDetection = *s.Sound
+		}
+		if s.GPU != nil {
+			cam.GPU = *s.GPU
 		}
 		p.Cameras[name] = cam
 	}

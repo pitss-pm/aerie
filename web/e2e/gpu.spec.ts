@@ -1,5 +1,5 @@
 // The Graphics card card on Settings > Features: the API is mocked so the
-// status, the saved mode and the fallback reason can be checked exactly.
+// status, the saved choices and the fallback reason can be checked exactly.
 import { expect, test, type Page } from "@playwright/test";
 
 type SavedRequest = { method: string; path: string; body: unknown };
@@ -18,6 +18,9 @@ function gpuStatus(overrides: Record<string, unknown> = {}) {
     device: "CPU",
     active: false,
     encodes: false,
+    own: {},
+    choices: {},
+    all_cameras: ["front", "garden"],
     cameras: [],
     fallbacks: [],
     ...overrides,
@@ -84,13 +87,20 @@ function gpuCard(page: Page) {
 }
 
 async function pickMode(page: Page, option: string) {
-  await page.getByRole("combobox", { name: "Decode video on", exact: true }).click();
+  await page.getByRole("combobox", { name: "Default for all cameras", exact: true }).click();
   await page.locator(".ant-select-item-option").filter({ hasText: option }).first().click();
 }
 
 test("Features shows what the graphics card is doing", async ({ page }) => {
   const state: State = {
-    gpu: gpuStatus({ mode: "nvidia", active: true, encodes: true, device: "NVIDIA (CUDA)", cameras: ["front", "garden"] }),
+    gpu: gpuStatus({
+      mode: "nvidia",
+      active: true,
+      encodes: true,
+      device: "NVIDIA (CUDA)",
+      choices: { nvidia: { device: "NVIDIA (CUDA)", active: true, encodes: true } },
+      cameras: ["front", "garden"],
+    }),
     requests: [],
   };
   await mockApi(page, state);
@@ -98,34 +108,43 @@ test("Features shows what the graphics card is doing", async ({ page }) => {
 
   const card = gpuCard(page);
   await expect(card).toBeVisible();
-  await expect(card.getByText("NVIDIA (CUDA), analysing 2 cameras")).toBeVisible();
-  await expect(card.getByText("GPU", { exact: true })).toBeVisible();
+  await expect(card.getByText("NVIDIA (CUDA)")).toHaveCount(2);
+  await expect(card.getByText("GPU", { exact: true })).toHaveCount(2);
 });
 
 test("choosing NVIDIA and Apply sends the mode and says it is in use", async ({ page }) => {
   const state: State = {
     gpu: gpuStatus(),
-    after: gpuStatus({ mode: "nvidia", active: true, encodes: true, device: "NVIDIA (CUDA)" }),
+    after: gpuStatus({
+      mode: "nvidia",
+      active: true,
+      encodes: true,
+      device: "NVIDIA (CUDA)",
+      choices: { nvidia: { device: "NVIDIA (CUDA)", active: true, encodes: true } },
+    }),
     requests: [],
   };
   await mockApi(page, state);
   await page.goto("/aerie/#/settings?tab=features");
 
   const card = gpuCard(page);
-  await expect(card.getByText("No graphics card is used")).toBeVisible();
+  await expect(card.getByText("Off (CPU)").first()).toBeVisible();
   await pickMode(page, "NVIDIA");
   await card.getByRole("button", { name: "Apply" }).click();
 
   await expect(card.getByText("Saved and in use.")).toBeVisible();
   expect(state.requests.filter((r) => r.path === "/api/aerie/settings/gpu")).toEqual([
-    { method: "PUT", path: "/api/aerie/settings/gpu", body: { mode: "nvidia" } },
+    { method: "PUT", path: "/api/aerie/settings/gpu", body: { mode: "nvidia", cameras: {} } },
   ]);
 });
 
 test("Features shows why the card fell back to the CPU", async ({ page }) => {
   const state: State = {
     gpu: gpuStatus(),
-    after: gpuStatus({ mode: "nvidia", reason: "NVIDIA driver is not visible" }),
+    after: gpuStatus({
+      mode: "nvidia",
+      choices: { nvidia: { device: "CPU", active: false, reason: "NVIDIA driver is not visible", encodes: false } },
+    }),
     requests: [],
   };
   await mockApi(page, state);
@@ -135,6 +154,29 @@ test("Features shows why the card fell back to the CPU", async ({ page }) => {
   await pickMode(page, "NVIDIA");
   await card.getByRole("button", { name: "Apply" }).click();
 
-  await expect(card.getByText("Video is decoded on the CPU: NVIDIA driver is not visible")).toBeVisible();
-  await expect(card.getByText("Saved, but the graphics card cannot be used, so the CPU does the work.")).toBeVisible();
+  await expect(card.getByText("NVIDIA cannot be used: NVIDIA driver is not visible")).toBeVisible();
+  await expect(card.getByText("Saved, but a graphics card cannot be used, so the CPU does its work.")).toBeVisible();
+});
+
+test("choosing one camera's card sends only that camera", async ({ page }) => {
+  const state: State = {
+    gpu: gpuStatus(),
+    after: gpuStatus({
+      own: { front: "nvidia" },
+      choices: { nvidia: { device: "NVIDIA (CUDA)", active: true, encodes: true } },
+    }),
+    requests: [],
+  };
+  await mockApi(page, state);
+  await page.goto("/aerie/#/settings?tab=features");
+
+  const card = gpuCard(page);
+  await page.getByRole("combobox", { name: "Decode front on", exact: true }).click();
+  await page.locator(".ant-select-item-option").filter({ hasText: "NVIDIA" }).first().click();
+  await card.getByRole("button", { name: "Apply" }).click();
+
+  await expect(card.getByText("Saved and in use.")).toBeVisible();
+  expect(state.requests.filter((r) => r.path === "/api/aerie/settings/gpu")).toEqual([
+    { method: "PUT", path: "/api/aerie/settings/gpu", body: { mode: "off", cameras: { front: "nvidia" } } },
+  ]);
 });

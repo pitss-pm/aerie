@@ -56,6 +56,7 @@ type Node struct {
 	mesh      *mesh.Mesh
 	hasFFmpeg bool
 	gpu       *hwaccel.GPU
+	gpuMu     sync.Mutex // serialises followGPU
 	apiPort   int
 
 	poolCh chan struct{}
@@ -211,7 +212,7 @@ func (n *Node) Run(ctx context.Context) error {
 	upCtx, stopUploads := context.WithCancel(context.Background())
 	defer stopUploads()
 	go n.up.Run(upCtx)
-	go n.gpu.Set(ctx, n.cfg.Node.GPU)
+	go n.gpu.SetAll(ctx, n.cfg.Node.GPU, gpuChoices(n.Pool()))
 	go n.gov.Run(ctx)
 	go n.store.Run(ctx)
 	go n.sys.Run(ctx)
@@ -401,7 +402,7 @@ func (n *Node) reconcile() {
 
 	for _, name := range pool.CameraNames() {
 		cam := pool.Cameras[name]
-		key := cameraKey(cam)
+		key := runnerKey(cam)
 		r, running := n.running[name]
 		if assign[name] != self {
 			continue
@@ -490,6 +491,12 @@ func (n *Node) stopLocked(name string, r *camRunner, why string) {
 	n.log.Info("camera released", "camera", name, "reason", why)
 	n.stopping[name] = r.done
 	r.cancel() // its ring keeps uploading what is buffered
+}
+
+// runnerKey is cameraKey without what a running camera takes over by itself.
+func runnerKey(c config.CameraConfig) string {
+	c.GPU = ""
+	return cameraKey(c)
 }
 
 func cameraKey(c config.CameraConfig) string {
@@ -623,6 +630,7 @@ func (n *Node) applyPool(p *config.PoolConfig) error {
 	n.mu.Lock()
 	n.pool = p
 	n.mu.Unlock()
+	go n.followGPU()
 	n.keep(p)
 	n.recordCameras(p)
 	n.log.Info("pool updated", "version", p.Version, "cameras", len(p.CameraNames()))

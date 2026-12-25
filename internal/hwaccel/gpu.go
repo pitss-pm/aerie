@@ -1,9 +1,11 @@
 package hwaccel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,25 +21,37 @@ const (
 	patience = 30 * time.Second
 )
 
-// GPU decides which cameras use the graphics card. A nil GPU is always off.
+// GPU decides which cameras use a graphics card. There is a choice for all
+// cameras, and each can have its own. A nil GPU is always off.
 type GPU struct {
 	ffmpeg   string
 	log      *slog.Logger
 	dev, sys string // where render nodes and their vendors are listed
 
-	setting sync.Mutex // one Set at a time
+	setting sync.Mutex // one change at a time
 
-	mu       sync.Mutex
-	mode     string
-	device   *Device // nil while the CPU is used
-	encodes  bool
-	reason   string // why the CPU is used though a card was asked for
-	noEncode string // why the card does not encode
-	ready    chan struct{}
-	isReady  bool
-	changed  chan struct{}
-	using    map[string]int
-	failed   map[string]failure
+	mu      sync.Mutex
+	mode    string            // for cameras without a choice of their own
+	own     map[string]string // the choices of single cameras
+	found   map[string]Choice // what came of trying each choice in use
+	ready   chan struct{}
+	isReady bool
+	changed chan struct{}
+	using   map[string]int
+	failed  map[string]failure
+}
+
+// Choice is what came of trying a mode.
+type Choice struct {
+	device *Device // nil while the CPU is used
+	// Device is what ffmpeg uses, "CPU" when that is no card.
+	Device string `json:"device"`
+	Active bool   `json:"active"`
+	// Reason says why no card is used though one was asked for.
+	Reason string `json:"reason,omitempty"`
+	// Encodes tells whether the card also makes H.264, and EncodeReason why not.
+	Encodes      bool   `json:"encodes"`
+	EncodeReason string `json:"encode_reason,omitempty"`
 }
 
 type failure struct {
@@ -48,41 +62,79 @@ type failure struct {
 // New returns a GPU that is off until Set is called.
 func New(ffmpeg string, log *slog.Logger) *GPU {
 	return &GPU{ffmpeg: ffmpeg, log: log, dev: "/dev/dri", sys: "/sys/class/drm", mode: Off,
-		ready: make(chan struct{}), changed: make(chan struct{}), using: map[string]int{}, failed: map[string]failure{}}
+		own: map[string]string{}, found: map[string]Choice{}, ready: make(chan struct{}), changed: make(chan struct{}), using: map[string]int{}, failed: map[string]failure{}}
 }
 
-// Set chooses the card and tries it, which takes a few seconds. Those using
-// the old one are told through Changed once the answer is known. Setting the
-// same mode again tries again.
-func (g *GPU) Set(ctx context.Context, mode string) {
+// Set makes the choice for all cameras that have none of their own, and tries
+// the cards in use again.
+func (g *GPU) Set(ctx context.Context, mode string) { g.SetAll(ctx, mode, nil) }
+
+// SetAll is Set together with the choices of single cameras, by name; nil keeps
+// those. Trying a card takes a few seconds. What was in use stays so until the
+// answer is known, and Changed tells of it.
+func (g *GPU) SetAll(ctx context.Context, mode string, own map[string]string) {
+	g.setting.Lock()
+	defer g.setting.Unlock()
 	if mode == "" {
 		mode = Off
 	}
+	g.mu.Lock()
+	if own == nil {
+		own = g.own
+	}
+	if !g.isReady {
+		g.mode = mode // so that Status tells what is being tried
+	}
+	g.mu.Unlock()
+	g.apply(ctx, mode, own, true)
+}
+
+// SetCameras changes the choices of single cameras. Only cards that were not in
+// use before are tried, and other cameras go on undisturbed.
+func (g *GPU) SetCameras(ctx context.Context, own map[string]string) {
 	g.setting.Lock()
 	defer g.setting.Unlock()
 	g.mu.Lock()
-	g.mode = mode
+	mode, same := g.mode, maps.Equal(g.own, own)
 	g.mu.Unlock()
-	var device *Device
-	var encodes bool
-	var reason, noEncode string
-	if mode != Off {
-		device, reason = g.find(ctx, mode)
+	if !same {
+		g.apply(ctx, mode, own, false)
 	}
-	if device != nil {
-		err := probeEncode(ctx, g.ffmpeg, device)
-		if encodes = err == nil; !encodes {
-			noEncode = err.Error()
+}
+
+// apply is called with g.setting held.
+func (g *GPU) apply(ctx context.Context, mode string, own map[string]string, again bool) {
+	g.mu.Lock()
+	was := g.found
+	g.mu.Unlock()
+	found := map[string]Choice{}
+	for _, m := range append(slices.Sorted(maps.Values(own)), mode) {
+		if _, done := found[m]; done || m == "" || m == Off {
+			continue
 		}
-		g.log.Info("ffmpeg uses the graphics card", "device", device.String(), "encodes", encodes)
-	} else if mode != Off {
-		g.log.Warn("the graphics card cannot be used, so ffmpeg uses the CPU", "gpu", mode, "reason", reason)
+		if c, known := was[m]; known && !again {
+			found[m] = c
+		} else {
+			found[m] = g.try(ctx, m)
+		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	same := g.isReady && g.device == nil && device == nil
-	g.device, g.encodes, g.reason, g.noEncode = device, encodes, reason, noEncode
-	g.failed = map[string]failure{}
+	for camera := range g.failed {
+		if again || g.own[camera] != own[camera] {
+			delete(g.failed, camera)
+		}
+	}
+	idle := func(l map[string]Choice) bool {
+		for _, c := range l {
+			if c.Active {
+				return false
+			}
+		}
+		return true
+	}
+	same := g.isReady && idle(was) && idle(found)
+	g.mode, g.own, g.found = mode, maps.Clone(own), found
 	if !g.isReady {
 		g.isReady = true
 		close(g.ready)
@@ -91,6 +143,22 @@ func (g *GPU) Set(ctx context.Context, mode string) {
 		close(g.changed)
 		g.changed = make(chan struct{})
 	}
+}
+
+// try looks for a card that works.
+func (g *GPU) try(ctx context.Context, mode string) Choice {
+	device, reason := g.find(ctx, mode)
+	c := Choice{device: device, Device: device.String(), Active: device != nil, Reason: reason}
+	if device == nil {
+		g.log.Warn("the graphics card cannot be used, so ffmpeg uses the CPU", "gpu", mode, "reason", reason)
+		return c
+	}
+	err := probeEncode(ctx, g.ffmpeg, device)
+	if c.Encodes = err == nil; !c.Encodes {
+		c.EncodeReason = err.Error()
+	}
+	g.log.Info("ffmpeg uses the graphics card", "device", c.Device, "encodes", c.Encodes)
+	return c
 }
 
 // find returns the first card that works, or why there is none.
@@ -137,13 +205,15 @@ func (g *GPU) pick(ctx context.Context, camera string, encode bool) *Device {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if encode && !g.encodes || time.Now().Before(g.failed[camera].until) {
+	choice := g.found[cmp.Or(g.own[camera], g.mode)]
+	if encode && !choice.Encodes || time.Now().Before(g.failed[camera].until) {
 		return nil
 	}
-	return g.device
+	return choice.device
 }
 
-// Changed is closed when another card, or none, is to be used.
+// Changed is closed when some camera may have to use another card, or none. Ask
+// Decoder whether it is this one.
 func (g *GPU) Changed() <-chan struct{} {
 	if g == nil {
 		return nil
@@ -185,16 +255,14 @@ func (g *GPU) Using(camera string) (done func()) {
 
 // Status is what the UI shows.
 type Status struct {
+	// Mode is the choice for all cameras, and Choice what came of it.
 	Mode     string `json:"mode"`
 	Checking bool   `json:"checking"`
-	// Device is what ffmpeg uses, "CPU" when that is no card.
-	Device string `json:"device"`
-	Active bool   `json:"active"`
-	// Reason says why no card is used though one was asked for.
-	Reason string `json:"reason,omitempty"`
-	// Encodes tells whether the card also makes H.264, and EncodeReason why not.
-	Encodes      bool   `json:"encodes"`
-	EncodeReason string `json:"encode_reason,omitempty"`
+	Choice
+	// Own are the choices of single cameras, and Choices what came of every
+	// mode in use.
+	Own     map[string]string `json:"own"`
+	Choices map[string]Choice `json:"choices"`
 	// Cameras are those on the card now, and Fallbacks those it failed.
 	Cameras   []string   `json:"cameras"`
 	Fallbacks []Fallback `json:"fallbacks"`
@@ -210,8 +278,14 @@ type Fallback struct {
 func (g *GPU) Status() Status {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	s := Status{Mode: g.mode, Checking: !g.isReady, Device: g.device.String(), Active: g.device != nil, Reason: g.reason,
-		Encodes: g.encodes, EncodeReason: g.noEncode, Cameras: []string{}, Fallbacks: []Fallback{}}
+	s := Status{Mode: g.mode, Checking: !g.isReady, Choice: g.found[g.mode], Own: map[string]string{}, Choices: maps.Clone(g.found),
+		Cameras: []string{}, Fallbacks: []Fallback{}}
+	s.Device = s.device.String()
+	for camera, mode := range g.own {
+		if mode != "" {
+			s.Own[camera] = mode
+		}
+	}
 	for camera := range g.using {
 		s.Cameras = append(s.Cameras, camera)
 	}

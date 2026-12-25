@@ -5,12 +5,23 @@ unless you turn it on, and whatever the card cannot do is done by the CPU.
 
 ```yaml
 node:
-  gpu: auto   # off (default), auto, nvidia, amd or intel
+  gpu: nvidia       # for all cameras: off (default), auto, nvidia, amd or intel
+pool:
+  cameras:
+    porch:
+      gpu: "off"    # this one's own choice; leave it out to follow node.gpu
 ```
 
-Settings > Features > Graphics card has the same choice, says what is in use,
-and wins over the file once saved. `auto` takes the first that works of NVIDIA,
-AMD and Intel. In a mesh, each node has its own choice.
+Settings > Features > Graphics card has the same choices, says what each camera
+uses, and wins over the file once saved. So a single camera can be tried on the
+card while the rest stay off, or be left out while the rest use it. Changing a
+choice does not reconnect a camera or interrupt its recording, and leaves the
+analysis of the others alone.
+
+`auto` takes the first that works of NVIDIA, AMD and Intel. In a mesh, `node.gpu`
+belongs to each device and a camera's own choice goes with the camera. Update all
+devices before giving a camera its own choice: older versions do not know `gpu`
+on a camera and refuse the shared camera list.
 
 | Work | With a card |
 |---|---|

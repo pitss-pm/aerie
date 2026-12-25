@@ -332,10 +332,17 @@ func (t *Tracker) decode(ctx context.Context, cfg config.MotionConfig, d *Detect
 	cancel := func() { stop(nil) }
 	defer cancel()
 	go func() {
-		select {
-		case <-changed:
-			stop(errChanged)
-		case <-ctx.Done():
+		for {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				return
+			}
+			changed = t.gpu.Changed()
+			if !t.gpu.Decoder(ctx, camera).Same(dev) {
+				stop(errChanged)
+				return
+			}
 		}
 	}()
 	cmd := exec.CommandContext(ctx, ffmpeg, decodeArgs(cfg, dev)...)
