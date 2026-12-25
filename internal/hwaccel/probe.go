@@ -78,20 +78,26 @@ func try(ctx context.Context, ffmpeg string, args []string) ([]byte, error) {
 	return out.Bytes(), complaint.Explain(err)
 }
 
-// Complaint keeps the first things ffmpeg says: when a card fails, those name
-// the cause and what follows only repeats that it failed.
+// Complaint keeps the first and the last things ffmpeg says. When a card cannot
+// be opened the first name the cause, and when it fails at work the last do.
 type Complaint struct {
-	mu sync.Mutex
-	b  []byte
+	mu          sync.Mutex
+	first, last []byte
 }
+
+// complaintPart is how much is kept of each end.
+const complaintPart = 1024
 
 func (c *Complaint) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if room := 2048 - len(c.b); room > 0 {
-		c.b = append(c.b, p[:min(room, len(p))]...)
+	n := len(p)
+	head := min(complaintPart-len(c.first), n)
+	c.first = append(c.first, p[:head]...)
+	if c.last = append(c.last, p[head:]...); len(c.last) > complaintPart {
+		c.last = bytes.Clone(c.last[len(c.last)-complaintPart:])
 	}
-	return len(p), nil
+	return n, nil
 }
 
 var (
@@ -107,6 +113,8 @@ var (
 		{"vaInitialize failed", "the card's VAAPI driver is missing or does not know this card"},
 		{"OpenEncodeSessionEx failed", "the driver allows no more encoding sessions, or is too old"},
 		{"CUDA_ERROR_OUT_OF_MEMORY", "the graphics card is out of memory"},
+		{"Invalid output format nv12", "the card gives pictures that are not 8-bit, which is not supported"},
+		{"hardware accelerator failed to decode", "the card could not decode a picture; the camera's video may be damaged"},
 	}
 )
 
@@ -117,11 +125,21 @@ func (c *Complaint) Explain(err error) error {
 		return nil
 	}
 	c.mu.Lock()
-	said := strings.ToValidUTF8(string(c.b), "")
+	said := strings.ToValidUTF8(string(c.first)+string(c.last), "")
 	c.mu.Unlock()
 	first := ""
+	var lines []string
 	for line := range strings.Lines(said) {
-		line = strings.TrimSpace(speaker.ReplaceAllString(line, ""))
+		lines = append(lines, redact.String(strings.TrimSpace(speaker.ReplaceAllString(line, ""))))
+	}
+	for _, h := range hints {
+		for _, line := range lines {
+			if strings.Contains(line, h.says) {
+				return fmt.Errorf("%s (%s)", h.hint, line)
+			}
+		}
+	}
+	for _, line := range lines {
 		if telling.MatchString(line) {
 			first = line
 			break
@@ -130,12 +148,6 @@ func (c *Complaint) Explain(err error) error {
 	}
 	if first == "" {
 		return err
-	}
-	first = redact.String(first)
-	for _, h := range hints {
-		if strings.Contains(said, h.says) {
-			return fmt.Errorf("%s (%s)", h.hint, first)
-		}
 	}
 	return errors.New(first)
 }

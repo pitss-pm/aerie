@@ -461,18 +461,21 @@ func TestDecoderWaitsForTheFirstSet(t *testing.T) {
 	}
 }
 
-func TestComplaintKeepsTheStart(t *testing.T) {
+func TestComplaintKeepsBothEnds(t *testing.T) {
 	var c Complaint
 	line := "decoder: rtsp://user:secret@camera/stream is not reachable\n"
 	long := line + strings.Repeat("and then it only repeated that it failed\n", 100)
-	if _, err := c.Write([]byte(long)); err != nil {
-		t.Fatal(err)
+	if n, err := c.Write([]byte(long)); n != len(long) || err != nil {
+		t.Fatalf("Write = %d, %v, want %d, nil", n, err, len(long))
 	}
-	if len(c.b) != 2048 {
-		t.Fatalf("kept %d bytes, want 2048", len(c.b))
+	if len(c.first) != complaintPart || len(c.last) != complaintPart {
+		t.Fatalf("kept %d and %d bytes, want %d at each end", len(c.first), len(c.last), complaintPart)
 	}
-	if !bytes.HasPrefix(c.b, []byte("decoder: ")) {
-		t.Fatalf("did not keep the first bytes: %q", c.b[:20])
+	if string(c.first) != long[:complaintPart] {
+		t.Fatalf("first = %q, want the start %q", c.first, long[:complaintPart])
+	}
+	if string(c.last) != long[len(long)-complaintPart:] {
+		t.Fatalf("last = %q, want the end %q", c.last, long[len(long)-complaintPart:])
 	}
 	got := c.Explain(errors.New("ffmpeg failed")).Error()
 	if strings.Contains(got, "secret") || !strings.Contains(got, "rtsp://*:*@camera/stream") {
@@ -480,5 +483,63 @@ func TestComplaintKeepsTheStart(t *testing.T) {
 	}
 	if c.Explain(nil) != nil {
 		t.Fatal("Explain made an error out of none")
+	}
+}
+
+func TestComplaintFindsACauseAtTheEnd(t *testing.T) {
+	var c Complaint
+	noise := strings.Repeat("Could not find ref with POC 24\n", 200) // over 5 KB
+	cause := "[hevc @ 0x1] hardware accelerator failed to decode picture\n"
+	if n, err := c.Write([]byte(noise + cause)); n != len(noise+cause) || err != nil {
+		t.Fatalf("Write = %d, %v, want %d, nil", n, err, len(noise+cause))
+	}
+	got := c.Explain(errors.New("ffmpeg failed")).Error()
+	if !strings.Contains(got, "the camera's video may be damaged") {
+		t.Fatalf("Explain = %q, want the damaged video hint", got)
+	}
+}
+
+func TestComplaintExplainsANon8BitPicture(t *testing.T) {
+	var c Complaint
+	line := "[hwdownload @ 0x1] Invalid output format nv12 for hwframe download.\n"
+	if n, err := c.Write([]byte(line)); n != len(line) || err != nil {
+		t.Fatalf("Write = %d, %v, want %d, nil", n, err, len(line))
+	}
+	got := c.Explain(errors.New("ffmpeg failed")).Error()
+	if !strings.Contains(got, "not 8-bit") {
+		t.Fatalf("Explain = %q, want the 8-bit hint", got)
+	}
+}
+
+func TestComplaintKeepsTheSameBytesHoweverWritten(t *testing.T) {
+	input := make([]byte, 5000)
+	for i := range input {
+		input[i] = byte('a' + i%26)
+	}
+	var one Complaint
+	if n, err := one.Write(input); n != len(input) || err != nil {
+		t.Fatalf("one Write = %d, %v, want %d, nil", n, err, len(input))
+	}
+	for _, size := range []int{1, 7, 512, 1024} {
+		var many Complaint
+		for i := 0; i < len(input); i += size {
+			p := input[i:min(i+size, len(input))]
+			if n, err := many.Write(p); n != len(p) || err != nil {
+				t.Fatalf("Write of %d bytes = %d, %v, want %d, nil", len(p), n, err, len(p))
+			}
+		}
+		if !bytes.Equal(one.first, many.first) || !bytes.Equal(one.last, many.last) {
+			t.Fatalf("writes of %d bytes kept different bytes than one write", size)
+		}
+	}
+}
+
+func TestComplaintWriteTakesEverything(t *testing.T) {
+	var c Complaint
+	for _, size := range []int{0, 1, 1000, 1023, 1024, 1025, 2048, 5000} {
+		p := bytes.Repeat([]byte("x"), size)
+		if n, err := c.Write(p); n != size || err != nil {
+			t.Errorf("Write of %d bytes = %d, %v, want %d, nil", size, n, err, size)
+		}
 	}
 }
