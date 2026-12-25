@@ -95,14 +95,21 @@ Every 15 minutes unknown clusters that are at least
 are merged, into each other or into a named person. Named people are never
 merged with each other. A merge cannot be undone.
 
-Founding faces are all below the match threshold to each other, so comparing
-them alone would merge little. Each person therefore also keeps up to 6 later
-looks (one byte per value). Two entries are compared as the best similarity of
-a founding face of either to a founding face or later look of the other. Each
-cluster folded away must be that alike to the one it joins, so look-alikes do
-not chain. The survivor is the named person, else the cluster with the most
-faces. It takes over the counts, cameras, events and observations, and the
-founding face of the other, which later faces are matched against too.
+A face that is at least `people_min_similarity` alike to a founding face joins
+that person when it is seen, so single faces have little left to merge at a
+higher threshold. Each person therefore also keeps up to 6 later looks (one
+byte per value), and two people are compared by the average of all the faces
+kept of them: founding faces, those taken over in merges, and later looks. An
+average evens out poor pictures, where a best single match would let one poor
+picture join strangers. The most alike two are merged first and then compared
+as one. The survivor is the named person, else the cluster with the most faces.
+It takes over the counts, cameras, events and observations, and the founding
+face of the other, which later faces are matched against too.
+
+On one home's library of 248 unnamed clusters nothing reached 0.75 by the best
+single match. By averages 0.75 merged 53, of which 70% had been seen in one
+event with the cluster they joined, against 3% of all pairs; 0.70 merged about
+130, of which 62% had.
 
 Clusters saved before this have no later looks until they are seen again.
 
