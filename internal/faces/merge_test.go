@@ -1,6 +1,7 @@
 package faces
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,19 +22,52 @@ func recognizeOne(t *testing.T, lib *Library, camera, eventID string, at time.Ti
 	return m[0].PersonID
 }
 
+// keptFaces is every face merging compares of p: its founding face, those
+// taken over from merges, and later looks.
+func keptFaces(p *person) []Descriptor {
+	out := []Descriptor{p.Embedding}
+	out = append(out, p.Aliases...)
+	for _, s := range p.Samples {
+		out = append(out, s.unpack())
+	}
+	return out
+}
+
+// meanFace adds the kept faces of p, each normalised, the way merging does.
+func meanFace(p *person) Descriptor {
+	sum := make(Descriptor, len(p.Embedding))
+	for _, d := range keptFaces(p) {
+		if len(d) != len(sum) {
+			continue
+		}
+		var norm float64
+		for _, v := range d {
+			norm += float64(v) * float64(v)
+		}
+		if norm == 0 {
+			continue
+		}
+		inv := float32(1 / math.Sqrt(norm))
+		for i, v := range d {
+			sum[i] += v * inv
+		}
+	}
+	return sum
+}
+
 // Two unknown clusters whose founding faces are not alike enough merge when a
-// later look of one is alike to the other.
+// later look of one lifts their average over the threshold.
 func TestMergeSimilarMergesUnknownsByLaterSample(t *testing.T) {
 	lib := NewLibrary("")
 	at := time.Unix(10000, 0).UTC()
-	a, b, c := vec(1, 0, 0), vec(0.6, 0.8, 0), vec(0.8660254, 0.5, 0)
+	a, b, c := vec(1, 0, 0), vec(0.6427876, 0.7660444, 0), vec(0.8660254, 0.5, 0)
 	if Similarity(a.Embedding, b.Embedding) >= 0.75 {
 		t.Fatal("test anchors are already above the merge threshold")
 	}
 	idA := recognizeOne(t, lib, "yard", "e1", at, 0.70, a)
 	idB := recognizeOne(t, lib, "door", "e2", at.Add(time.Second), 0.99, b)
 	// c is closest to b, so it becomes one of b's later looks instead of a
-	// new cluster, while staying well below the "same face" cutoff.
+	// new cluster, while staying below the "same face" cutoff.
 	if id := recognizeOne(t, lib, "gate", "e3", at.Add(2*time.Second), 0.70, c); id != idB {
 		t.Fatalf("later look joined %s, want %s", id, idB)
 	}
@@ -91,13 +125,15 @@ func TestMergeSimilarNeverMergesNamedPeople(t *testing.T) {
 }
 
 // A run of look-alikes does not chain strangers together: c is alike to b and
-// b to a, but c is not alike enough to a to follow b in one run.
+// b to a, but after a and b merge, c is not alike enough to their average to
+// follow b in one run.
 func TestMergeSimilarDoesNotChain(t *testing.T) {
 	lib := NewLibrary("")
 	at := time.Unix(10300, 0).UTC()
-	a, b, c := vec(1, 0), vec(0.8, 0.6), vec(0.28, 0.96)
-	if Similarity(b.Embedding, c.Embedding) < 0.75 || Similarity(a.Embedding, c.Embedding) >= 0.75 {
-		t.Fatal("test vectors do not describe a chain")
+	a, b, c := vec(1, 0), vec(0.9396926, 0.3420201), vec(0.5735764, 0.8191520)
+	if Similarity(b.Embedding, c.Embedding) < 0.75 || Similarity(a.Embedding, c.Embedding) >= 0.75 ||
+		Similarity(a.Embedding, b.Embedding) <= Similarity(b.Embedding, c.Embedding) {
+		t.Fatal("test vectors do not describe a chain with a-b the most alike")
 	}
 	idA := recognizeOne(t, lib, "cam", "e1", at, 0.99, a)
 	idB := recognizeOne(t, lib, "cam", "e2", at.Add(time.Second), 0.99, b)
@@ -227,5 +263,158 @@ func TestMergeSimilarAliasMatchesMergedAwayAnchor(t *testing.T) {
 	m := lib.Recognize("yard", "e3", at.Add(2*time.Second), []FaceInput{b}, 0.70)
 	if len(m) != 1 || m[0].PersonID != idA || m[0].Score < 0.99 {
 		t.Fatalf("merged-away anchor did not join the survivor: %+v", m)
+	}
+}
+
+// With the real settings, clusters built only through Recognize merge by their
+// averages though their founding faces are below the match threshold and no
+// founding face is alike enough to any look of the other.
+func TestMergeSimilarAveragesMergeWhereNoFaceDoes(t *testing.T) {
+	lib := NewLibrary("")
+	at := time.Unix(10800, 0).UTC()
+	a := vec(0.8191520, -0.5735764)  // -35 degrees
+	as := vec(0.9848078, -0.1736482) // -10, a later look of a
+	b := vec(0.8191520, 0.5735764)   // +35
+	bs := vec(0.9848078, 0.1736482)  // +10, a later look of b
+	idA := recognizeOne(t, lib, "yard", "e1", at, 0.70, a)
+	recognizeOne(t, lib, "yard", "e2", at.Add(time.Second), 0.70, as)
+	recognizeOne(t, lib, "yard", "e3", at.Add(2*time.Second), 0.70, as)
+	idB := recognizeOne(t, lib, "door", "e4", at.Add(3*time.Second), 0.70, b)
+	recognizeOne(t, lib, "door", "e5", at.Add(4*time.Second), 0.70, bs)
+	recognizeOne(t, lib, "door", "e6", at.Add(5*time.Second), 0.70, bs)
+
+	lib.mu.Lock()
+	pa, pb := lib.people[idA], lib.people[idB]
+	founding := Similarity(pa.Embedding, pb.Embedding)
+	cross := 0.0
+	for _, pair := range [][2]*person{{pa, pb}, {pb, pa}} {
+		for _, look := range keptFaces(pair[1]) {
+			cross = max(cross, Similarity(pair[0].Embedding, look))
+		}
+	}
+	mean := Similarity(meanFace(pa), meanFace(pb))
+	lib.mu.Unlock()
+	if founding >= 0.70 {
+		t.Fatalf("founding faces are %.3f alike, want below the 0.70 match threshold", founding)
+	}
+	if cross >= 0.75 {
+		t.Fatalf("a founding face is %.3f alike to a look of the other, want below 0.75", cross)
+	}
+	if mean < 0.75 {
+		t.Fatalf("averages are only %.3f alike, want at least 0.75", mean)
+	}
+
+	merged := lib.MergeSimilar(0.75)
+	if len(merged) != 1 || merged[0].From != idB || merged[0].Into != idA {
+		t.Fatalf("merged: %+v", merged)
+	}
+}
+
+// One poor look that is very alike to a stranger does not merge two clusters
+// whose averages are not alike.
+func TestMergeSimilarIgnoresOnePoorLook(t *testing.T) {
+	lib := NewLibrary("")
+	at := time.Unix(10900, 0).UTC()
+	a := vec(1, 0)
+	as := vec(0.7660444, 0.6427876) // 40 degrees, a poor look of a
+	b := vec(0.4383711, 0.8987940)  // 64 degrees, a stranger to a
+	idA := recognizeOne(t, lib, "yard", "e1", at, 0.70, a)
+	recognizeOne(t, lib, "yard", "e2", at.Add(time.Second), 0.70, as)
+	idB := recognizeOne(t, lib, "door", "e3", at.Add(2*time.Second), 0.70, b)
+
+	lib.mu.Lock()
+	pa, pb := lib.people[idA], lib.people[idB]
+	poor := pa.Samples[0].unpack()
+	single := Similarity(poor, pb.Embedding)
+	mean := Similarity(meanFace(pa), meanFace(pb))
+	lib.mu.Unlock()
+	if single < 0.75 {
+		t.Fatalf("the poor look is only %.3f alike to the stranger", single)
+	}
+	if mean >= 0.75 {
+		t.Fatalf("test averages are already %.3f alike", mean)
+	}
+
+	if merged := lib.MergeSimilar(0.75); len(merged) != 0 {
+		t.Fatalf("one poor look merged: %+v", merged)
+	}
+	if _, ok := lib.Summary(idA); !ok {
+		t.Fatal("a disappeared")
+	}
+	if _, ok := lib.Summary(idB); !ok {
+		t.Fatal("b disappeared")
+	}
+}
+
+// A run keeps the total face and event counts when several clusters fold into
+// one, also when the cluster that absorbed another is itself absorbed.
+func TestMergeSimilarKeepsTotals(t *testing.T) {
+	lib := NewLibrary("")
+	at := time.Unix(11000, 0).UTC()
+	a, b, c := vec(1, 0), vec(0.9396926, 0.3420201), vec(0.7071068, 0.7071068)
+	idA := recognizeOne(t, lib, "cam", "e1", at, 0.99, a)
+	idB := recognizeOne(t, lib, "cam", "e2", at.Add(time.Second), 0.99, b)
+	recognizeOne(t, lib, "cam", "e3", at.Add(2*time.Second), 0.99, b)
+	idC := recognizeOne(t, lib, "cam", "e4", at.Add(3*time.Second), 0.99, c)
+	recognizeOne(t, lib, "cam", "e5", at.Add(4*time.Second), 0.99, c)
+	recognizeOne(t, lib, "cam", "e6", at.Add(5*time.Second), 0.99, c)
+	recognizeOne(t, lib, "cam", "e7", at.Add(6*time.Second), 0.99, c)
+
+	merged := lib.MergeSimilar(0.75)
+	if len(merged) != 2 || merged[0].From != idA || merged[0].Into != idB ||
+		merged[1].From != idB || merged[1].Into != idC {
+		t.Fatalf("merged: %+v", merged)
+	}
+	sum, ok := lib.Summary(idC)
+	if !ok || sum.FaceCount != 7 || sum.EventCount != 7 {
+		t.Fatalf("survivor summary: %+v ok=%v", sum, ok)
+	}
+	if _, ok := lib.Summary(idA); ok {
+		t.Fatal("a is still listed")
+	}
+	if _, ok := lib.Summary(idB); ok {
+		t.Fatal("b is still listed")
+	}
+}
+
+// Two named people both alike to one unknown cluster stay apart; only the
+// more alike of them takes it.
+func TestMergeSimilarTwoNamedTakeOneUnknown(t *testing.T) {
+	lib := NewLibrary("")
+	at := time.Unix(11100, 0).UTC()
+	unknown := recognizeOne(t, lib, "cam", "e1", at, 0.99, vec(0.9848078, 0.1736482))
+	alice := lib.Enroll("Alice", Descriptor{1, 0}, nil, at)
+	bob := lib.Enroll("Bob", Descriptor{0.8660254, 0.5}, nil, at)
+
+	merged := lib.MergeSimilar(0.75)
+	if len(merged) != 1 || merged[0].From != unknown || merged[0].Into != alice.ID ||
+		merged[0].Name != "Alice" || !merged[0].Known {
+		t.Fatalf("merged: %+v", merged)
+	}
+	if _, ok := lib.Summary(bob.ID); !ok {
+		t.Fatal("Bob was merged away")
+	}
+	sum, ok := lib.Summary(alice.ID)
+	if !ok || sum.FaceCount != 2 {
+		t.Fatalf("Alice summary: %+v ok=%v", sum, ok)
+	}
+}
+
+// Embeddings of different lengths are never alike, so their clusters never
+// merge.
+func TestMergeSimilarDifferentLengths(t *testing.T) {
+	lib := NewLibrary("")
+	at := time.Unix(11200, 0).UTC()
+	idA := recognizeOne(t, lib, "cam", "e1", at, 0.99, vec(1, 0))
+	idB := recognizeOne(t, lib, "cam", "e2", at.Add(time.Second), 0.99, vec(1, 0, 0))
+
+	if merged := lib.MergeSimilar(0.75); len(merged) != 0 {
+		t.Fatalf("different lengths merged: %+v", merged)
+	}
+	if _, ok := lib.Summary(idA); !ok {
+		t.Fatal("a disappeared")
+	}
+	if _, ok := lib.Summary(idB); !ok {
+		t.Fatal("b disappeared")
 	}
 }

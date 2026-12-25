@@ -3,7 +3,6 @@ package faces
 import (
 	"math"
 	"slices"
-	"sort"
 )
 
 const (
@@ -75,89 +74,147 @@ func (p *person) likeness(d Descriptor) float64 {
 	return best
 }
 
-// looks is a person as merging compares them.
+// looks is a person as merging compares them: every face kept of them, added
+// up. The sum points the way their average face does, which is all Similarity
+// looks at.
 type looks struct {
-	id            string
-	known         bool
-	faces         int
-	first         float64
-	anchors, seen []Descriptor
+	id    string
+	known bool
+	faces int
+	first float64
+	sum   Descriptor
 }
 
-// alike is the best similarity of a founding face of either one to any look
-// of the other. Two samples are never compared with each other: that lets one
-// poor picture join strangers.
-func alike(a, b looks) float64 {
-	best := -1.0
-	for _, pair := range [][2]looks{{a, b}, {b, a}} {
-		for _, x := range pair[0].anchors {
-			for _, y := range pair[1].anchors {
-				best = max(best, Similarity(x, y))
+// add puts one more face in, all of them weighing the same.
+func (k *looks) add(d Descriptor) {
+	var norm float64
+	for _, v := range d {
+		norm += float64(v) * float64(v)
+	}
+	if norm == 0 || len(d) != len(k.sum) {
+		return
+	}
+	inv := float32(1 / math.Sqrt(norm))
+	for i, v := range d {
+		k.sum[i] += v * inv
+	}
+}
+
+// before tells whether k is the one to keep when it merges with o: named
+// people first, then the best established.
+func (k *looks) before(o *looks) bool {
+	switch {
+	case k.known != o.known:
+		return k.known
+	case k.faces != o.faces:
+		return k.faces > o.faces
+	case k.first != o.first:
+		return k.first < o.first
+	}
+	return k.id < o.id
+}
+
+// alikePairs lists what to merge, the most alike first. After each merge the
+// two count as one, with the faces of both.
+func alikePairs(all []*looks, minSim float64) (pairs [][2]string) {
+	// near is the most alike of those further on in the list, for each.
+	type neighbour struct {
+		at  int
+		sim float64
+	}
+	near := make([]neighbour, len(all))
+	compare := func(i, j int) float64 {
+		if all[i].known && all[j].known {
+			return -1
+		}
+		return Similarity(all[i].sum, all[j].sum)
+	}
+	find := func(i int) {
+		near[i] = neighbour{-1, -1}
+		for j := i + 1; j < len(all); j++ {
+			if all[j] == nil {
+				continue
 			}
-			for _, y := range pair[1].seen {
-				best = max(best, Similarity(x, y))
+			if s := compare(i, j); s > near[i].sim {
+				near[i] = neighbour{j, s}
 			}
 		}
 	}
-	return best
+	for i := range all {
+		find(i)
+	}
+	for {
+		i := -1
+		for k := range all {
+			if all[k] != nil && near[k].at >= 0 && near[k].sim >= minSim && (i < 0 || near[k].sim > near[i].sim) {
+				i = k
+			}
+		}
+		if i < 0 {
+			return pairs
+		}
+		j := near[i].at
+		into, from := all[i], all[j]
+		if from.before(into) {
+			into, from = from, into
+		}
+		pairs = append(pairs, [2]string{from.id, into.id})
+		into.faces += from.faces
+		into.first = min(into.first, from.first)
+		for n, v := range from.sum {
+			into.sum[n] += v
+		}
+		all[i], all[j] = into, nil
+		find(i)
+		for k := range i {
+			if all[k] == nil {
+				continue
+			}
+			if near[k].at == i || near[k].at == j {
+				find(k)
+			} else if s := compare(k, i); s > near[k].sim {
+				near[k] = neighbour{i, s}
+			}
+		}
+		for k := i + 1; k < j; k++ {
+			if all[k] != nil && near[k].at == j {
+				find(k)
+			}
+		}
+	}
 }
 
 // MergeSimilar folds unnamed clusters that are at least minSim alike into one
 // another, or into a named person. Named people are never merged with each
-// other. Every cluster folded away is directly alike to the one it joins, so
-// a run of look-alikes does not chain strangers together. minSim of 1 or more
-// merges nothing.
+// other. People are compared by the average of the faces kept of them. A
+// single face will not do: one that is this alike to a person joins them when
+// it is seen, so what is left are the clusters started by a poor picture, and
+// one poor picture can also look like a stranger. minSim of 1 or more merges
+// nothing.
 func (l *Library) MergeSimilar(minSim float64) []Merge {
 	if minSim <= 0 || minSim >= 1 {
 		return nil
 	}
 	// Comparing takes a while, so it is done on a copy, without the lock.
-	// Descriptors are never changed in place.
 	l.mu.Lock()
-	all := make([]looks, 0, len(l.people))
-	for _, p := range l.people {
+	all := make([]*looks, 0, len(l.people))
+	for _, id := range l.sortedIDsLocked() {
+		p := l.people[id]
 		if len(p.Embedding) == 0 {
 			continue
 		}
-		c := looks{id: p.ID, known: p.Known, faces: p.FaceCount, first: p.FirstSeen,
-			anchors: append([]Descriptor{p.Embedding}, p.Aliases...)}
-		for _, s := range p.Samples {
-			c.seen = append(c.seen, s.unpack())
+		k := &looks{id: p.ID, known: p.Known, faces: p.FaceCount, first: p.FirstSeen, sum: make(Descriptor, len(p.Embedding))}
+		k.add(p.Embedding)
+		for _, a := range p.Aliases {
+			k.add(a)
 		}
-		all = append(all, c)
+		for _, s := range p.Samples {
+			k.add(s.unpack())
+		}
+		all = append(all, k)
 	}
 	l.mu.Unlock()
-
-	// Named people first, then the best established clusters.
-	sort.Slice(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		switch {
-		case a.known != b.known:
-			return a.known
-		case a.faces != b.faces:
-			return a.faces > b.faces
-		case a.first != b.first:
-			return a.first < b.first
-		}
-		return a.id < b.id
-	})
-	var kept []looks
-	var pairs [][2]string // from, into
-	for _, c := range all {
-		into, best := "", minSim
-		if !c.known {
-			for _, k := range kept {
-				if s := alike(c, k); s >= best {
-					into, best = k.id, s
-				}
-			}
-		}
-		if into == "" {
-			kept = append(kept, c)
-			continue
-		}
-		pairs = append(pairs, [2]string{c.id, into})
-	}
+	pairs := alikePairs(all, minSim)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
