@@ -28,7 +28,10 @@ const cameras: Camera[] = [
   { name: "front", running_here: true },
   { name: "back", running_here: true },
 ];
-const today = dayjs().format(DAY);
+// One local instant for the whole file: 2026-12-22 18:00, after recA and recB
+// and away from a DST change. Tests that need another clock set their own.
+const pinnedNow = new Date(2026, 11, 22, 18, 0, 0);
+const today = dayjs(pinnedNow).format(DAY);
 const [from, before] = dayBounds(today);
 
 function rec(id: string, start: number, end: number, extra: Partial<Recording> = {}): Recording {
@@ -126,6 +129,9 @@ function mockRect(el: HTMLElement, width = 1000, height = 148) {
 const xAt = (t: number, width = 2400) => ((t - from) / (before - from)) * width;
 
 beforeEach(() => {
+  // Fake only Date so the pinned clock is used while real timeouts still run.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(pinnedNow);
   stubAntdEnvironment();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
@@ -904,7 +910,6 @@ describe("Playback configured timezone today and Now (PLAYBACK-R3-2)", () => {
   it("opens on the configured timezone's today and resolves Now there across a date boundary", async () => {
     const instant = "2026-12-22T10:00:00Z";
     const now = Math.floor(Date.parse(instant) / 1000);
-    vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(instant));
     // Pick a timezone whose calendar date differs from the runner's/browser's.
     const browserToday = dayjs().format(DAY);
@@ -1131,10 +1136,7 @@ describe("Playback recording boundaries (PLAYBACK-R3-6)", () => {
 
 describe("Playback stale error scoping and invalid timezone (PLAYBACK-R3-7, R3-10)", () => {
   it("does not let yesterday's recordings error abort Today's Now", async () => {
-    const instant = "2026-12-22T15:53:00Z";
-    const nowSec = Math.floor(Date.parse(instant) / 1000);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(instant));
+    const nowSec = Math.floor(pinnedNow.getTime() / 1000);
     const yesterday = dayjs().subtract(1, "day").format(DAY);
     const [yFrom] = dayBounds(yesterday);
     const recNow = rec("now", nowSec - 600, nowSec + 60, { motion: 1 });
