@@ -5,7 +5,7 @@ import PtzPad from "./PtzPad";
 import SayPad from "./SayPad";
 import TalkPad from "./TalkPad";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
-import { Button, Card, Space, Tag, Tooltip } from "antd";
+import { Button, Card, Grid, Space, Tag, Tooltip } from "antd";
 import {
   CameraOutlined,
   CaretRightOutlined,
@@ -75,6 +75,10 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
   // as an assignment instead of claiming the camera is active there.
   const recorderLabel = activeNode ? `Recorded by ${activeNode}` : `Assigned to ${assignedNode}`;
   const elsewhereChip = activeNode ? `active on ${activeNode}` : `assigned to ${assignedNode}`;
+
+  // On phones and tablets the actions are under the picture, so their pads open
+  // downwards and leave the picture in view.
+  const padPlacement = Grid.useBreakpoint().lg ? "top" : "bottom";
 
   const shellRef = useRef<HTMLDivElement>(null);
   const visible = useDocumentVisible();
@@ -320,6 +324,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                         <Button
                           size="small"
                           type="text"
+                          className="cam-action-roomy"
                           icon={paused ? <CaretRightOutlined /> : <PauseOutlined />}
                           aria-label={paused ? `Resume ${pretty}` : `Pause ${pretty}`}
                           onClick={() => setPaused((p) => !p)}
@@ -329,6 +334,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                         <Button
                           size="small"
                           type="text"
+                          className="cam-action-extra"
                           icon={<ReloadOutlined />}
                           aria-label={`Reload ${pretty} stream`}
                           onClick={retry}
@@ -340,17 +346,19 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     <Button
                       size="small"
                       type="text"
+                      className="cam-action-roomy"
                       icon={<CameraOutlined />}
                       loading={snapping}
                       aria-label={`Snapshot ${pretty}`}
                       onClick={() => void takeSnapshot()}
                     />
                   </Tooltip>
-                  <PtzPad camera={c.name} title={pretty} />
-                  <SayPad camera={c.name} title={pretty} />
+                  <PtzPad camera={c.name} title={pretty} placement={padPlacement} />
+                  <SayPad camera={c.name} title={pretty} placement={padPlacement} />
                   <TalkPad
                     camera={c.name}
                     title={pretty}
+                    placement={padPlacement}
                     onCall={(on) => {
                       // A call plays the camera's sound, so its picture must be live.
                       if (on) setManualLive(true);
@@ -362,6 +370,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                       <Button
                         size="small"
                         type="text"
+                        className="cam-action-roomy"
                         icon={muted ? <MutedOutlined /> : <SoundOutlined />}
                         aria-label={muted ? `Unmute ${pretty}` : `Mute ${pretty}`}
                         onClick={() => setMuted((m) => !m)}
@@ -372,6 +381,7 @@ export default function LiveCameraCard({ camera: c, expanded = false, autoLive =
                     <Button
                       size="small"
                       type="text"
+                      className="cam-action-extra"
                       icon={<ExpandOutlined />}
                       aria-label={`Expand ${pretty}`}
                       onClick={() => onExpand(c.name)}

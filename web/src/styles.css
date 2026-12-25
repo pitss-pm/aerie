@@ -262,7 +262,8 @@ button.statusbar-item { background: none; border: 0; padding: 0; font: inherit; 
 /* Live page: toolbar, camera tile overlays and the expanded camera view. */
 .live-shell { min-height: 100%; }
 .live-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
-.live-toolbar-controls { flex-wrap: wrap; }
+.live-toolbar-controls, .live-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.live-toolbar-controls .live-search { width: 180px; }
 .live-card-title { min-width: 0; }
 .live-card-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live-state-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: #94a3b8; }
@@ -350,11 +351,59 @@ button.statusbar-item { background: none; border: 0; padding: 0; font: inherit; 
 .live-expand-stage:fullscreen .live-link-button:focus-visible,
 .live-expand-stage.is-fullscreen .live-link-button:focus-visible { color: #fff; border-color: var(--accent-500); background: rgb(var(--accent-500-rgb) / 0.15); }
 
-@media (max-width: 575px) {
+/* Phones and tablets, where the navigation is a drawer: controls a thumb can
+   hit, and a tile's buttons in a row under the picture instead of over it. */
+@media (max-width: 991px) {
+  .live-toolbar { gap: 8px; }
   .live-toolbar-controls { width: 100%; }
-  .live-toolbar-controls .ant-input-affix-wrapper { flex: 1 1 140px; width: auto !important; }
-  .ant-col-xs-12 .cam-actions { right: 4px; top: 4px; gap: 0; padding: 1px; }
-  .ant-col-xs-12 .cam-actions .ant-btn { width: 22px; height: 22px; min-width: 22px; }
+  .live-toolbar-controls .live-search { flex: 1 1 calc(100% - 240px); width: auto; height: 44px; }
+  .live-toolbar-actions { flex-wrap: nowrap; }
+  .live-toolbar-actions .ant-btn { height: 44px; min-width: 44px; }
+  .live-toolbar-controls .ant-segmented-item-label { min-height: 40px; line-height: 40px; }
+
+  .live-card-title, .live-camera-card .ant-card-head-title { white-space: normal; }
+  .live-card-name { white-space: normal; overflow-wrap: anywhere; }
+
+  .live-card-media { container-type: inline-size; }
+  .cam-media, .cam-off-wrap { overflow: visible; margin-bottom: 44px; }
+  .cam-media .cam-actions, .cam-off-wrap .cam-actions { top: 100%; left: 0; right: 0; max-width: none; height: 44px; box-sizing: border-box; flex-wrap: nowrap; gap: 0; padding: 0 2px; border-radius: 0; background: none; backdrop-filter: none; opacity: 1; cursor: default; }
+  .cam-actions .ant-btn { flex: 1 1 0; width: auto; min-width: 0; height: 44px; font-size: 18px; }
+  .cam-actions .ant-btn:not(.ant-btn-primary) { color: var(--brand-text) !important; }
+  .cam-actions .ant-btn:not(.ant-btn-primary):hover { background: var(--rail-item-bg) !important; }
+  .cam-actions .ant-btn:disabled { opacity: .4; }
+  .cam-actions .live-more-anchor { flex: 1 1 0; }
+  .cam-actions-off .live-more-anchor { flex: 0 0 48px; }
+  .cam-center .ant-btn { height: 40px; }
+  /* Reload and Expand are in the tile's menu, and the picture itself expands. */
+  .cam-action-extra { display: none; }
+
+  .ptz-pad { grid-template-columns: repeat(3, 52px); }
+  .ptz-pad .ant-btn { width: 52px; height: 52px; }
+  .say-pad { width: min(260px, calc(100vw - 72px)); }
+  .say-pad .ant-btn, .say-pad .ant-select { height: 44px; }
+
+  .live-expand-modal .ant-modal-close { width: 44px; height: 44px; top: 8px; inset-inline-end: 8px; }
+  .live-expand-modal .ant-modal-title { padding-inline-end: 36px; }
+  .live-expand-controls .ant-btn, .live-expand-controls .live-link-button { height: 44px; box-sizing: border-box; }
+  .live-zoom-controls .ant-btn { width: 36px; height: 36px; }
+}
+
+/* A tile in two or three columns keeps the buttons that have no other place;
+   the rest are in its menu or in the expanded view. */
+@container (max-width: 260px) {
+  .cam-action-roomy { display: none; }
+}
+
+@media (max-width: 575px) {
+  .live-toolbar { margin-bottom: 12px; }
+  .live-toolbar-controls .live-search { flex-basis: 120px; }
+  .live-toolbar-controls .live-filter { flex: 1 1 auto; }
+  .live-filter .ant-segmented-item { flex: 1 1 auto; }
+  .live-toolbar-controls .ant-segmented-item-label { padding-inline: 8px; }
+  /* The density only sets the columns of wider screens. */
+  .live-density { display: none; }
+
+  .ant-col-xs-12 .live-camera-card .ant-card-head { padding-inline: 8px; }
   .ant-col-xs-12 .cam-overlay { left: 4px; top: 4px; padding: 1px 5px; font-size: 10px; }
   .ant-col-xs-12 .cam-bottom { left: 4px; right: 4px; bottom: 4px; gap: 2px; }
   .ant-col-xs-12 .cam-chip { font-size: 10px; padding: 0 4px; }
@@ -364,14 +413,19 @@ button.statusbar-item { background: none; border: 0; padding: 0; font: inherit; 
   .ant-col-xs-12 .cam-off > .anticon { display: none; }
   .ant-col-xs-12 .cam-off strong { font-size: 12px; line-height: 1.25; }
   .ant-col-xs-12 .cam-off span { font-size: 10px; line-height: 1.2; }
-  .ant-col-xs-12 .cam-off-wrap .cam-bottom { left: 4px; right: 4px; bottom: 4px; gap: 2px; }
   .ant-col-xs-12 .cam-off-wrap .cam-chip { font-size: 9px; line-height: 14px; padding: 0 3px; }
+
+  /* The expanded view's buttons: four to a row, the label under the icon. */
+  .live-expand-modal .ant-modal-container { padding: 12px; }
+  .live-expand-controls.ant-space { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .live-expand-controls .ant-btn, .live-expand-controls .live-link-button { width: 100%; height: 60px; padding: 4px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; line-height: 1.15; text-align: center; white-space: normal; }
+  .live-expand-controls .anticon { font-size: 18px; }
 }
 
 @media (max-width: 359px) {
+  /* Always one column here, so there is no layout to choose. */
+  .live-layout { display: none; }
   .live-card-col { flex: 0 0 100% !important; max-width: 100% !important; }
-  .live-card-col .cam-actions { right: 4px; top: 4px; gap: 0; padding: 1px; }
-  .live-card-col .cam-actions .ant-btn { width: 24px; height: 24px; min-width: 24px; }
   .live-card-col .cam-overlay { left: 4px; top: 4px; padding: 1px 6px; font-size: 10px; }
   .live-card-col .cam-bottom { left: 4px; right: 4px; bottom: 4px; gap: 3px; }
   .live-card-col .cam-chip { font-size: 10px; padding: 0 5px; }
@@ -379,6 +433,13 @@ button.statusbar-item { background: none; border: 0; padding: 0; font: inherit; 
   .live-card-col .cam-center.cam-error .anticon { font-size: 18px; }
   .live-card-col .cam-off { padding: 8px 8px 24px; gap: 2px; }
   .live-card-col .cam-off > .anticon { display: none; }
+}
+
+/* A phone held sideways: fullscreen keeps one row of icons under the video. */
+@media (max-width: 991px) and (max-height: 500px) {
+  .live-expand-stage.is-fullscreen .live-expand-controls .ant-btn > span:not(.ant-btn-icon) { display: none; }
+  .ptz-pad { grid-template-columns: repeat(3, 44px); }
+  .ptz-pad .ant-btn { width: 44px; height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

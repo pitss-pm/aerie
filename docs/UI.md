@@ -223,6 +223,10 @@ Routes outside the app's own files:
   unknown `?camera=` name shows a "Camera not found" notice and keeps the
   wall shortcuts working. The empty pool links to the SPA Settings cameras
   tab.
+  Below 992 px, where the rail becomes a drawer, controls are 40-44 px high and
+  a tile's actions are a row under the picture; Reload and Expand move to the
+  tile's menu, and tiles 260 px or narrower keep only movement, speech, talk
+  and the menu. The expanded view shows its buttons four to a row on phones.
 - **Events** lists events from `GET /api/events` with server-side filtering
   (camera or camera group, label, zone, sub-label, min/max score, clip and
   snapshot flags, time range), sorting and paging (`offset`/`limit` with
