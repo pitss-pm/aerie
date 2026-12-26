@@ -139,13 +139,14 @@ jobs:
             -PaerieVersionName="${VERSION}" \
             -PaerieVersionCode="${VERSION_CODE}"
           cp android/app/build/outputs/apk/debug/app-debug.apk "dist/aerie-${TAG}.apk"
+          cp "dist/aerie-${TAG}.apk" dist/aerie.apk # fixed name, for releases/latest/download links
           "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "dist/aerie-${TAG}.apk" >/dev/null
 
       - name: Write checksums
         run: |
           set -euo pipefail
           cd dist
-          sha256sum aerie-* > SHA256SUMS.txt
+          sha256sum aerie* > SHA256SUMS.txt
 
       - name: Create GitHub release
         env:
