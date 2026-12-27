@@ -42,11 +42,14 @@ type Config struct {
 	NVR       NVRConfig       `yaml:"nvr"`
 	Discovery DiscoveryConfig `yaml:"discovery"`
 	Pool      PoolConfig      `yaml:"pool"`
+	Alerts    AlertConfig     `yaml:"alerts,omitempty"`
 
 	// Saved is what came from node.settings_file, and FileStorage the
 	// storage before that was applied.
 	Saved       Settings      `yaml:"-"`
 	FileStorage StorageConfig `yaml:"-"`
+	// FileAlerts is alerts as the configuration file has it.
+	FileAlerts AlertConfig `yaml:"-"`
 	// FileCameras are the cameras as the configuration file has them.
 	FileCameras map[string]CameraConfig `yaml:"-"`
 	// SourcePath is the file the configuration was read from, when it came
@@ -895,6 +898,9 @@ func ValidCameraName(name string) bool { return cameraName.MatchString(name) }
 
 // Validate checks the configuration.
 func (c *Config) Validate() error {
+	if err := c.Alerts.Validate(); err != nil {
+		return err
+	}
 	var errs []error
 	if !cameraName.MatchString(c.Node.ID) {
 		errs = append(errs, fmt.Errorf("node.id %q may only use letters, digits, _ and -", c.Node.ID))

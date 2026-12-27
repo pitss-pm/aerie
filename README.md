@@ -115,6 +115,15 @@ architecture is in [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md).
   and wake locks and reports the battery. The native RTSP reader means
   phones need no ffmpeg.
 
+## Email alerts
+
+Aerie can email an administrator through any SMTP server when uploads have
+failed for 5 minutes (with a daily reminder), when video had to be dropped
+before it was uploaded, and when uploads work again. Set it in **Settings >
+Storage > Email alerts**, or under `alerts` in the configuration file (see
+[config/config.example.yml](config/config.example.yml)). Each node of a mesh
+sends its own.
+
 ## Quick start (no cameras or cloud account needed)
 
 ```bash

@@ -80,6 +80,8 @@ func (s *Server) EnableAerie(log *slog.Logger) *nvrAPI {
 		{"GET /api/aerie/settings", a.getSettings},
 		{"PUT /api/aerie/settings/storage", a.putStorage},
 		{"PUT /api/aerie/settings/memory", a.putMemory},
+		{"PUT /api/aerie/settings/alerts", a.putAlerts},
+		{"POST /api/aerie/settings/alerts/test", a.testAlerts},
 		{"PUT /api/aerie/settings/recording", a.putRecording},
 		{"PUT /api/aerie/settings/files", a.putFiles},
 		{"PUT /api/aerie/settings/upload-limits", a.putUploadLimits},

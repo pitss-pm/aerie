@@ -128,3 +128,16 @@ pool:
       upload: false               # memory only: live view, nothing leaves the LAN
       buffer:
         hot_window: 5m
+
+# Email the administrator when uploads keep failing, video is lost, and when
+# uploads work again. Also set in Settings > Storage. No email = off.
+# alerts:
+#   email: admin@example.com
+#   host: mail.example.com
+#   port: 465              # TLS; other ports use STARTTLS
+#   username: aerie@example.com
+#   password: "{AERIE_MAIL_PASSWORD}"
+#   # from: Aerie <aerie@example.com>   # defaults to username
+#   # after: 5m            # how long uploads must fail first
+#   # ca: |                # only for a server that signs its own certificate
+#   #   -----BEGIN CERTIFICATE-----

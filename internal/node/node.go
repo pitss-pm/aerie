@@ -84,6 +84,9 @@ type Node struct {
 	runCtx  context.Context
 	started time.Time
 
+	alertMu sync.Mutex
+	alerts  config.AlertConfig // under alertMu
+
 	saveMu sync.Mutex // serialises edits made in the UI
 	saved  config.Settings
 	disco  discovery
@@ -149,6 +152,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Node, error) {
 		pool = *kept
 	}
 	n.saved, n.base = cfg.Saved, cfg.FileStorage
+	n.alerts = cfg.Alerts
 	pool = n.openCameras(pool)
 	n.pool = &pool
 	if cfg.Saved.Extras != nil {
@@ -220,6 +224,7 @@ func (n *Node) Run(ctx context.Context) error {
 	go n.discoverLoop(ctx)
 	go n.mergeFacesLoop(ctx)
 	go n.watchPower(ctx)
+	go n.watchAlerts(ctx)
 	messages, unsubscribe := n.events.Subscribe()
 	defer unsubscribe()
 	go n.watchEvents(ctx, messages)

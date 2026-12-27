@@ -2,6 +2,7 @@
 // independent of the settings read, so it stays usable when the backend and
 // file size settings cannot be loaded.
 
+import AlertsCard from "./AlertsCard";
 import { Card, Skeleton, Typography } from "antd";
 import BackendCard from "./BackendCard";
 import BackupCard from "./BackupCard";
@@ -38,6 +39,7 @@ function StorageSettings({
       <BackendCard settings={settings} retention={retention} onSaved={reloadAll} />
       <FilesCard settings={settings} onSaved={onSettingsChanged} />
       <LimitsCard settings={settings} onSaved={onSettingsChanged} />
+      <AlertsCard settings={settings} onSaved={onSettingsChanged} />
     </>
   );
 }
