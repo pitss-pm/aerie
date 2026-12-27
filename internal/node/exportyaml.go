@@ -28,6 +28,7 @@ func (n *Node) WriteConfigYAML() (string, error) {
 	// storage) swapped in, so the file mirrors what is running now.
 	export := *n.cfg
 	export.Pool = *n.Pool()
+	export.Alerts = n.Alerts()
 	if mode := n.gpu.Status().Mode; mode != hwaccel.Off || export.Node.GPU != "" {
 		export.Node.GPU = mode // may have been chosen in the UI
 	}

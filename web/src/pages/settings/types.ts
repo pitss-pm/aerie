@@ -69,6 +69,18 @@ export type SettingsData = {
   persistent: boolean;
   mesh: boolean;
   extras: Extras;
+  alerts?: AlertSettings;
+};
+
+export type AlertSettings = {
+  email: string;
+  host: string;
+  port: number;
+  username: string;
+  from: string;
+  ca: string;
+  after: number; // seconds
+  has_password?: boolean;
 };
 
 export type RetentionSettings = {

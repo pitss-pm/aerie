@@ -32,6 +32,8 @@ type Settings struct {
 	Extras *ExtraSetting `yaml:"extras,omitempty"`
 	// GPU overrides node.gpu when set.
 	GPU string `yaml:"gpu,omitempty"`
+	// Alerts is who is emailed about trouble.
+	Alerts *AlertConfig `yaml:"alerts,omitempty"`
 }
 
 // ExtraSetting switches off optional work. A missing value is on.
@@ -351,6 +353,7 @@ func (c *Config) LoadSettings() error {
 	was := *c
 	was.Pool.Cameras = maps.Clone(c.Pool.Cameras)
 	c.FileStorage = c.Pool.Storage
+	c.FileAlerts = c.Alerts
 	c.FileCameras = maps.Clone(c.Pool.Cameras)
 	s.Apply(c)
 	c.ApplyDefaults()
@@ -371,6 +374,13 @@ func (s Settings) Apply(c *Config) {
 		st := *s.Storage
 		st.FillSecrets(c.Pool.Storage)
 		c.Pool.Storage = st
+	}
+	if s.Alerts != nil {
+		a := *s.Alerts
+		if a.Password == "" && a.SameLogin(c.Alerts) {
+			a.Password = c.Alerts.Password
+		}
+		c.Alerts = a
 	}
 	if m := s.Memory; m != nil {
 		c.Memory.Min, c.Memory.Max, c.Memory.MaxPercent, c.Memory.Chunk = m.Min, m.Max, m.MaxPercent, m.Chunk

@@ -277,6 +277,7 @@ func (a *nvrAPI) getSettings(w http.ResponseWriter, _ *http.Request) {
 	extras := n.Extras()
 	writeJSON(w, map[string]any{
 		"storage": pool.Storage.Type, "kinds": kinds, "disks": n.Disks(),
+		"alerts":    alertFormOf(n.Alerts()),
 		"memory":    memoryForm{int64(m.Min), int64(m.Max), m.MaxPercent, int64(m.Chunk)},
 		"recording": rec, "recording_mixed": mixed, "cameras": cameras,
 		"files":      filesForm{int64(pool.Storage.MinFileSize), pool.Storage.MaxFileWait.D().Seconds()},
